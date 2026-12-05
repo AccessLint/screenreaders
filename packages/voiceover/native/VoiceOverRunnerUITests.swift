@@ -6,11 +6,17 @@ final class VoiceOverRunnerUITests: XCTestCase {
     func testReadSafari() async throws {
         let environment = ProcessInfo.processInfo.environment
         let sessionPath = try XCTUnwrap(environment["ACCESSLINT_VOICEOVER_SESSION"])
+        let token = try XCTUnwrap(environment["ACCESSLINT_VOICEOVER_TOKEN"])
         let input = try XCTUnwrap(environment["ACCESSLINT_VOICEOVER_URL"])
         let url = try XCTUnwrap(URL(string: input))
         let session = URL(fileURLWithPath: sessionPath, isDirectory: true)
         let cancelled = session.appendingPathComponent("cancel")
         continueAfterFailure = false
+
+        @Sendable func report(_ event: String) throws {
+            let line = "ACCESSLINT_VOICEOVER \(token) \(event)\n"
+            try FileHandle.standardOutput.write(contentsOf: Data(line.utf8))
+        }
 
         func checkCancellation() throws {
             if FileManager.default.fileExists(atPath: cancelled.path) {
@@ -49,16 +55,15 @@ final class VoiceOverRunnerUITests: XCTestCase {
             let restored = voiceOver.isEnabled == wasEnabled
             XCTAssertTrue(restored, "VoiceOver did not return to its initial state.")
             if restored {
-                try Data().write(to: session.appendingPathComponent("restored"), options: .atomic)
+                try report("restored")
             }
         }
         if !wasEnabled {
-            try Data().write(to: session.appendingPathComponent("enable-attempted"), options: .atomic)
+            try report("enable-attempted")
             try voiceOver.enable()
         }
         XCTAssertTrue(voiceOver.isEnabled)
 
-        var utterances: [String] = []
         func speak(_ operation: () throws -> XCUIVoiceOverService.Output) throws -> String? {
             try checkTarget()
             let utterance: String
@@ -76,8 +81,8 @@ final class VoiceOverRunnerUITests: XCTestCase {
             try checkTarget()
             let text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
-            print("SPEECH: \(text)")
-            utterances.append(text)
+            let encoded = try JSONEncoder().encode(text)
+            try report("utterance " + String(decoding: encoded, as: UTF8.self))
             return text
         }
 
@@ -101,8 +106,5 @@ final class VoiceOverRunnerUITests: XCTestCase {
                 focus = try speak(voiceOver.currentSpeech)
             }
         }
-
-        let data = try JSONEncoder().encode(utterances)
-        try data.write(to: session.appendingPathComponent("utterances.json"), options: .atomic)
     }
 }

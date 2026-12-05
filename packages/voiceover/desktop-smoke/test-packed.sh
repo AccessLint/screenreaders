@@ -7,14 +7,17 @@ results=$1
 scratch=$(mktemp -d)
 server=
 cleanup() {
-  if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
+  if [ -n "$server" ]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
   rm -rf "$scratch"
 }
 trap cleanup EXIT
 mkdir -p "$results/runs" "$scratch/package" "$scratch/install"
 
 npm pack "$package" --pack-destination "$scratch/package"
-npm install --prefix "$scratch/install" --offline --ignore-scripts --no-audit --no-fund "$scratch/package"/*.tgz
+(cd "$scratch/install" && npm install --offline --ignore-scripts --no-audit --no-fund ../package/*.tgz)
 voiceover="$scratch/install/node_modules/.bin/voiceover"
 "$voiceover" --help
 if "$voiceover" open file:///tmp/example; then

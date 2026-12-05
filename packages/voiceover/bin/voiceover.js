@@ -2,6 +2,7 @@
 'use strict';
 
 const { execFileSync, spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -39,7 +40,23 @@ function checkPlatform() {
   }
 }
 
-async function runXCTest(session, url) {
+function readReport(session, token) {
+  const report = { utterances: [], restored: false, attemptedEnable: false };
+  const log = path.join(session, 'xcodebuild.log');
+  if (!fs.existsSync(log)) return report;
+
+  const prefix = 'ACCESSLINT_VOICEOVER ' + token + ' ';
+  for (const line of fs.readFileSync(log, 'utf8').split(/\r?\n/)) {
+    if (!line.startsWith(prefix)) continue;
+    const event = line.slice(prefix.length);
+    if (event === 'enable-attempted') report.attemptedEnable = true;
+    if (event === 'restored') report.restored = true;
+    if (event.startsWith('utterance ')) report.utterances.push(JSON.parse(event.slice('utterance '.length)));
+  }
+  return report;
+}
+
+async function runXCTest(session, url, token) {
   const project = path.join(__dirname, '..', 'native', 'VoiceOverRunner.xcodeproj');
   const log = fs.openSync(path.join(session, 'xcodebuild.log'), 'w', 0o600);
   let child;
@@ -55,6 +72,7 @@ async function runXCTest(session, url) {
         ...process.env,
         TEST_RUNNER_ACCESSLINT_VOICEOVER_SESSION: session,
         TEST_RUNNER_ACCESSLINT_VOICEOVER_URL: url,
+        TEST_RUNNER_ACCESSLINT_VOICEOVER_TOKEN: token,
       },
       stdio: ['ignore', log, log],
     });
@@ -120,24 +138,26 @@ async function open(url) {
     throw new Error('A desktop session holds the lock at ' + lock + '.');
   }
 
+  const token = randomUUID();
   let session;
+  let report;
   let releaseLock = true;
   try {
     fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));
     session = fs.mkdtempSync(path.join(os.tmpdir(), 'accesslint-voiceover-'));
-    await runXCTest(session, url);
-    const restored = fs.existsSync(path.join(session, 'restored'));
-    const utterances = JSON.parse(fs.readFileSync(path.join(session, 'utterances.json'), 'utf8'));
-    if (!restored) throw new Error('XCTest did not verify VoiceOver restoration.');
+    await runXCTest(session, url, token);
+    report = readReport(session, token);
+    if (!report.restored) throw new Error('XCTest did not verify VoiceOver restoration.');
+    const { utterances } = report;
     if (!utterances.length) throw new Error('VoiceOver returned no speech.');
     fs.rmSync(session, { recursive: true, force: true });
     console.log(JSON.stringify({ url, utterances, voiceOverRestored: true }));
   } catch (error) {
     if (session) {
-      const restored = fs.existsSync(path.join(session, 'restored'));
-      error.message += '\nVoiceOver restoration ' + (restored ? 'verified.' : 'unverified.') +
+      report ??= readReport(session, token);
+      error.message += '\nVoiceOver restoration ' + (report.restored ? 'verified.' : 'unverified.') +
         '\nDiagnostics: ' + session;
-      if (!restored && fs.existsSync(path.join(session, 'enable-attempted'))) {
+      if (!report.restored && report.attemptedEnable) {
         releaseLock = false;
         error.message += '\nDesktop lock retained: ' + lock;
       }
