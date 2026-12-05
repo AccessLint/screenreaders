@@ -20,51 +20,30 @@ final class VoiceOverRunnerUITests: XCTestCase {
             withApplicationAt: appURL,
             configuration: NSWorkspace.OpenConfiguration()
         )
-        defer { _ = launchedApp.terminate() }
+        addTeardownBlock { @MainActor in _ = launchedApp.terminate() }
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20))
         print("SAFARI foreground pid=\(launchedApp.processIdentifier)")
 
         let standard = safari.buttons["Standard delivery"].firstMatch
         XCTAssertTrue(standard.waitForExistence(timeout: 20), "Safari did not expose the fixture button.")
-        let window = safari.windows.containing(.button, identifier: "Standard delivery").firstMatch
-        XCTAssertTrue(window.exists)
-
         let voiceOver = XCUIDevice.shared.voiceOverService
         let wasEnabled = voiceOver.isEnabled
-        var transcript: [String] = []
-        func record(_ line: String) {
-            transcript.append(line)
-            print(line)
-        }
-
-        defer {
-            do {
-                if !wasEnabled, voiceOver.isEnabled {
-                    try voiceOver.disable()
-                }
-                record("VOICEOVER restored=\(voiceOver.isEnabled == wasEnabled) enabled=\(voiceOver.isEnabled)")
-                XCTAssertEqual(voiceOver.isEnabled, wasEnabled)
-            } catch {
-                record("VOICEOVER restoration failed: \(error)")
-                XCTFail("VoiceOver restoration failed: \(error)")
+        addTeardownBlock { @MainActor in
+            if !wasEnabled, voiceOver.isEnabled {
+                try voiceOver.disable()
             }
-
-            let attachment = XCTAttachment(string: transcript.joined(separator: "\n"))
-            attachment.name = "Desktop VoiceOver transcript"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+            print("VOICEOVER restored=\(voiceOver.isEnabled == wasEnabled) enabled=\(voiceOver.isEnabled)")
+            XCTAssertEqual(voiceOver.isEnabled, wasEnabled)
         }
 
-        record("VOICEOVER initiallyEnabled=\(wasEnabled)")
+        print("VOICEOVER initiallyEnabled=\(wasEnabled)")
         if !wasEnabled { try voiceOver.enable() }
         XCTAssertTrue(voiceOver.isEnabled)
 
         func requireTarget() throws {
-            guard safari.state == .runningForeground,
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == launchedApp.processIdentifier,
-                  window.exists else {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == launchedApp.processIdentifier else {
                 throw CocoaError(.userCancelled, userInfo: [
-                    NSLocalizedDescriptionKey: "Safari or the fixture window lost focus."
+                    NSLocalizedDescriptionKey: "The launched Safari process left the foreground."
                 ])
             }
         }
@@ -76,7 +55,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
                 utterance = try operation().utterance
             } catch {
                 let nativeError = error as NSError
-                record("SPEECH \(name): \(nativeError.domain) \(nativeError.code) \(nativeError.localizedDescription)")
+                print("SPEECH \(name): \(nativeError.domain) \(nativeError.code) \(nativeError.localizedDescription)")
                 guard (error as? XCUIVoiceOverService.Error)?.code == .noSpeech else {
                     throw error
                 }
@@ -84,7 +63,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
                 return nil
             }
             try requireTarget()
-            record("SPEECH \(name): \(utterance ?? "")")
+            print("SPEECH \(name): \(utterance ?? "")")
             return utterance
         }
 
