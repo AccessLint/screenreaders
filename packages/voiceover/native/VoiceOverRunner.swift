@@ -4,7 +4,7 @@ import SwiftUI
 struct VoiceOverRunnerApp: App {
     var body: some Scene {
         WindowGroup {
-            Text("AccessLint desktop VoiceOver smoke test")
+            Text("AccessLint VoiceOver runner")
         }
     }
 }

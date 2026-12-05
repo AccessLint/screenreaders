@@ -13,7 +13,6 @@ jobs:
     timeout-minutes: 10
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      TEST_RUNNER_ACCESSLINT_DESKTOP_SMOKE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check runner environment
@@ -22,22 +21,8 @@ jobs:
           xcodebuild -version
           printf 'Console user: '
           stat -f '%Su' /dev/console
-      - name: Read Safari with VoiceOver
-        shell: bash
-        run: |
-          set -euo pipefail
-          smoke=packages/voiceover/desktop-smoke
-          results="$RUNNER_TEMP/desktop-voiceover"
-          mkdir -p "$results"
-          python3 -m http.server 8769 --bind 127.0.0.1 --directory "$smoke" > "$results/http.log" 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:8769/fixture.html >/dev/null
-          xcodebuild test -project "$smoke/VoiceOverRunner.xcodeproj" -scheme VoiceOverRunner \
-            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/desktop-voiceover-build" \
-            -resultBundlePath "$results/Smoke.xcresult" 2>&1 | tee "$results/xcodebuild.log"
-          grep -F "Executed 1 test, with 0 failures" "$results/xcodebuild.log"
+      - name: Test the packed CLI in Safari
+        run: bash packages/voiceover/desktop-smoke/test-packed.sh "$RUNNER_TEMP/desktop-voiceover"
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

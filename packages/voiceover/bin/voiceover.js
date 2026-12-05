@@ -1,25 +1,158 @@
 #!/usr/bin/env node
+'use strict';
 
-const { VoiceOver } = require('../lib/VoiceOver.js');
+const { execFileSync, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
-const voiceOver = new VoiceOver({ log: true });
+const usage = 'Usage: voiceover open <url>';
+const xcodebuild = '/usr/bin/xcodebuild';
 
-async function exit(code = 0) {
-  await voiceOver.quit();
-  process.exit(0);
+function parseURL(value) {
+  try {
+    const url = new URL(value);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+      return url.href;
+    }
+  } catch {
+    // The same error covers invalid URLs and unsupported protocols.
+  }
+  throw new Error('Provide an absolute HTTP or HTTPS URL without embedded credentials.');
 }
 
-(async () => {
-  try {
-    await voiceOver.launch();
-  } catch (err) {
-    console.error(err);
-    exit(1);
+function checkPlatform() {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64') {
+    throw new Error('VoiceOver requires an Apple silicon Mac.');
   }
-})();
+  const macOS = execFileSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' });
+  if (parseInt(macOS, 10) < 27) throw new Error('VoiceOver requires macOS 27 or later.');
 
+  let version;
+  try {
+    version = execFileSync(xcodebuild, ['-version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch {
+    throw new Error('Select a full Xcode installation with xcode-select or DEVELOPER_DIR.');
+  }
+  if (!(Number(version.match(/^Xcode (\d+)/m)?.[1]) >= 27)) {
+    throw new Error('VoiceOver requires Xcode 27 or later.');
+  }
+}
 
-process.stdin.resume();
-process.on('SIGINT', () => {
-  exit();
-})
+async function runXCTest(session, url) {
+  const project = path.join(__dirname, '..', 'native', 'VoiceOverRunner.xcodeproj');
+  const log = fs.openSync(path.join(session, 'xcodebuild.log'), 'w', 0o600);
+  let child;
+  try {
+    child = spawn(xcodebuild, [
+      'test', '-project', project, '-scheme', 'VoiceOverRunner',
+      '-destination', 'platform=macOS,arch=arm64', '-parallel-testing-enabled', 'NO',
+      '-derivedDataPath', path.join(session, 'build'),
+      '-resultBundlePath', path.join(session, 'VoiceOver.xcresult'),
+    ], {
+      detached: true,
+      env: {
+        ...process.env,
+        TEST_RUNNER_ACCESSLINT_VOICEOVER_SESSION: session,
+        TEST_RUNNER_ACCESSLINT_VOICEOVER_URL: url,
+      },
+      stdio: ['ignore', log, log],
+    });
+  } finally {
+    fs.closeSync(log);
+  }
+
+  let cancellation;
+  let terminate;
+  let kill;
+  const signalGroup = (signal) => {
+    if (!child.pid) return;
+    try {
+      process.kill(-child.pid, signal);
+    } catch (error) {
+      if (error.code !== 'ESRCH') console.error(error.message);
+    }
+  };
+  function cancel(reason, exitCode) {
+    if (cancellation) return;
+    cancellation = Object.assign(new Error(reason), { exitCode });
+    try {
+      fs.writeFileSync(path.join(session, 'cancel'), '');
+    } catch (error) {
+      console.error('Could not notify XCTest of cancellation: ' + error.message);
+    }
+    terminate = setTimeout(() => signalGroup('SIGTERM'), 30_000);
+    kill = setTimeout(() => signalGroup('SIGKILL'), 35_000);
+  }
+  const interrupt = () => cancel('VoiceOver session interrupted.', 130);
+  const stop = () => cancel('VoiceOver session stopped.', 143);
+  const timeout = setTimeout(() => cancel('VoiceOver session timed out.', 1), 240_000);
+  process.on('SIGINT', interrupt);
+  process.on('SIGTERM', stop);
+
+  try {
+    const status = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, signal) => resolve({ code, signal }));
+    });
+    if (cancellation) throw cancellation;
+    if (status.code !== 0) {
+      throw new Error('XCTest failed (' + (status.signal || 'exit ' + status.code) + ').');
+    }
+  } finally {
+    clearTimeout(timeout);
+    clearTimeout(terminate);
+    clearTimeout(kill);
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', stop);
+  }
+}
+
+async function open(url) {
+  checkPlatform();
+  const cache = path.join(os.homedir(), 'Library', 'Caches', 'com.accesslint.voiceover');
+  fs.mkdirSync(cache, { mode: 0o700, recursive: true });
+  const lock = path.join(cache, 'desktop.lock');
+  try {
+    fs.mkdirSync(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    throw new Error('A desktop session holds the lock at ' + lock + '.');
+  }
+
+  let session;
+  try {
+    fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));
+    session = fs.mkdtempSync(path.join(os.tmpdir(), 'accesslint-voiceover-'));
+    await runXCTest(session, url);
+    const restored = fs.existsSync(path.join(session, 'restored'));
+    const utterances = JSON.parse(fs.readFileSync(path.join(session, 'utterances.json'), 'utf8'));
+    if (!restored) throw new Error('XCTest did not verify VoiceOver restoration.');
+    if (!utterances.length) throw new Error('VoiceOver returned no speech.');
+    fs.rmSync(session, { recursive: true, force: true });
+    console.log(JSON.stringify({ url, utterances, voiceOverRestored: true }));
+  } catch (error) {
+    if (session) {
+      const restored = fs.existsSync(path.join(session, 'restored'));
+      error.message += '\nVoiceOver restoration ' + (restored ? 'verified.' : 'unverified.') +
+        '\nDiagnostics: ' + session;
+    }
+    throw error;
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+async function main(args) {
+  if (args.length === 1 && ['-h', '--help'].includes(args[0])) {
+    console.log(usage);
+    return;
+  }
+  if (args.length !== 2 || args[0] !== 'open') throw new Error(usage);
+  await open(parseURL(args[1]));
+}
+
+main(process.argv.slice(2)).catch((error) => {
+  console.error(error.message);
+  process.exitCode = error.exitCode || 1;
+});

@@ -1,102 +1,15 @@
-# VoiceOver.js
+# AccessLint VoiceOver
 
-A CLI and TypeScript interface for VoiceOver screen reader  on macOS. 
+Capture a short transcript of VoiceOver speech from Safari on macOS. The desktop command requires an Apple silicon Mac with macOS 27 or later, Xcode 27 or later, Node.js 22 or later, and a logged-in graphical session. Close Safari before running it so the command can own the instance it launches.
 
-Use it to launch VoiceOver and log output to the command line, or write your own scripts to drive the screen reader.
+    voiceover open https://example.com
 
-## Setup
+Standard output contains a JSON object with the requested URL, the VoiceOver utterances captured during the session, and verification that VoiceOver returned to its initial enabled state. The transcript can include Safari chrome and startup announcements. Safari may follow redirects.
 
-1. Open VoiceOver Utility and check "Allow VoiceOver to be controller with AppleScript".
-1. Enable Terminal app in System Preferences > Security & Privacy > Privacy > Accessibility.
-1. Accept Terminal VoiceOver automation permissions when prompted. (You can manage these later in System Preferences > Security & Privacy > Privacy > Automation).
+The command returns a nonzero exit status when it cannot capture speech or verify cleanup. On failure, it reports the location of the Xcode log and result bundle. If Xcode is installed but Command Line Tools is selected, set \`DEVELOPER_DIR\` to the full Xcode installation's \`Contents/Developer\` directory.
 
-## Usage
+To check the exact npm package locally from the repository root:
 
-### CLI
+    npm test --workspace @accesslint/voiceover
 
-    $ npx @accesslint/voiceover
-
-- Press Control-C to stop.
-- If the program exits without quitting VoiceOver, press Command-F5 or close the VoiceOver caption panel using the X button.
-- You can also use Siri "hey Siri, turn off VoiceOver".
-
-### NodeJS
-
-`yarn add @accesslint/voiceover` or `npm i @accesslint/voiceover`.
-
-```javascript
-import { VoiceOver } from '@accesslint/voiceover';
-
-const voiceOver = new VoiceOver();
-await voiceOver.launch(); // start VoiceOver screen reader
-voiceOver.tail(); // print last phrase on navigation
-// perform actions using seek, rotor, and execute
-await voiceOver.quit(); // stop VoiceOver
-```
-
-#### Examples
-
-##### Advance cursor to text
-
-You can navigate to a specific phrase:
-
-```javascript
-import { VoiceOver } from "@accesslint/voiceover";
-
-const voiceOver = new VoiceOver({ log: true });
-
-// open target application, e.g. with PlayWright
-
-await voiceOver.launch();
-
-await voiceOver.advance({
-  target: {
-    text: 'Example',
-    role: 'heading'
-  },
-  steps: 10
-});
-```
-
-##### Screen recording
-
-Save recordings of VoiceOver interactive sessions:
-
-```javascript
-import { VoiceOver } from "@accesslint/voiceover";
-import * as path from "path";
-
-const voiceOver = new VoiceOver({ log: true });
-voiceOver.record({ file: path.resolve(__dirname, 'recording.mov') });
-
-// open target application, e.g. with PlayWright
-
-await voiceOver.launch();
-// peform interactions
-```
-
-##### Rotor Navigation
-
-In a realistic user scenario, someone could navigate the page by headings:
-
-```javascript
-await voiceOver.rotor({ menu: 'Headings', find: 'my heading' }); // navigate directly to a heading using the web rotor
-```
-
-or by landmark:
-
-```javascript
-await voiceOver.rotor({ menu: 'Landmarks', find: 'search' }); // navigate directly to a heading using the web rotor
-```
-
-##### CLI
-
-###### Launching a URL with VoiceOver running
-
-    $ open https://www.example.com -a Safari && npx @accesslint/voiceover
-    #=> Welcome to macOS. VoiceOver is on.
-    #=> Example Domain - Google Chrome Page has 1 link 1 heading 8 articles
-
-###### Saving VoiceOver output to a text file
-
-    $ open https://www.twitter.com -a Safari && npx @accesslint/voiceover | grep heading > headings.txt
+This packs the workspace, installs the tarball into an isolated directory, and exercises the installed command against a local Safari fixture. It uses the Mac's active graphical session.

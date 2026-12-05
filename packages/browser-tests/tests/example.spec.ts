@@ -1,4 +1,4 @@
-import { VoiceOver, startInteracting } from '../../voiceover/lib/index';
+import { VoiceOver, startInteracting } from '@accesslint/voiceover';
 import { test, expect } from '@playwright/test';
 
 let voiceOver: VoiceOver;
