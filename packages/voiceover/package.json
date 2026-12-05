@@ -1,7 +1,7 @@
 {
   "name": "@accesslint/voiceover",
   "author": "Cameron Cundiff",
-  "version": "1.0.0-desktop.0",
+  "version": "1.0.0",
   "description": "Capture VoiceOver speech from Safari on macOS",
   "files": [
     "bin/voiceover.js",
