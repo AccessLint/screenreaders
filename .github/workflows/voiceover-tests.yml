@@ -8,7 +8,9 @@ on:
       - package.json
       - bun.lock
       - bunfig.toml
-      - packages/voiceover/**
+      - tsconfig.voiceover.json
+      - 'packages/voiceover*/**'
+      - 'tests/voiceover-packages/**'
   push:
     branches: [main]
     paths:
@@ -16,7 +18,9 @@ on:
       - package.json
       - bun.lock
       - bunfig.toml
-      - packages/voiceover/**
+      - tsconfig.voiceover.json
+      - 'packages/voiceover*/**'
+      - 'tests/voiceover-packages/**'
 
 permissions:
   contents: read
@@ -33,12 +37,17 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run --filter @accesslint/voiceover typecheck
       - run: bun run test:voiceover
-      - name: Pack the npm CLI
-        run: npm pack --workspace @accesslint/voiceover --pack-destination "$RUNNER_TEMP"
+      - name: Pack the VoiceOver packages
+        run: |
+          mkdir "$RUNNER_TEMP/voiceover-packages"
+          npm pack --workspace @accesslint/voiceover \
+            --workspace @accesslint/voiceover-cli \
+            --workspace @accesslint/voiceover-playwright \
+            --workspace @accesslint/voiceover-vitest \
+            --pack-destination "$RUNNER_TEMP/voiceover-packages"
       - name: Run the packed CLI with npx
-        working-directory: ${{ runner.temp }}
+        working-directory: ${{ runner.temp }}/voiceover-packages
         run: |
           export PATH="$(dirname "$(command -v node)"):/usr/bin:/bin"
           if command -v bun; then
@@ -46,11 +55,24 @@ jobs:
             exit 1
           fi
           export npm_config_cache="$RUNNER_TEMP/voiceover-npm-cache"
-          tarball=$(find . -maxdepth 1 -name 'accesslint-voiceover-*.tgz')
-          usage=$(npx --offline --yes --package "$tarball" voiceover --help)
+          core=$(find . -maxdepth 1 -name 'accesslint-voiceover-[0-9]*.tgz')
+          cli=$(find . -maxdepth 1 -name 'accesslint-voiceover-cli-[0-9]*.tgz')
+          usage=$(npx --offline --yes --package "$core" --package "$cli" -- voiceover --help)
           test "$usage" = 'Usage: voiceover open <url>'
-          if npx --offline --yes --package "$tarball" voiceover open example.com 2> error.log; then
+          if npx --offline --yes --package "$core" --package "$cli" -- voiceover open example.com 2> error.log; then
             echo "voiceover accepted a relative URL."
             exit 1
           fi
           grep -Fx 'Provide an absolute HTTP or HTTPS URL without embedded credentials.' error.log
+      - name: Import the packed library and run both adapters
+        working-directory: ${{ runner.temp }}/voiceover-packages
+        run: |
+          mkdir consumer
+          cp -R "$GITHUB_WORKSPACE/tests/voiceover-packages/." consumer/
+          cd consumer
+          printf '{"private":true,"type":"module"}\n' > package.json
+          npm install --ignore-scripts --no-audit --no-fund --no-package-lock ../*.tgz
+          "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --project tsconfig.json
+          node --test core.test.mjs
+          npx --offline playwright test playwright/ --workers=1
+          npx --offline vitest run vitest/ --maxWorkers=1

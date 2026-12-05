@@ -3,8 +3,12 @@
   "packageManager": "bun@1.4.5",
   "workspaces": ["packages/*"],
   "scripts": {
+    "build:voiceover": "bun run --filter '@accesslint/voiceover*' build",
     "test:auto-vo": "bun run --filter @accesslint/auto-vo test",
-    "test:voiceover": "bun run --filter @accesslint/voiceover test",
+    "test:voiceover": "bun run --filter @accesslint/voiceover --filter @accesslint/voiceover-cli test",
     "test:browser-tests": "bun run --filter @accesslint/browser-tests test"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
   }
 }

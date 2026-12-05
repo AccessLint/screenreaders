@@ -4,10 +4,17 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const usage = 'Usage: voiceover open <url>';
 const xcodebuild = '/usr/bin/xcodebuild';
 
-type Command = { command: 'help' } | { command: 'open'; url: string };
+export interface CaptureVoiceOverOptions {
+  signal?: AbortSignal;
+}
+
+export interface VoiceOverTranscript {
+  url: string;
+  utterances: string[];
+  voiceOverRestored: true;
+}
 
 interface Report {
   utterances: string[];
@@ -15,13 +22,7 @@ interface Report {
   attemptedEnable: boolean;
 }
 
-export class SessionCancellation extends Error {
-  constructor(message: string, readonly exitCode: number) {
-    super(message);
-  }
-}
-
-function parseURL(value: string) {
+export function parseURL(value: string | URL): string {
   try {
     const url = new URL(value);
     if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
@@ -73,7 +74,7 @@ export function parseReport(contents: string, token: string): Report {
   return report;
 }
 
-async function runXCTest(session: string, url: string, token: string) {
+async function runXCTest(session: string, url: string, token: string, signal?: AbortSignal) {
   const project = path.join(__dirname, '..', 'native', 'VoiceOverRunner.xcodeproj');
   const log = fs.openSync(path.join(session, 'xcodebuild.log'), 'w', 0o600);
   let child;
@@ -97,33 +98,34 @@ async function runXCTest(session: string, url: string, token: string) {
     fs.closeSync(log);
   }
 
-  let cancellation: SessionCancellation | undefined;
+  let cancellation: Error | undefined;
   let terminate: ReturnType<typeof setTimeout> | undefined;
   let kill: ReturnType<typeof setTimeout> | undefined;
-  const signalGroup = (signal: NodeJS.Signals) => {
+  const signalGroup = (groupSignal: NodeJS.Signals) => {
     if (!child.pid) return;
     try {
-      process.kill(-child.pid, signal);
+      process.kill(-child.pid, groupSignal);
     } catch (error) {
-      if (!hasErrorCode(error, 'ESRCH')) console.error(errorMessage(error));
+      if (!hasErrorCode(error, 'ESRCH') && cancellation) {
+        cancellation.message += '\nCould not signal XCTest: ' + errorMessage(error);
+      }
     }
   };
-  function cancel(reason: string, exitCode: number) {
+  function cancel(error: Error) {
     if (cancellation) return;
-    cancellation = new SessionCancellation(reason, exitCode);
+    cancellation = error;
     try {
       fs.writeFileSync(path.join(session, 'cancel'), '');
-    } catch (error) {
-      console.error('Could not notify XCTest of cancellation: ' + errorMessage(error));
+    } catch (cause) {
+      cancellation.message += '\nCould not notify XCTest of cancellation: ' + errorMessage(cause);
     }
     terminate = setTimeout(() => signalGroup('SIGTERM'), 30_000);
     kill = setTimeout(() => signalGroup('SIGKILL'), 35_000);
   }
-  const interrupt = () => cancel('VoiceOver session interrupted.', 130);
-  const stop = () => cancel('VoiceOver session stopped.', 143);
-  const timeout = setTimeout(() => cancel('VoiceOver session timed out.', 1), 240_000);
-  process.on('SIGINT', interrupt);
-  process.on('SIGTERM', stop);
+  const abort = () => cancel(new Error(errorMessage(signal?.reason), { cause: signal?.reason }));
+  const timeout = setTimeout(() => cancel(new Error('VoiceOver session timed out.')), 240_000);
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
 
   try {
     const status = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
@@ -138,8 +140,7 @@ async function runXCTest(session: string, url: string, token: string) {
     clearTimeout(timeout);
     clearTimeout(terminate);
     clearTimeout(kill);
-    process.off('SIGINT', interrupt);
-    process.off('SIGTERM', stop);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -147,11 +148,16 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
 }
 
-export function errorMessage(error: unknown): string {
+function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function open(url: string) {
+export async function captureVoiceOver(
+  input: string | URL,
+  { signal }: CaptureVoiceOverOptions = {},
+): Promise<VoiceOverTranscript> {
+  const url = parseURL(input);
+  signal?.throwIfAborted();
   checkPlatform();
   const cache = path.join(os.homedir(), 'Library', 'Caches', 'com.accesslint.voiceover');
   fs.mkdirSync(cache, { mode: 0o700, recursive: true });
@@ -170,13 +176,13 @@ async function open(url: string) {
   try {
     fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));
     session = fs.mkdtempSync(path.join(os.tmpdir(), 'accesslint-voiceover-'));
-    await runXCTest(session, url, token);
+    await runXCTest(session, url, token, signal);
     report = readReport(session, token);
     if (!report.restored) throw new Error('XCTest did not verify VoiceOver restoration.');
     const { utterances } = report;
     if (!utterances.length) throw new Error('VoiceOver returned no speech.');
     fs.rmSync(session, { recursive: true, force: true });
-    console.log(JSON.stringify({ url, utterances, voiceOverRestored: true }));
+    return { url, utterances, voiceOverRestored: true };
   } catch (cause) {
     const error = cause instanceof Error ? cause : new Error(errorMessage(cause));
     if (session) {
@@ -192,22 +198,4 @@ async function open(url: string) {
   } finally {
     if (releaseLock) fs.rmSync(lock, { recursive: true, force: true });
   }
-}
-
-export function parseCommand(args: readonly string[]): Command {
-  const [command, value] = args;
-  if (args.length === 1 && (command === '-h' || command === '--help')) {
-    return { command: 'help' };
-  }
-  if (args.length !== 2 || command !== 'open' || value === undefined) throw new Error(usage);
-  return { command: 'open', url: parseURL(value) };
-}
-
-export async function main(args: readonly string[]) {
-  const request = parseCommand(args);
-  if (request.command === 'help') {
-    console.log(usage);
-    return;
-  }
-  await open(request.url);
 }

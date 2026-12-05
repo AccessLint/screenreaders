@@ -1,12 +1,8 @@
 {
+  "extends": "../../tsconfig.voiceover.json",
   "compilerOptions": {
-    "target": "ESNext",
-    "module": "Preserve",
-    "moduleResolution": "Bundler",
-    "types": ["bun", "node"],
-    "strict": true,
-    "skipLibCheck": true,
-    "noEmit": true
+    "rootDir": "src",
+    "outDir": "lib"
   },
-  "include": ["src", "test"]
+  "include": ["src"]
 }

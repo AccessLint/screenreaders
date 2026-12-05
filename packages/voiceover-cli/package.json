@@ -1,0 +1,25 @@
+{
+  "name": "@accesslint/voiceover-cli",
+  "version": "1.0.0",
+  "description": "Command-line tool for capturing VoiceOver speech from Safari",
+  "license": "MIT",
+  "repository": "https://github.com/AccessLint/screenreaders",
+  "files": ["lib/voiceover.js"],
+  "bin": {
+    "voiceover": "lib/voiceover.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc && bun build ./src/cli.ts --target=node --format=cjs --packages=external --outfile ./lib/voiceover.js",
+    "prepack": "bun run build",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@accesslint/voiceover": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22"
+  }
+}
