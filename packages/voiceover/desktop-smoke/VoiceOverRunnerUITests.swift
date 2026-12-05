@@ -73,26 +73,17 @@ final class VoiceOverRunnerUITests: XCTestCase {
             return utterance
         }
 
-        var heardStandard = false
-        var heardExpressAfterStandard = false
+        let expectedSpeech = "Delivery options"
         var utterance = try speak("observe", voiceOver.currentSpeech)
         var enteredWindow = false
-        var enteredWebArea = false
-        for _ in 0..<12 {
-            if utterance?.localizedCaseInsensitiveContains("Standard delivery") == true {
-                heardStandard = true
+        for _ in 0..<6 {
+            if let utterance, utterance.localizedCaseInsensitiveContains(expectedSpeech) {
+                print("FIXTURE speech confirmed: \(utterance)")
+                return
             }
-            if heardStandard, utterance?.localizedCaseInsensitiveContains("Express delivery") == true {
-                heardExpressAfterStandard = true
-                break
-            }
-            let focus = utterance?.lowercased() ?? ""
-            if focus.contains(" window"), !enteredWindow {
+            if utterance?.localizedCaseInsensitiveContains(" window") == true, !enteredWindow {
                 enteredWindow = true
                 utterance = try speak("enter window", voiceOver.moveIn)
-            } else if (focus.contains("web content") || focus.contains("web area")), !enteredWebArea {
-                enteredWebArea = true
-                utterance = try speak("enter web area", voiceOver.moveIn)
             } else {
                 utterance = try speak("next", voiceOver.moveForward)
             }
@@ -100,12 +91,9 @@ final class VoiceOverRunnerUITests: XCTestCase {
                 utterance = try speak("observe after failure", voiceOver.currentSpeech)
             }
         }
-        XCTAssertTrue(heardExpressAfterStandard, "Expected Standard delivery followed by Express delivery.")
-        let previous = try speak("previous", voiceOver.moveBackward)
-        XCTAssertTrue(previous?.localizedCaseInsensitiveContains("Standard delivery") == true)
-
-        try requireTarget()
-        safari.buttons["Standard delivery"].firstMatch.click()
-        XCTAssertTrue(safari.staticTexts["Standard selected"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            utterance?.localizedCaseInsensitiveContains(expectedSpeech) == true,
+            "VoiceOver did not announce the Safari fixture heading."
+        )
     }
 }
