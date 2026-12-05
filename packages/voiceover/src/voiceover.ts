@@ -1,16 +1,27 @@
-#!/usr/bin/env node
-'use strict';
-
-const { execFileSync, spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 const usage = 'Usage: voiceover open <url>';
 const xcodebuild = '/usr/bin/xcodebuild';
 
-function parseURL(value) {
+type Command = { command: 'help' } | { command: 'open'; url: string };
+
+interface Report {
+  utterances: string[];
+  restored: boolean;
+  attemptedEnable: boolean;
+}
+
+export class SessionCancellation extends Error {
+  constructor(message: string, readonly exitCode: number) {
+    super(message);
+  }
+}
+
+function parseURL(value: string) {
   try {
     const url = new URL(value);
     if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
@@ -40,26 +51,29 @@ function checkPlatform() {
   }
 }
 
-function readReport(session, token) {
+function readReport(session: string, token: string) {
   const log = path.join(session, 'xcodebuild.log');
   const contents = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
   return parseReport(contents, token);
 }
 
-function parseReport(contents, token) {
-  const report = { utterances: [], restored: false, attemptedEnable: false };
+export function parseReport(contents: string, token: string): Report {
+  const report: Report = { utterances: [], restored: false, attemptedEnable: false };
   const prefix = 'ACCESSLINT_VOICEOVER ' + token + ' ';
   for (const line of contents.split(/\r?\n/)) {
     if (!line.startsWith(prefix)) continue;
     const event = line.slice(prefix.length);
     if (event === 'enable-attempted') report.attemptedEnable = true;
     if (event === 'restored') report.restored = true;
-    if (event.startsWith('utterance ')) report.utterances.push(JSON.parse(event.slice('utterance '.length)));
+    if (event.startsWith('utterance ')) {
+      const utterance: unknown = JSON.parse(event.slice('utterance '.length));
+      if (typeof utterance === 'string') report.utterances.push(utterance);
+    }
   }
   return report;
 }
 
-async function runXCTest(session, url, token) {
+async function runXCTest(session: string, url: string, token: string) {
   const project = path.join(__dirname, '..', 'native', 'VoiceOverRunner.xcodeproj');
   const log = fs.openSync(path.join(session, 'xcodebuild.log'), 'w', 0o600);
   let child;
@@ -83,24 +97,24 @@ async function runXCTest(session, url, token) {
     fs.closeSync(log);
   }
 
-  let cancellation;
-  let terminate;
-  let kill;
-  const signalGroup = (signal) => {
+  let cancellation: SessionCancellation | undefined;
+  let terminate: ReturnType<typeof setTimeout> | undefined;
+  let kill: ReturnType<typeof setTimeout> | undefined;
+  const signalGroup = (signal: NodeJS.Signals) => {
     if (!child.pid) return;
     try {
       process.kill(-child.pid, signal);
     } catch (error) {
-      if (error.code !== 'ESRCH') console.error(error.message);
+      if (!hasErrorCode(error, 'ESRCH')) console.error(errorMessage(error));
     }
   };
-  function cancel(reason, exitCode) {
+  function cancel(reason: string, exitCode: number) {
     if (cancellation) return;
-    cancellation = Object.assign(new Error(reason), { exitCode });
+    cancellation = new SessionCancellation(reason, exitCode);
     try {
       fs.writeFileSync(path.join(session, 'cancel'), '');
     } catch (error) {
-      console.error('Could not notify XCTest of cancellation: ' + error.message);
+      console.error('Could not notify XCTest of cancellation: ' + errorMessage(error));
     }
     terminate = setTimeout(() => signalGroup('SIGTERM'), 30_000);
     kill = setTimeout(() => signalGroup('SIGKILL'), 35_000);
@@ -112,7 +126,7 @@ async function runXCTest(session, url, token) {
   process.on('SIGTERM', stop);
 
   try {
-    const status = await new Promise((resolve, reject) => {
+    const status = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
       child.once('error', reject);
       child.once('close', (code, signal) => resolve({ code, signal }));
     });
@@ -129,7 +143,15 @@ async function runXCTest(session, url, token) {
   }
 }
 
-async function open(url) {
+function hasErrorCode(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code;
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function open(url: string) {
   checkPlatform();
   const cache = path.join(os.homedir(), 'Library', 'Caches', 'com.accesslint.voiceover');
   fs.mkdirSync(cache, { mode: 0o700, recursive: true });
@@ -137,13 +159,13 @@ async function open(url) {
   try {
     fs.mkdirSync(lock, { mode: 0o700 });
   } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
+    if (!hasErrorCode(error, 'EEXIST')) throw error;
     throw new Error('A desktop session holds the lock at ' + lock + '.');
   }
 
   const token = randomUUID();
-  let session;
-  let report;
+  let session: string | undefined;
+  let report: Report | undefined;
   let releaseLock = true;
   try {
     fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));
@@ -155,7 +177,8 @@ async function open(url) {
     if (!utterances.length) throw new Error('VoiceOver returned no speech.');
     fs.rmSync(session, { recursive: true, force: true });
     console.log(JSON.stringify({ url, utterances, voiceOverRestored: true }));
-  } catch (error) {
+  } catch (cause) {
+    const error = cause instanceof Error ? cause : new Error(errorMessage(cause));
     if (session) {
       report ??= readReport(session, token);
       error.message += '\nVoiceOver restoration ' + (report.restored ? 'verified.' : 'unverified.') +
@@ -171,15 +194,16 @@ async function open(url) {
   }
 }
 
-function parseCommand(args) {
-  if (args.length === 1 && ['-h', '--help'].includes(args[0])) {
+export function parseCommand(args: readonly string[]): Command {
+  const [command, value] = args;
+  if (args.length === 1 && (command === '-h' || command === '--help')) {
     return { command: 'help' };
   }
-  if (args.length !== 2 || args[0] !== 'open') throw new Error(usage);
-  return { command: 'open', url: parseURL(args[1]) };
+  if (args.length !== 2 || command !== 'open' || value === undefined) throw new Error(usage);
+  return { command: 'open', url: parseURL(value) };
 }
 
-async function main(args) {
+export async function main(args: readonly string[]) {
   const request = parseCommand(args);
   if (request.command === 'help') {
     console.log(usage);
@@ -187,12 +211,3 @@ async function main(args) {
   }
   await open(request.url);
 }
-
-if (require.main === module) {
-  main(process.argv.slice(2)).catch((error) => {
-    console.error(error.message);
-    process.exitCode = error.exitCode || 1;
-  });
-}
-
-module.exports = { parseCommand, parseReport };

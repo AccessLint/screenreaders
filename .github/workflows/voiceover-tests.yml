@@ -1,4 +1,4 @@
-name: VoiceOver unit tests
+name: VoiceOver tests
 
 on:
   pull_request:
@@ -6,12 +6,16 @@ on:
     paths:
       - .github/workflows/voiceover-tests.yml
       - package.json
+      - bun.lock
+      - bunfig.toml
       - packages/voiceover/**
   push:
     branches: [main]
     paths:
       - .github/workflows/voiceover-tests.yml
       - package.json
+      - bun.lock
+      - bunfig.toml
       - packages/voiceover/**
 
 permissions:
@@ -25,4 +29,28 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - run: npm test --workspace @accesslint/voiceover
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run --filter @accesslint/voiceover typecheck
+      - run: bun run test:voiceover
+      - name: Pack the npm CLI
+        run: npm pack --workspace @accesslint/voiceover --pack-destination "$RUNNER_TEMP"
+      - name: Run the packed CLI with npx
+        working-directory: ${{ runner.temp }}
+        run: |
+          export PATH="$(dirname "$(command -v node)"):/usr/bin:/bin"
+          if command -v bun; then
+            echo "Bun must be absent from PATH for this check."
+            exit 1
+          fi
+          export npm_config_cache="$RUNNER_TEMP/voiceover-npm-cache"
+          tarball=$(find . -maxdepth 1 -name 'accesslint-voiceover-*.tgz')
+          usage=$(npx --offline --yes --package "$tarball" voiceover --help)
+          test "$usage" = 'Usage: voiceover open <url>'
+          if npx --offline --yes --package "$tarball" voiceover open example.com 2> error.log; then
+            echo "voiceover accepted a relative URL."
+            exit 1
+          fi
+          grep -Fx 'Provide an absolute HTTP or HTTPS URL without embedded credentials.' error.log

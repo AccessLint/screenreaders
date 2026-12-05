@@ -1,20 +1,17 @@
-'use strict';
-
-const assert = require('node:assert/strict');
-const test = require('node:test');
-const { parseCommand, parseReport } = require('../bin/voiceover.js');
+import { expect, test } from 'bun:test';
+import { parseCommand, parseReport } from '../src/voiceover';
 
 test('recognizes both help flags', () => {
-  assert.deepEqual(parseCommand(['--help']), { command: 'help' });
-  assert.deepEqual(parseCommand(['-h']), { command: 'help' });
+  expect(parseCommand(['--help'])).toEqual({ command: 'help' });
+  expect(parseCommand(['-h'])).toEqual({ command: 'help' });
 });
 
 test('opens a normalized HTTP or HTTPS URL', () => {
-  assert.deepEqual(parseCommand(['open', 'https://EXAMPLE.COM']), {
+  expect(parseCommand(['open', 'https://EXAMPLE.COM'])).toEqual({
     command: 'open',
     url: 'https://example.com/',
   });
-  assert.deepEqual(parseCommand(['open', 'http://localhost:8000/fixture.html?ready=1']), {
+  expect(parseCommand(['open', 'http://localhost:8000/fixture.html?ready=1'])).toEqual({
     command: 'open',
     url: 'http://localhost:8000/fixture.html?ready=1',
   });
@@ -22,13 +19,13 @@ test('opens a normalized HTTP or HTTPS URL', () => {
 
 test('reports usage for an absent command, unknown command, or wrong argument count', () => {
   for (const args of [[], ['open'], ['read', 'https://example.com'], ['open', 'https://example.com', 'extra']]) {
-    assert.throws(() => parseCommand(args), { message: 'Usage: voiceover open <url>' });
+    expect(() => parseCommand(args)).toThrow(/^Usage: voiceover open <url>$/);
   }
 });
 
 test('rejects relative URLs, file URLs, and URLs with embedded credentials', () => {
   for (const url of ['example.com', 'file:///tmp/example', 'https://user:pass@example.com']) {
-    assert.throws(() => parseCommand(['open', url]), /Provide an absolute HTTP or HTTPS URL/);
+    expect(() => parseCommand(['open', url])).toThrow(/Provide an absolute HTTP or HTTPS URL/);
   }
 });
 
@@ -42,7 +39,7 @@ test('collects speech and restoration events only for the current XCTest session
     'ACCESSLINT_VOICEOVER current restored',
   ].join('\r\n');
 
-  assert.deepEqual(parseReport(log, 'current'), {
+  expect(parseReport(log, 'current')).toEqual({
     utterances: ['heading level 1 Delivery options', 'Continue, button'],
     restored: true,
     attemptedEnable: true,
@@ -55,7 +52,7 @@ test('reports restoration as unverified when another session restored VoiceOver'
     'ACCESSLINT_VOICEOVER other restored',
   ].join('\n');
 
-  assert.deepEqual(parseReport(log, 'current'), {
+  expect(parseReport(log, 'current')).toEqual({
     utterances: [],
     restored: false,
     attemptedEnable: true,

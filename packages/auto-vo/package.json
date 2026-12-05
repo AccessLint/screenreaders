@@ -21,8 +21,8 @@
   "homepage": "https://github.com/AccessLint/screenreaders/blob/main/packages/auto-vo/README.md",
   "scripts": {
     "build": "rimraf lib && tsc",
-    "start": "yarn build && bin/auto-vo.js --url https://example.com --times 1",
-    "test": "yarn build && mocha"
+    "start": "bun run build && node bin/cli.js --url https://example.com --times 1",
+    "test": "bun run build && mocha"
   },
   "bin": {
     "auto-vo": "bin/cli.js"

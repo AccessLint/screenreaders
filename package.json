@@ -1,9 +1,10 @@
 {
   "private": true,
+  "packageManager": "bun@1.4.5",
   "workspaces": ["packages/*"],
   "scripts": {
-    "test:auto-vo": "yarn workspace auto-vo test",
-    "test:voiceover": "yarn workspace @accesslint/voiceover test",
-    "test:browser-tests": "yarn workspace @accesslint/browser-tests test"
+    "test:auto-vo": "bun run --filter @accesslint/auto-vo test",
+    "test:voiceover": "bun run --filter @accesslint/voiceover test",
+    "test:browser-tests": "bun run --filter @accesslint/browser-tests test"
   }
 }
