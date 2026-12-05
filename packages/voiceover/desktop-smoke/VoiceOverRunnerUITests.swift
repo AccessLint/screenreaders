@@ -32,7 +32,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
             }
         }
 
-        let address = safari.textFields["Delivery address"].firstMatch
+        let address = safari.textFields["Bluejay"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 20), "Safari did not expose the fixture field.")
         try requireTarget()
         address.click()
@@ -73,7 +73,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
             return utterance
         }
 
-        let expectedSpeech = "Delivery options"
+        let expectedSpeech = "Bluejay"
         var utterance = try speak("observe", voiceOver.currentSpeech)
         var enteredWindow = false
         for _ in 0..<6 {
@@ -84,6 +84,8 @@ final class VoiceOverRunnerUITests: XCTestCase {
             if utterance?.localizedCaseInsensitiveContains(" window") == true, !enteredWindow {
                 enteredWindow = true
                 utterance = try speak("enter window", voiceOver.moveIn)
+            } else if utterance?.localizedCaseInsensitiveContains("end of main") == true {
+                utterance = try speak("previous", voiceOver.moveBackward)
             } else {
                 utterance = try speak("next", voiceOver.moveForward)
             }
@@ -93,7 +95,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
         }
         XCTAssertTrue(
             utterance?.localizedCaseInsensitiveContains(expectedSpeech) == true,
-            "VoiceOver did not announce the Safari fixture heading."
+            "VoiceOver did not announce the Safari fixture label or heading."
         )
     }
 }
