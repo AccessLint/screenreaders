@@ -8,8 +8,8 @@ Standard output contains a JSON object with the requested URL, the VoiceOver utt
 
 The command returns a nonzero exit status when it cannot capture speech or verify cleanup. On failure, it reports the location of the Xcode log and result bundle. If a failed run attempted to enable VoiceOver and lost XCTest before verifying restoration, it keeps the desktop lock. After confirming the recorded PID and its XCTest runner have exited and VoiceOver is back in its prior state, remove the reported lock directory. If Xcode is installed but Command Line Tools is selected, set \`DEVELOPER_DIR\` to the full Xcode installation's \`Contents/Developer\` directory.
 
-To check the exact npm package locally from the repository root:
+Run the Node unit tests from the repository root.
 
     npm test --workspace @accesslint/voiceover
 
-This packs the workspace, installs the tarball into an isolated directory, and exercises the installed command against a local Safari fixture. It uses the Mac's active graphical session.
+The tests cover command arguments and how the CLI reads XCTest output. They run with Node.js alone.

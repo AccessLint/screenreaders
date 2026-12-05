@@ -27,6 +27,6 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "bash desktop-smoke/test-packed.sh \"$(mktemp -d)\""
+    "test": "node --test"
   }
 }

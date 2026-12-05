@@ -41,12 +41,15 @@ function checkPlatform() {
 }
 
 function readReport(session, token) {
-  const report = { utterances: [], restored: false, attemptedEnable: false };
   const log = path.join(session, 'xcodebuild.log');
-  if (!fs.existsSync(log)) return report;
+  const contents = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+  return parseReport(contents, token);
+}
 
+function parseReport(contents, token) {
+  const report = { utterances: [], restored: false, attemptedEnable: false };
   const prefix = 'ACCESSLINT_VOICEOVER ' + token + ' ';
-  for (const line of fs.readFileSync(log, 'utf8').split(/\r?\n/)) {
+  for (const line of contents.split(/\r?\n/)) {
     if (!line.startsWith(prefix)) continue;
     const event = line.slice(prefix.length);
     if (event === 'enable-attempted') report.attemptedEnable = true;
@@ -168,16 +171,28 @@ async function open(url) {
   }
 }
 
-async function main(args) {
+function parseCommand(args) {
   if (args.length === 1 && ['-h', '--help'].includes(args[0])) {
+    return { command: 'help' };
+  }
+  if (args.length !== 2 || args[0] !== 'open') throw new Error(usage);
+  return { command: 'open', url: parseURL(args[1]) };
+}
+
+async function main(args) {
+  const request = parseCommand(args);
+  if (request.command === 'help') {
     console.log(usage);
     return;
   }
-  if (args.length !== 2 || args[0] !== 'open') throw new Error(usage);
-  await open(parseURL(args[1]));
+  await open(request.url);
 }
 
-main(process.argv.slice(2)).catch((error) => {
-  console.error(error.message);
-  process.exitCode = error.exitCode || 1;
-});
+if (require.main === module) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = error.exitCode || 1;
+  });
+}
+
+module.exports = { parseCommand, parseReport };
