@@ -23,9 +23,9 @@ final class VoiceOverRunnerUITests: XCTestCase {
         let safari = XCUIApplication(bundleIdentifier: bundleID)
         XCTAssertEqual(safari.state, .notRunning, "Close Safari before running voiceover open.")
         let appURL = try XCTUnwrap(NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID))
-        let app = try await NSWorkspace.shared.open(
-            [url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()
-        )
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        let app = try await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration)
         addTeardownBlock { @MainActor in _ = app.terminate() }
         XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20), "Safari did not come to the foreground.")
         XCTAssertTrue(safari.webViews.firstMatch.waitForExistence(timeout: 25), "Safari did not expose a web view.")
@@ -52,7 +52,10 @@ final class VoiceOverRunnerUITests: XCTestCase {
                 try Data().write(to: session.appendingPathComponent("restored"), options: .atomic)
             }
         }
-        if !wasEnabled { try voiceOver.enable() }
+        if !wasEnabled {
+            try Data().write(to: session.appendingPathComponent("enable-attempted"), options: .atomic)
+            try voiceOver.enable()
+        }
         XCTAssertTrue(voiceOver.isEnabled)
 
         var utterances: [String] = []
@@ -79,11 +82,15 @@ final class VoiceOverRunnerUITests: XCTestCase {
         }
 
         var focus = try speak(voiceOver.currentSpeech)
-        var enteredContainer = false
+        var enteredWindow = false
+        var enteredWebContent = false
         for _ in 0..<4 {
             let announcement = focus?.lowercased() ?? ""
-            if !enteredContainer, announcement.contains(" window") || announcement.contains("web content") {
-                enteredContainer = true
+            if !enteredWindow, announcement.contains(" window") {
+                enteredWindow = true
+                focus = try speak(voiceOver.moveIn)
+            } else if !enteredWebContent, announcement.contains("web content") || announcement.contains("web area") {
+                enteredWebContent = true
                 focus = try speak(voiceOver.moveIn)
             } else if announcement.contains("end of main") {
                 focus = try speak(voiceOver.moveBackward)

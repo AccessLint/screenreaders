@@ -121,6 +121,7 @@ async function open(url) {
   }
 
   let session;
+  let releaseLock = true;
   try {
     fs.writeFileSync(path.join(lock, 'pid'), String(process.pid));
     session = fs.mkdtempSync(path.join(os.tmpdir(), 'accesslint-voiceover-'));
@@ -136,10 +137,14 @@ async function open(url) {
       const restored = fs.existsSync(path.join(session, 'restored'));
       error.message += '\nVoiceOver restoration ' + (restored ? 'verified.' : 'unverified.') +
         '\nDiagnostics: ' + session;
+      if (!restored && fs.existsSync(path.join(session, 'enable-attempted'))) {
+        releaseLock = false;
+        error.message += '\nDesktop lock retained: ' + lock;
+      }
     }
     throw error;
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    if (releaseLock) fs.rmSync(lock, { recursive: true, force: true });
   }
 }
 

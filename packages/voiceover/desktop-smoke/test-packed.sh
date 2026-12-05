@@ -41,7 +41,10 @@ for _ in {1..30}; do
 done
 url="http://127.0.0.1:$(cat "$scratch/port")/fixture.html"
 curl --fail --silent --show-error "$url" >/dev/null
-TMPDIR="$results/runs" "$voiceover" open "$url" | tee "$results/transcript.json"
+if ! TMPDIR="$results/runs" "$voiceover" open "$url" | tee "$results/transcript.json"; then
+  find "$results/runs" -name xcodebuild.log -exec tail -n 100 {} \;
+  exit 1
+fi
 node - "$results/transcript.json" "$url" <<'NODE'
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
