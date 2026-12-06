@@ -6,6 +6,7 @@ import { runScript } from './apple-script';
 import { companionAccess, companionDiagnostic } from './companion-client';
 
 export { voiceOverActionInput } from './desktop-actions';
+export { pairVoiceOverCompanion } from './companion-client';
 
 const run = promisify(execFile);
 const helperTimeout = 5_000;

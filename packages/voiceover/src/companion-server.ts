@@ -1,14 +1,15 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
-import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   accessSchema,
   clientMessage,
   type CompanionMessage,
   type CompanionRequest,
+  companionDiscoveryPath,
   protocolVersion,
   readCompanionMessages,
   sendCompanionMessage,
@@ -23,6 +24,7 @@ type Target = typeof targetSchema._output;
 type Connection = {
   socket: Socket;
   token?: string;
+  pairToken?: string;
   handle?: LocalSession;
   commandKeys: Map<string, string>;
 };
@@ -31,13 +33,30 @@ type Run = {
   abort: AbortController;
   startup: Promise<LocalSession>;
 };
-type Report = (event: { status: string; target?: string; active: boolean }) => void;
+type Report = (
+  event:
+    | { status: string; target?: string; active: boolean }
+    | { approval: string }
+    | { accessActive: boolean },
+) => void;
 
 const accessLifetimeMs = 30 * 60_000;
 const maximumConnections = 16;
 const maximumCalls = 32;
 
-export async function startCompanion(report: Report) {
+async function publishSocket(path: string, appBundle: string) {
+  const locator = companionDiscoveryPath(appBundle);
+  const draft = `${locator}.${randomBytes(8).toString('hex')}`;
+  await mkdir(dirname(locator), { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(draft, path, { mode: 0o600, flag: 'wx' });
+    await rename(draft, locator);
+  } finally {
+    await rm(draft, { force: true });
+  }
+}
+
+export async function startCompanion(appBundle: string, report: Report) {
   const initialLock = getVoiceOverLockStatus();
   const directory = await mkdtemp(join(tmpdir(), 'al-vo-'));
   const path = join(directory, 'host.sock');
@@ -46,6 +65,8 @@ export async function startCompanion(report: Report) {
   let expiry: NodeJS.Timeout | undefined;
   let current: Run | undefined;
   let closing = false;
+  let approval: { id: string; owner: Connection; decide: (allow: boolean) => void } | undefined;
+  const mcpGrants = new Map<string, { owner: Connection; expiry: NodeJS.Timeout }>();
 
   function send(owner: Connection, message: CompanionMessage) {
     sendCompanionMessage(owner.socket, message);
@@ -76,6 +97,80 @@ export async function startCompanion(report: Report) {
     }
   }
 
+  function reportAccess() {
+    report({ accessActive: grant !== undefined || mcpGrants.size > 0 });
+  }
+
+  async function expireMcp(owner: Connection, reason: string) {
+    const token = owner.pairToken;
+    if (!token) {
+      return;
+    }
+
+    owner.pairToken = undefined;
+    clearTimeout(mcpGrants.get(token)?.expiry);
+    mcpGrants.delete(token);
+    owner.socket.end(() => owner.socket.destroy());
+    reportAccess();
+    if (current?.owner.token === token) {
+      await stop(reason);
+    }
+  }
+
+  async function pairMcp(owner: Connection, signal: AbortSignal) {
+    if (approval || current || closing || owner.token || owner.pairToken) {
+      throw new Error(
+        'The VoiceOver companion is busy. Finish the current session or MCP approval first.',
+      );
+    }
+
+    const id = randomBytes(12).toString('hex');
+    const deadline = AbortSignal.timeout(30_000);
+    const waiting = AbortSignal.any([signal, deadline]);
+    waiting.throwIfAborted();
+    let rejectApproval: (reason: unknown) => void = () => {};
+    const decision = new Promise<boolean>((decide, reject) => {
+      rejectApproval = reject;
+      approval = { id, owner, decide };
+    });
+    const cancelApproval = () =>
+      rejectApproval(
+        deadline.aborted
+          ? new Error(
+              'MCP approval expired. Start a session again and choose Allow MCP Connection in the app menu.',
+            )
+          : waiting.reason,
+      );
+    waiting.addEventListener('abort', cancelApproval, { once: true });
+    report({ approval: id });
+
+    try {
+      if (!(await decision)) {
+        throw new Error('MCP access was declined in the VoiceOver companion.');
+      }
+
+      waiting.throwIfAborted();
+      if (current || closing) {
+        throw new Error('The VoiceOver companion is busy. Finish the current session and retry.');
+      }
+
+      const token = randomBytes(32).toString('hex');
+      owner.pairToken = token;
+      const expiry = setTimeout(() => {
+        void expireMcp(owner, 'MCP access to the VoiceOver companion expired.').catch(() => {});
+      }, accessLifetimeMs);
+      expiry.unref();
+      mcpGrants.set(token, { owner, expiry });
+      reportAccess();
+
+      return { socket: path, token };
+    } finally {
+      waiting.removeEventListener('abort', cancelApproval);
+      approval = undefined;
+      report({ approval: '' });
+    }
+  }
+
   async function open(owner: Connection, target: Target, signal: AbortSignal) {
     if (current || closing) {
       throw new Error('The VoiceOver companion is busy. Stop or close the active session.');
@@ -94,7 +189,11 @@ export async function startCompanion(report: Report) {
     current = run;
     // Test URLs can include sensitive paths or query parameters.
     const label = 'url' in target ? 'Safari' : target.applicationId;
-    report({ status: 'Starting VoiceOver', target: label, active: true });
+    report({
+      status: 'url' in target ? 'Attaching to Safari' : 'Starting VoiceOver',
+      target: label,
+      active: true,
+    });
     try {
       const handle = await startup;
       owner.handle = handle;
@@ -149,26 +248,36 @@ export async function startCompanion(report: Report) {
   }
 
   async function call(owner: Connection, request: CompanionRequest, signal: AbortSignal) {
-    if (request.op === 'hello') {
+    if (request.op === 'hello' || request.op === 'pair-mcp') {
+      if (owner.token || owner.pairToken || approval?.owner === owner) {
+        throw new Error('Start a new connection to change VoiceOver companion access.');
+      }
+
       if (request.version !== protocolVersion) {
         throw new Error(
           'The VoiceOver companion and SDK protocol versions differ. Update the app or SDK.',
         );
       }
 
-      if (!grant || !timingSafeEqual(Buffer.from(request.token), Buffer.from(grant))) {
+      if (request.op === 'pair-mcp') {
+        return await pairMcp(owner, signal);
+      }
+
+      const sdkGrant = grant && timingSafeEqual(Buffer.from(request.token), Buffer.from(grant));
+      if (!sdkGrant && !mcpGrants.has(request.token)) {
         throw new Error(
           'VoiceOver companion access expired or was revoked. Copy fresh SDK access.',
         );
       }
 
-      owner.token = grant;
+      owner.token = request.token;
 
       return null;
     }
 
     // The owner can still collect its terminal receipt after the app revokes access.
-    if ((!grant || owner.token !== grant) && !(request.op === 'close' && owner.handle)) {
+    const authorized = owner.token && (owner.token === grant || mcpGrants.has(owner.token));
+    if (!authorized && !(request.op === 'close' && owner.handle)) {
       throw new Error('VoiceOver companion access expired or was revoked. Copy fresh SDK access.');
     }
 
@@ -237,7 +346,7 @@ export async function startCompanion(report: Report) {
     const calls = new Map<number, AbortController>();
     connections.add(owner);
     const handshake = setTimeout(() => {
-      if (!owner.token) {
+      if (!owner.token && !owner.pairToken && approval?.owner !== owner) {
         socket.destroy();
       }
     }, 5000);
@@ -247,6 +356,10 @@ export async function startCompanion(report: Report) {
       connections.delete(owner);
       if (current?.owner === owner) {
         void stop('The SDK disconnected.').catch(() => {});
+      }
+
+      if (owner.pairToken) {
+        void expireMcp(owner, 'The MCP client disconnected.').catch(() => {});
       }
 
       for (const controller of calls.values()) {
@@ -294,6 +407,14 @@ export async function startCompanion(report: Report) {
               ...(error instanceof VoiceOverStartupError && { cleanup: error.cleanup }),
               ...(error instanceof VoiceOverCommandError && { receipt: error.receipt }),
             });
+            if (
+              request.op === 'pair-mcp' &&
+              !owner.token &&
+              !owner.pairToken &&
+              approval?.owner !== owner
+            ) {
+              socket.end(() => socket.destroy());
+            }
           },
         )
         .finally(() => calls.delete(id));
@@ -305,6 +426,7 @@ export async function startCompanion(report: Report) {
     server.listen(path);
     await once(server, 'listening');
     await chmod(path, 0o600);
+    await publishSocket(path, appBundle);
   } catch (error) {
     server.close();
     await rm(directory, { recursive: true, force: true });
@@ -319,28 +441,49 @@ export async function startCompanion(report: Report) {
     active: false,
   });
 
-  function revoke() {
+  function revokeSdk() {
+    const revoked = grant;
     grant = undefined;
     clearTimeout(expiry);
+    reportAccess();
+    if (revoked && current?.owner.token === revoked) {
+      return stop('VoiceOver companion access was revoked.');
+    }
+  }
 
-    return stop('VoiceOver companion access was revoked.');
+  async function revoke() {
+    approval?.decide(false);
+    await Promise.all([
+      revokeSdk(),
+      ...Array.from(mcpGrants.values(), ({ owner }) => expireMcp(owner, 'MCP access was revoked.')),
+    ]);
   }
 
   return {
     authorize() {
       if (!grant) {
         grant = randomBytes(32).toString('hex');
-        expiry = setTimeout(() => void revoke().catch(() => {}), accessLifetimeMs);
+        expiry = setTimeout(() => void revokeSdk()?.catch(() => {}), accessLifetimeMs);
         expiry.unref();
+        reportAccess();
       }
 
       return Buffer.from(JSON.stringify({ socket: path, token: grant })).toString('base64url');
+    },
+    decideMcp(id: string, allow: boolean) {
+      if (approval?.id === id) {
+        approval.decide(allow);
+      }
     },
     revoke,
     stop: () => stop('Stopped from the VoiceOver companion.'),
     async shutdown() {
       closing = true;
       clearTimeout(expiry);
+      approval?.decide(false);
+      for (const grant of mcpGrants.values()) {
+        clearTimeout(grant.expiry);
+      }
       try {
         await stop('The VoiceOver companion is quitting.');
       } finally {

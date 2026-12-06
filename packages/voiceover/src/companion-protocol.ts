@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { Socket } from 'node:net';
+import { join } from 'node:path';
 import { z } from 'zod';
 import { voiceOverActionInput } from './desktop-actions';
-import type { VoiceOverCleanup } from './desktop-lock';
+import { cacheDirectory, type VoiceOverCleanup } from './desktop-lock';
 import { applicationIdSchema } from './runner-protocol';
 import type { SessionReceipt, VoiceOverCommandError, VoiceOverSessionStatus } from './voiceover';
 
@@ -17,6 +19,12 @@ export const accessSchema = z.strictObject({
   token,
 });
 
+export function companionDiscoveryPath(appBundle: string) {
+  const identity = createHash('sha256').update(appBundle).digest('hex');
+
+  return join(cacheDirectory(), `companion-socket-${identity}`);
+}
+
 export const targetSchema = z.union([
   z.strictObject({ url: z.string().max(8192) }),
   z.strictObject({ applicationId: applicationIdSchema }),
@@ -31,6 +39,7 @@ export const companionCommandSchema = z.discriminatedUnion('kind', [
 
 const request = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('hello'), version: z.int(), token }),
+  z.strictObject({ op: z.literal('pair-mcp'), version: z.int() }),
   z.strictObject({ op: z.literal('open'), target: targetSchema }),
   z.strictObject({
     op: z.literal('run'),

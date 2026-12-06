@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 import { openVoiceOver } from '@accesslint/voiceover';
-import { getVoiceOverPermissions, getVoiceOverRunning } from '@accesslint/voiceover/macos';
+import {
+  getVoiceOverPermissions,
+  getVoiceOverRunning,
+  pairVoiceOverCompanion,
+} from '@accesslint/voiceover/macos';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod/v4';
@@ -12,7 +16,22 @@ import {
   result,
 } from './voiceover-sessions.ts';
 
-const sessions = createVoiceOverSessions(openVoiceOver);
+const bundleArgument = process.argv.indexOf('--companion', 2);
+const bundled = bundleArgument !== -1;
+let pairing: Awaited<ReturnType<typeof pairVoiceOverCompanion>> | undefined;
+const sessions = createVoiceOverSessions(async (target, options) => {
+  if (bundled && (!pairing || pairing.signal.aborted)) {
+    const appBundle = process.argv[bundleArgument + 1];
+    if (!appBundle) {
+      throw new Error('Start the bundled MCP using the launcher inside the VoiceOver companion.');
+    }
+
+    pairing = await pairVoiceOverCompanion(appBundle, options);
+    process.env.ACCESSLINT_VOICEOVER_COMPANION = pairing.configuration;
+  }
+
+  return openVoiceOver(target, options);
+});
 
 const stdio = serveStdio(() => {
   const server = new McpServer(
@@ -42,6 +61,15 @@ const stdio = serveStdio(() => {
           outcome: 'blocked',
           platform,
           message: 'Use an interactive macOS desktop.',
+        });
+      }
+
+      if (bundled && (!pairing || pairing.signal.aborted)) {
+        return result({
+          outcome: 'blocked',
+          platform,
+          message:
+            'Open the VoiceOver companion and start an MCP session to request access from its menu.',
         });
       }
 
@@ -92,7 +120,11 @@ function shutdown() {
     try {
       await stdio.close();
     } finally {
-      await cleanup;
+      try {
+        await cleanup;
+      } finally {
+        pairing?.close();
+      }
     }
   })().catch((error) => {
     console.error('The VoiceOver MCP could not shut down cleanly.', error);

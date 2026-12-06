@@ -2,14 +2,20 @@ import AppKit
 import Darwin
 
 @MainActor
-final class Companion: NSObject, NSApplicationDelegate {
+final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let status = NSMenuItem(title: "Starting companion", action: nil, keyEquivalent: "")
     private let target = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let access = NSMenuItem(
         title: "Copy SDK Access", action: #selector(copyAccess), keyEquivalent: "")
+    private let copyMCP = NSMenuItem(
+        title: "Copy Codex MCP Setup Command", action: #selector(copyMCPSetup), keyEquivalent: "")
+    private let allow = NSMenuItem(
+        title: "Allow MCP Connection", action: #selector(allowMCP(_:)), keyEquivalent: "")
+    private let decline = NSMenuItem(
+        title: "Decline MCP Connection", action: #selector(declineMCP(_:)), keyEquivalent: "")
     private let revoke = NSMenuItem(
-        title: "Revoke SDK Access", action: #selector(revokeAccess), keyEquivalent: "")
+        title: "Revoke Local Access", action: #selector(revokeAccess), keyEquivalent: "")
     private let stop = NSMenuItem(
         title: "Stop Session", action: #selector(stopSession), keyEquivalent: "")
     private let worker = Process()
@@ -17,6 +23,7 @@ final class Companion: NSObject, NSApplicationDelegate {
     private let updates = Pipe()
     private var buffer = Data()
     private var quitting = false
+    private var approval: String?
     #if VOICEOVER_COMPANION_SMOKE
         private var printAccess = CommandLine.arguments.contains("--print-sdk-access")
     #else
@@ -27,17 +34,23 @@ final class Companion: NSObject, NSApplicationDelegate {
         statusItem.button?.title = "VoiceOver SDK"
         statusItem.button?.setAccessibilityLabel("AccessLint VoiceOver SDK")
         let menu = NSMenu()
+        menu.delegate = self
         menu.autoenablesItems = false
         status.isEnabled = false
         target.isEnabled = false
         target.isHidden = true
         access.isEnabled = false
+        allow.isHidden = true
+        decline.isHidden = true
         revoke.isEnabled = false
         stop.isEnabled = false
-        for item in [access, revoke, stop] {
+        for item in [access, copyMCP, allow, decline, revoke, stop] {
             item.target = self
         }
-        for item in [status, target, .separator(), access, revoke, stop, .separator()] {
+        for item in [
+            status, target, .separator(), access, copyMCP, allow, decline, revoke, stop,
+            .separator(),
+        ] {
             menu.addItem(item)
         }
         menu.addItem(
@@ -56,7 +69,8 @@ final class Companion: NSObject, NSApplicationDelegate {
         worker.executableURL = URL(fileURLWithPath: node)
         worker.arguments = [
             resources.appending(path: "node_modules/@accesslint/voiceover/lib/companion-worker.js")
-                .path
+                .path,
+            Bundle.main.bundleURL.resolvingSymlinksInPath().path,
         ]
         worker.standardInput = control
         worker.standardOutput = updates
@@ -106,6 +120,22 @@ final class Companion: NSObject, NSApplicationDelegate {
             access.isEnabled = true
         }
 
+        if let request = event.approval {
+            approval = request.isEmpty ? nil : request
+            allow.isHidden = approval == nil
+            decline.isHidden = approval == nil
+            statusItem.button?.title =
+                approval == nil ? "VoiceOver SDK" : "VoiceOver SDK • MCP request"
+            statusItem.button?.setAccessibilityLabel(
+                approval == nil
+                    ? "AccessLint VoiceOver SDK"
+                    : "AccessLint VoiceOver SDK, MCP approval requested")
+        }
+
+        if let active = event.accessActive {
+            revoke.isEnabled = active
+        }
+
         if let token = event.access {
             let command = "export ACCESSLINT_VOICEOVER_COMPANION=\(token)"
             if printAccess {
@@ -115,7 +145,6 @@ final class Companion: NSObject, NSApplicationDelegate {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(command, forType: .string)
             }
-            revoke.isEnabled = true
         }
     }
 
@@ -125,6 +154,28 @@ final class Companion: NSObject, NSApplicationDelegate {
     }
 
     @objc private func copyAccess() { send("authorize") }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        // A request can expire while the menu is open. Apply the choice to the displayed request.
+        allow.representedObject = approval
+        decline.representedObject = approval
+    }
+
+    @objc private func copyMCPSetup() {
+        let launcher = Bundle.main.bundleURL.appending(path: "Contents/MacOS/voiceover-mcp").path
+        let shellArgument = launcher.replacingOccurrences(of: "'", with: "'\\''")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(
+            "codex mcp add voiceover -- '\(shellArgument)'", forType: .string)
+    }
+
+    @objc private func allowMCP(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { send("allow-mcp \(id)") }
+    }
+
+    @objc private func declineMCP(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { send("decline-mcp \(id)") }
+    }
 
     @objc private func revokeAccess() {
         send("revoke")
@@ -136,6 +187,8 @@ final class Companion: NSObject, NSApplicationDelegate {
     private func workerExited() {
         updates.fileHandleForReading.readabilityHandler = nil
         access.isEnabled = false
+        allow.isHidden = true
+        decline.isHidden = true
         revoke.isEnabled = false
         target.isHidden = true
         if stop.isEnabled {
@@ -163,6 +216,8 @@ private struct WorkerEvent: Decodable {
     var target: String?
     var active: Bool?
     var access: String?
+    var approval: String?
+    var accessActive: Bool?
 }
 
 MainActor.assumeIsolated {

@@ -1,9 +1,11 @@
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import type { z } from 'zod';
 import {
   accessSchema,
   companionCommandSchema,
+  companionDiscoveryPath,
   type CompanionMessage,
   type CompanionRequest,
   type CompanionSnapshot,
@@ -155,7 +157,7 @@ class CompanionConnection {
   }
 }
 
-async function connect(access: Access, signal?: AbortSignal) {
+async function connectSocket(path: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const deadline = AbortSignal.timeout(5000);
   const connecting = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -163,17 +165,21 @@ async function connect(access: Access, signal?: AbortSignal) {
   const connection = new CompanionConnection(socket);
   try {
     const connected = once(socket, 'connect', { signal: connecting });
-    socket.connect(access.socket);
+    socket.connect(path);
     await connected;
   } catch (error) {
     connection.end();
     signal?.throwIfAborted();
-    throw new Error(
-      'Could not connect to the VoiceOver companion. Open the app and copy fresh SDK access.',
-      { cause: error },
-    );
+    throw new Error('Could not connect to the VoiceOver companion. Open the app and try again.', {
+      cause: error,
+    });
   }
 
+  return { connection, connecting };
+}
+
+async function connect(access: Access, signal?: AbortSignal) {
+  const { connection, connecting } = await connectSocket(access.socket, signal);
   try {
     await connection.request(
       { op: 'hello', version: protocolVersion, token: access.token },
@@ -182,6 +188,43 @@ async function connect(access: Access, signal?: AbortSignal) {
     );
 
     return connection;
+  } catch (error) {
+    connection.end();
+    throw error;
+  }
+}
+
+export async function pairVoiceOverCompanion(appBundle: string, { signal }: Options = {}) {
+  let path: string;
+  try {
+    const locator = await readFile(companionDiscoveryPath(appBundle), { encoding: 'utf8', signal });
+    path = accessSchema.shape.socket.parse(locator);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw new Error('Open the AccessLint VoiceOver companion before requesting MCP access.', {
+      cause: error,
+    });
+  }
+
+  const { connection } = await connectSocket(path, signal);
+  const deadline = AbortSignal.timeout(40_000);
+  const approval = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  try {
+    const { result } = await connection.request(
+      { op: 'pair-mcp', version: protocolVersion },
+      approval,
+      false,
+    );
+    const access = accessSchema.parse(result);
+    if (access.socket !== path) {
+      throw new Error('The VoiceOver companion returned access for a different socket.');
+    }
+
+    return {
+      configuration: Buffer.from(JSON.stringify(access)).toString('base64url'),
+      signal: connection.stop.signal,
+      close: () => connection.end(),
+    };
   } catch (error) {
     connection.end();
     throw error;

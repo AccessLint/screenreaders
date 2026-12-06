@@ -6,7 +6,12 @@ function describe(message: unknown) {
 }
 
 async function main() {
-  const host = await startCompanion(describe);
+  const appBundle = process.argv[2];
+  if (!appBundle) {
+    throw new Error('The VoiceOver companion worker requires the app bundle path.');
+  }
+
+  const host = await startCompanion(appBundle, describe);
   const input = createInterface({ input: process.stdin });
   let shutdown: Promise<void> | undefined;
 
@@ -31,6 +36,11 @@ async function main() {
       void host[line]().catch(() => describe({ status: 'Cleanup unverified', active: false }));
     } else if (line === 'quit') {
       quit();
+    } else {
+      const approval = /^(allow-mcp|decline-mcp) ([a-f0-9]{24})$/.exec(line);
+      if (approval?.[2]) {
+        host.decideMcp(approval[2], approval[1] === 'allow-mcp');
+      }
     }
   });
 }

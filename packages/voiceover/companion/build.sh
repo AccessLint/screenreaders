@@ -33,12 +33,16 @@ if [[ "${ACCESSLINT_VOICEOVER_SMOKE_BUILD:-}" == 1 ]]; then
 fi
 /usr/bin/xcrun swiftc "${swift_flags[@]}" \
     "$source_dir/main.swift" -o "$contents/MacOS/VoiceOverCompanion"
+/usr/bin/xcrun swiftc -target arm64-apple-macos27 \
+    "$source_dir/mcp-launcher.swift" -o "$contents/MacOS/voiceover-mcp"
 
 (
     cd "$repo"
-    npm pack --silent --workspace @accesslint/voiceover --pack-destination "$staging" > /dev/null
+    npm pack --silent --workspace @accesslint/voiceover --workspace @accesslint/voiceover-mcp \
+        --pack-destination "$staging" > /dev/null
 )
 npm install --prefix "$contents/Resources" --ignore-scripts --no-audit --no-fund "$staging"/*.tgz > /dev/null
+/usr/bin/codesign --force --sign - "$contents/MacOS/voiceover-mcp"
 /usr/bin/codesign --force --sign - "$bundle"
 /usr/bin/ditto "$bundle" "$output"
 printf '%s\n' "$output"

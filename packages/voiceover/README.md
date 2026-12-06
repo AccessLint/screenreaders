@@ -21,7 +21,7 @@ different installation. Open the generated app and choose **Copy SDK Access** fr
 **VoiceOver SDK** menu bar item. Paste the copied `export` into the shell that launches your tests.
 
 The grant works for 30 minutes. **Stop Session** closes the current session and returns VoiceOver
-to its starting state. **Revoke SDK Access** ends the grant and stops active automation. Keep the
+to its starting state. **Revoke Local Access** ends the grants and stops active automation. Keep the
 copied grant private, and use a fresh one after restarting the app. The SDK, Playwright, Vitest, and
 MCP use the companion when `ACCESSLINT_VOICEOVER_COMPANION` is set. Unset that variable to use the
 direct runner again.
@@ -30,6 +30,18 @@ The development app uses the requirements above, including Xcode and Safari WebD
 keyboard actions and phrase observations use the macOS Accessibility and Automation permissions of
 the executing processes. Check the desktop lock with `getVoiceOverLockStatus()` if the menu reports
 unverified cleanup.
+
+### Connect the bundled MCP server
+
+Open the companion app and choose **Copy Codex MCP Setup Command** from the **VoiceOver SDK**
+menu. Run the copied command on the test Mac. For another stdio MCP client, use the app's
+`Contents/MacOS/voiceover-mcp` executable as the server command.
+
+When the client first calls `voiceover_session_open`, choose **Allow MCP Connection** in the app
+menu. The approval lasts for 30 minutes or until the client disconnects. Choose **Revoke Local
+Access** to end approved MCP connections and copied SDK access. The app owns the desktop session
+and restores VoiceOver when the client disconnects. Client configuration only needs the launcher
+path.
 
 ### Open a session
 
