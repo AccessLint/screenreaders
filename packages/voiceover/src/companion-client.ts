@@ -201,7 +201,7 @@ export async function pairVoiceOverCompanion(appBundle: string, { signal }: Opti
     path = accessSchema.shape.socket.parse(locator);
   } catch (error) {
     signal?.throwIfAborted();
-    throw new Error('Open the AccessLint VoiceOver companion before requesting MCP access.', {
+    throw new Error('Open VoiceOver Companion before requesting MCP access.', {
       cause: error,
     });
   }

@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDisplayName</key>
-    <string>AccessLint VoiceOver</string>
+    <string>VoiceOver Companion</string>
     <key>CFBundleExecutable</key>
     <string>VoiceOverCompanion</string>
     <key>CFBundleIdentifier</key>
     <string>com.accesslint.voiceover.companion</string>
     <key>CFBundleName</key>
-    <string>AccessLint VoiceOver</string>
+    <string>VoiceOver Companion</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

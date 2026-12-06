@@ -14,7 +14,8 @@ fi
 
 mkdir -p "$destination"
 destination=$(cd "$destination" && pwd)
-output="$destination/AccessLint VoiceOver.app"
+app_name='VoiceOver Companion.app'
+output="$destination/$app_name"
 if [[ -e "$output" ]]; then
     printf 'Bundle already exists at %s\n' "$output" >&2
     exit 1
@@ -22,7 +23,7 @@ fi
 
 staging=$(mktemp -d -t accesslint-companion)
 trap 'rm -rf -- "$staging"' EXIT
-bundle="$staging/AccessLint VoiceOver.app"
+bundle="$staging/$app_name"
 contents="$bundle/Contents"
 mkdir -p "$contents/Resources" "$contents/MacOS"
 cp "$source_dir/Info.plist" "$contents/Info.plist"

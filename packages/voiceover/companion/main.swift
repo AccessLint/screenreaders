@@ -3,6 +3,7 @@ import Darwin
 
 @MainActor
 final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let displayName = "VoiceOver Companion"
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let status = NSMenuItem(title: "Starting companion", action: nil, keyEquivalent: "")
     private let target = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -31,8 +32,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem.button?.title = "VoiceOver SDK"
-        statusItem.button?.setAccessibilityLabel("AccessLint VoiceOver SDK")
+        statusItem.button?.title = displayName
+        statusItem.button?.setAccessibilityLabel(displayName)
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -54,7 +55,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item)
         }
         menu.addItem(
-            withTitle: "Quit AccessLint VoiceOver", action: #selector(NSApplication.terminate(_:)),
+            withTitle: "Quit \(displayName)", action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q")
         statusItem.menu = menu
 
@@ -125,11 +126,11 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             allow.isHidden = approval == nil
             decline.isHidden = approval == nil
             statusItem.button?.title =
-                approval == nil ? "VoiceOver SDK" : "VoiceOver SDK • MCP request"
+                approval == nil ? displayName : "\(displayName) • MCP request"
             statusItem.button?.setAccessibilityLabel(
                 approval == nil
-                    ? "AccessLint VoiceOver SDK"
-                    : "AccessLint VoiceOver SDK, MCP approval requested")
+                    ? displayName
+                    : "\(displayName), MCP approval requested")
         }
 
         if let active = event.accessActive {
