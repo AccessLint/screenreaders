@@ -1,6 +1,6 @@
 # Bundling a macOS helper in an npm package
 
-**Finding.** npm can ship a precompiled Swift executable or an entire macOS app bundle. The current AccessLint runner also needs the XCTest execution environment. Prebuilding its test products can remove compilation from `voiceover open`, while Apple’s documented runner still needs full Xcode on the Mac that runs Safari. [Apple’s prebuilt test workflow](https://developer.apple.com/library/archive/technotes/tn2339/_index.html) · [Xcode versus Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools)
+**Finding.** npm can ship a precompiled Swift executable or an entire macOS app bundle. The current AccessLint runner also needs the XCTest execution environment. Prebuilding its test products can remove compilation from SDK capture, while Apple’s documented runner still needs full Xcode on the Mac that runs Safari. [Apple’s prebuilt test workflow](https://developer.apple.com/library/archive/technotes/tn2339/_index.html) · [Xcode versus Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools)
 
 ## Examples from published packages
 

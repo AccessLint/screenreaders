@@ -1,5 +1,7 @@
 # TypeScript tooling for the VoiceOver CLI
 
+This note records the former executable's build and test setup. See the [current SDK and MCP entry points](../../README.md).
+
 **Use Bun to build and test the TypeScript source. Ship a JavaScript executable for Node 22+ and keep the existing argument parser.** The command accepts one required URL and has a single top-level help message. The existing parser already checks the command, arity, and URL before desktop work starts. The installed command can keep its Node shebang and single `voiceover` bin. [Original CLI](https://github.com/AccessLint/screenreaders/blob/39d977232ebc35b4a703d3548a743b1ddc25a917/packages/voiceover/bin/voiceover.js) · [Bun's Node target](https://bun.com/docs/bundler#target) · [npm bin](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#bin)
 
 ## Argument parsing

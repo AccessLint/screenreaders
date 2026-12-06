@@ -1,5 +1,7 @@
 # Replacing Yarn in AccessLint’s screenreaders monorepo
 
+This note records the workspace migration research. See the [current build commands and package entry points](../../README.md).
+
 **Use npm workspaces and keep the current package layout.** The private root already declares `packages/*`, and CI runs the VoiceOver unit suite with npm on Node 22. The three workspaces have no local build chain to coordinate today. Revisit a task runner when CI repeatedly runs expensive, deterministic tasks across packages or needs to enforce dependency boundaries. [Root manifest](../../package.json) · [VoiceOver CI](../../.github/workflows/voiceover-tests.yml) · [npm workspaces](https://docs.npmjs.com/cli/v11/using-npm/workspaces/)
 
 ## Package managers
