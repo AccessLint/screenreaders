@@ -1,7 +1,7 @@
 import * as z from 'zod';
 
 const sequence = z.int().positive();
-const operation = z.enum(['read', 'forward', 'backward', 'in', 'out']);
+const operation = z.enum(['read', 'forward', 'backward', 'in', 'out', 'scope']);
 
 const pidEvent = z.literal('runner-started');
 const ownershipEvent = z.literal('voiceover-owned');
@@ -15,13 +15,22 @@ const statusEvent = z.enum([
 ]);
 const runnerEvent = z.union([pidEvent, ownershipEvent, focusLostEvent, statusEvent]);
 
-export const bootstrapVersion = 7;
+export const bootstrapVersion = 8;
+
+export const applicationIdSchema = z
+  .string()
+  .max(255)
+  .regex(/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?![\s\S])/);
+const targetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('safari'), titleMarker: z.string().min(1) }),
+  z.object({ kind: z.literal('application'), applicationId: applicationIdSchema }),
+]);
 
 export const bootstrapSchema = z.object({
   version: z.literal(bootstrapVersion),
   endpoint: z.string().regex(/^ws:\/\/127\.0\.0\.1:[0-9]+\/$/),
   credential: z.string(),
-  titleMarker: z.string().min(1),
+  target: targetSchema,
 });
 
 export const hostToRunnerSchema = z.discriminatedUnion('kind', [
@@ -35,6 +44,13 @@ const completedReply = z.object({
   dispatch: z.literal('sent'),
   speech: z.string().optional(),
   reason: z.never().optional(),
+  target: z
+    .object({
+      bundleId: applicationIdSchema,
+      processId: z.int32().positive(),
+      windowTitle: z.string().min(1),
+    })
+    .optional(),
 });
 
 const replySchema = z.xor([
@@ -53,6 +69,7 @@ const replySchema = z.xor([
     speech: z.never().optional(),
     cursorProgress: z.never().optional(),
     cursorProgressSource: z.never().optional(),
+    target: z.never().optional(),
   }),
 ]);
 
@@ -77,6 +94,7 @@ export const runnerToHostSchema = z.discriminatedUnion('kind', [
 ]);
 
 export type XCTestBootstrap = z.infer<typeof bootstrapSchema>;
+export type RunnerTarget = z.infer<typeof targetSchema>;
 export type XCTestReply = z.infer<typeof replySchema>;
 export type RunnerEvent = z.infer<typeof runnerEvent>;
 export type RunnerFocusLoss = z.infer<typeof focusLoss>;

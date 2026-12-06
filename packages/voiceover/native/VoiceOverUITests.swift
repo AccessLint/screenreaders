@@ -16,7 +16,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
 
         continueAfterFailure = false
         do {
-            try await driveVoiceOver(titleMarker: bootstrap.titleMarker, socket: socket)
+            try await driveVoiceOver(selection: bootstrap.target, socket: socket)
         } catch RunnerError.focusLost(let command) {
             try await socket.sendAwaitingAcknowledgement(
                 .focusLost(command: command), onCancellation: .keepWaiting)
@@ -24,9 +24,10 @@ final class VoiceOverRunnerUITests: XCTestCase {
     }
 
     @MainActor
-    private func driveVoiceOver(titleMarker: String, socket: RunnerSocket) async throws {
-        let target = try await SafariTarget.attach(
-            titleMarker: titleMarker, socket: socket)
+    private func driveVoiceOver(selection: RunnerBootstrap.Target, socket: RunnerSocket)
+        async throws
+    {
+        let target = try await DesktopTarget.attach(selection, socket: socket)
         let workspaceNotifications = NSWorkspace.shared.notificationCenter
         let observer = target.observeAppSwitches(workspaceNotifications)
         defer { workspaceNotifications.removeObserver(observer) }
@@ -66,7 +67,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
 
     @MainActor
     private func runCommands(
-        in target: SafariTarget, voiceOver: XCUIVoiceOverService, cursor: VoiceOverCursor,
+        in target: DesktopTarget, voiceOver: XCUIVoiceOverService, cursor: VoiceOverCursor,
         socket: RunnerSocket
     ) async throws {
         var nextSequence = 1
@@ -81,25 +82,34 @@ final class VoiceOverRunnerUITests: XCTestCase {
                 throw RunnerError.invalidMessage("The VoiceOver command sequence was out of order.")
             }
 
-            let operation: @MainActor () throws -> XCUIVoiceOverService.Output =
+            let operation: (@MainActor () throws -> XCUIVoiceOverService.Output)? =
                 switch command.operation {
                 case .read: voiceOver.currentSpeech
                 case .forward: voiceOver.moveForward
                 case .backward: voiceOver.moveBackward
                 case .in: voiceOver.moveIn
                 case .out: voiceOver.moveOut
+                case .scope: nil
                 }
             var dispatch: RunnerReply.Dispatch = .notSent
             let text: String?
             let observation: RunnerReply.CursorObservation?
+            let window: RunnerReply.Window?
 
             do {
                 try target.check(socket: socket)
-                dispatch = .unknown
-                text = try speech(from: operation)
+                if let operation {
+                    dispatch = .unknown
+                    text = try speech(from: operation)
+                    observation = cursor.observe(
+                        command.operation, in: target.cursorWindowBounds(), speech: text)
+                    window = nil
+                } else {
+                    text = nil
+                    observation = nil
+                    window = try target.inputWindow()
+                }
                 dispatch = .sent
-                observation = cursor.observe(
-                    command.operation, in: target.cursorWindowBounds(), speech: text)
                 try target.check(socket: socket)
             } catch RunnerError.focusLost {
                 throw RunnerError.focusLost(
@@ -115,7 +125,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
             try await socket.send(
                 RunnerResponse(
                     reply: RunnerReply(
-                        sequence: nextSequence, speech: text, cursor: observation)))
+                        sequence: nextSequence, speech: text, cursor: observation, target: window)))
             nextSequence += 1
         }
     }
@@ -138,25 +148,72 @@ final class VoiceOverRunnerUITests: XCTestCase {
 }
 
 @MainActor
-private final class SafariTarget {
+private final class DesktopTarget {
     let pid: pid_t
-    private let browser: XCUIApplication
+    private let bundleIdentifier: String
+    private let app: XCUIApplication
     private let windowID: CGWindowID
     private let window: XCUIElement
+    private let requiresWebView: Bool
     private var switchedApps = false
 
-    private init(pid: pid_t, browser: XCUIApplication, windowID: CGWindowID, window: XCUIElement) {
+    private init(
+        pid: pid_t, bundleIdentifier: String, app: XCUIApplication, windowID: CGWindowID,
+        window: XCUIElement, requiresWebView: Bool
+    ) {
         self.pid = pid
-        self.browser = browser
+        self.bundleIdentifier = bundleIdentifier
+        self.app = app
         self.windowID = windowID
         self.window = window
+        self.requiresWebView = requiresWebView
     }
 
-    static func attach(titleMarker: String, socket: RunnerSocket) async throws -> SafariTarget {
+    static func attach(_ selection: RunnerBootstrap.Target, socket: RunnerSocket) async throws
+        -> DesktopTarget
+    {
         try socket.checkSession()
+        switch selection {
+        case .safari(let marker):
+            return try await attachSafari(titleMarker: marker, socket: socket)
+        case .application(let bundleIdentifier):
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                app.bundleIdentifier == bundleIdentifier, let bundleURL = app.bundleURL
+            else {
+                throw RunnerError.targetUnavailable(
+                    "Select a foreground window in \(bundleIdentifier) before opening a session.")
+            }
+            let target = try DesktopTarget(
+                running: app, bundleIdentifier: bundleIdentifier,
+                application: XCUIApplication(url: bundleURL), requiresWebView: false)
+            try target.check(socket: socket)
+            return target
+        }
+    }
+
+    private convenience init(
+        running: NSRunningApplication, bundleIdentifier: String,
+        application: XCUIApplication, requiresWebView: Bool
+    ) throws {
+        guard let windowID = Self.targetWindowID(for: running.processIdentifier) else {
+            throw RunnerError.targetUnavailable("Could not identify the foreground window.")
+        }
+        let window = application.windows.firstMatch
+        guard window.exists else {
+            throw RunnerError.targetUnavailable("The foreground app did not expose a window.")
+        }
+        self.init(
+            pid: running.processIdentifier, bundleIdentifier: bundleIdentifier, app: application,
+            windowID: windowID, window: window, requiresWebView: requiresWebView)
+    }
+
+    private static func attachSafari(titleMarker: String, socket: RunnerSocket) async throws
+        -> DesktopTarget
+    {
+        let bundleIdentifier = "com.apple.Safari"
 
         let applications = NSRunningApplication.runningApplications(
-            withBundleIdentifier: "com.apple.Safari")
+            withBundleIdentifier: bundleIdentifier)
         guard applications.count == 1, let app = applications.first, let bundleURL = app.bundleURL
         else {
             throw RunnerError.targetUnavailable("Expected exactly one running Safari app.")
@@ -182,13 +239,10 @@ private final class SafariTarget {
             browser.webViews.firstMatch.waitForExistence(timeout: 25),
             "Safari did not expose a web view.")
 
-        let windowID = try XCTUnwrap(
-            targetWindowID(for: app.processIdentifier),
-            "Could not identify the foreground Safari window.")
-        let window = browser.windows.firstMatch
-        let target = SafariTarget(
-            pid: app.processIdentifier, browser: browser, windowID: windowID,
-            window: window)
+        let target = try DesktopTarget(
+            running: app, bundleIdentifier: bundleIdentifier, application: browser,
+            requiresWebView: true)
+        let window = target.window
         let matchDeadline = ContinuousClock.now + .seconds(10)
         let webView = window.webViews.firstMatch
 
@@ -212,7 +266,10 @@ private final class SafariTarget {
     func check(socket: RunnerSocket) throws {
         try socket.checkSession()
         try checkFocus()
-        guard window.webViews.count == 1 else {
+        guard window.exists else {
+            throw RunnerError.targetUnavailable("The target window is no longer available.")
+        }
+        guard !requiresWebView || window.webViews.count == 1 else {
             try checkFocus()
             throw RunnerError.targetUnavailable(
                 "The Safari window no longer has a single web view.")
@@ -256,9 +313,19 @@ private final class SafariTarget {
         return CGRect(dictionaryRepresentation: bounds)
     }
 
+    func inputWindow() throws -> RunnerReply.Window {
+        let title = window.title
+        guard !title.isEmpty else {
+            throw RunnerError.targetUnavailable("The foreground window has no title.")
+        }
+        return .init(bundleId: bundleIdentifier, processId: pid, windowTitle: title)
+    }
+
     func activate(socket: RunnerSocket) throws {
         try check(socket: socket)
-        browser.activate()
+        if requiresWebView {
+            app.activate()
+        }
     }
 
     private var isForeground: Bool {
@@ -321,7 +388,7 @@ private final class VoiceOverSession {
             initiallyEnabled: initiallyEnabled, session: hasGraphicalSession ? sessionID : nil)
     }
 
-    func start(in target: SafariTarget, socket: RunnerSocket) async throws {
+    func start(in target: DesktopTarget, socket: RunnerSocket) async throws {
         try target.check(socket: socket)
 
         if !initiallyEnabled {
@@ -397,7 +464,7 @@ private final class VoiceOverSession {
         }
     }
 
-    private func launchVoiceOver(in target: SafariTarget, socket: RunnerSocket) async throws {
+    private func launchVoiceOver(in target: DesktopTarget, socket: RunnerSocket) async throws {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.addsToRecentItems = false
@@ -430,7 +497,7 @@ private final class VoiceOverSession {
         }
     }
 
-    private func waitForStartupSpeech(in target: SafariTarget, socket: RunnerSocket) async throws {
+    private func waitForStartupSpeech(in target: DesktopTarget, socket: RunnerSocket) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(3)
 

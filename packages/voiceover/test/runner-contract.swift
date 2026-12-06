@@ -72,6 +72,10 @@ struct RunnerContractTest {
             "repeated speech": RunnerReply(sequence: 7, speech: "Heading", cursor: repeated),
             "backward speech changed": RunnerReply(
                 sequence: 8, speech: "Previous heading", cursor: backward),
+            "verified window": RunnerReply(
+                sequence: 9, speech: nil,
+                target: .init(
+                    bundleId: "com.apple.Safari", processId: 10, windowTitle: "Test window")),
         ]
 
         let frames = Frames(

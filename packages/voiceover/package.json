@@ -6,6 +6,7 @@
   "files": [
     "lib/*.js",
     "lib/*.d.ts",
+    "native/CheckPermissions.js",
     "native/*.swift",
     "native/VoiceOverBundleIdentifier.plist",
     "native/VoiceOverRunner.xcodeproj/project.pbxproj",
@@ -17,6 +18,10 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
+    },
+    "./macos": {
+      "types": "./lib/macos.d.ts",
+      "default": "./lib/macos.js"
     }
   },
   "repository": "https://github.com/AccessLint/screenreaders",

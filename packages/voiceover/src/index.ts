@@ -14,6 +14,9 @@ export {
   type VoiceOverCursorProgress,
   type VoiceOverCursorProgressSource,
   type VoiceOverDirection,
+  type VoiceOverApplicationSession,
   type VoiceOverSession,
   type VoiceOverSessionStatus,
+  type VoiceOverTarget,
+  type VoiceOverWindow,
 } from './voiceover';

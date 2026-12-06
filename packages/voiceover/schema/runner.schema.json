@@ -72,7 +72,8 @@
                 "forward",
                 "backward",
                 "in",
-                "out"
+                "out",
+                "scope"
               ]
             }
           },
@@ -243,6 +244,30 @@
                     "reason": {
                       "not": {}
                     },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "bundleId": {
+                          "type": "string",
+                          "maxLength": 255,
+                          "pattern": "^[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?![\\s\\S])"
+                        },
+                        "processId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 2147483647
+                        },
+                        "windowTitle": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "bundleId",
+                        "processId",
+                        "windowTitle"
+                      ]
+                    },
                     "cursorProgress": {
                       "type": "string",
                       "enum": [
@@ -277,6 +302,30 @@
                     },
                     "reason": {
                       "not": {}
+                    },
+                    "target": {
+                      "type": "object",
+                      "properties": {
+                        "bundleId": {
+                          "type": "string",
+                          "maxLength": 255,
+                          "pattern": "^[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?![\\s\\S])"
+                        },
+                        "processId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 2147483647
+                        },
+                        "windowTitle": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "bundleId",
+                        "processId",
+                        "windowTitle"
+                      ]
                     },
                     "cursorProgress": {
                       "type": "string",
@@ -327,6 +376,9 @@
                     },
                     "cursorProgressSource": {
                       "not": {}
+                    },
+                    "target": {
+                      "not": {}
                     }
                   },
                   "required": [
@@ -350,7 +402,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 7
+          "const": 8
         },
         "endpoint": {
           "type": "string",
@@ -359,16 +411,51 @@
         "credential": {
           "type": "string"
         },
-        "titleMarker": {
-          "type": "string",
-          "minLength": 1
+        "target": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "safari"
+                },
+                "titleMarker": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "titleMarker"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "application"
+                },
+                "applicationId": {
+                  "type": "string",
+                  "maxLength": 255,
+                  "pattern": "^[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?![\\s\\S])"
+                }
+              },
+              "required": [
+                "kind",
+                "applicationId"
+              ]
+            }
+          ]
         }
       },
       "required": [
         "version",
         "endpoint",
         "credential",
-        "titleMarker"
+        "target"
       ]
     }
   }

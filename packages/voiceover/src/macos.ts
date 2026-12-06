@@ -1,0 +1,49 @@
+import { execFile } from 'node:child_process';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { z } from 'zod';
+
+const run = promisify(execFile);
+const helperTimeout = 5_000;
+
+const permissionsSchema = z.object({
+  accessibilityTrusted: z.boolean(),
+  systemEvents: z.int(),
+  voiceOver: z.int(),
+});
+const automationResults: Partial<Record<number, string>> = {
+  0: 'allowed',
+  [-1743]: 'denied',
+  [-1744]: 'consent required',
+  [-600]: 'target not running',
+};
+
+function describeAutomation(status: number) {
+  return { status, result: automationResults[status] ?? 'unknown' };
+}
+
+function requireMacOS() {
+  if (process.platform !== 'darwin') {
+    throw new Error('Use an interactive macOS desktop.');
+  }
+}
+
+export async function getVoiceOverPermissions({ signal }: { signal?: AbortSignal } = {}) {
+  requireMacOS();
+  const helper = join(__dirname, '..', 'native', 'CheckPermissions.js');
+  const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', helper], {
+    timeout: helperTimeout,
+    signal,
+  });
+  const { accessibilityTrusted, systemEvents, voiceOver } = permissionsSchema.parse(
+    JSON.parse(stdout),
+  );
+
+  return {
+    accessibilityTrusted,
+    systemEvents: describeAutomation(systemEvents),
+    voiceOver: describeAutomation(voiceOver),
+  };
+}
+
+export type VoiceOverPermissions = Awaited<ReturnType<typeof getVoiceOverPermissions>>;

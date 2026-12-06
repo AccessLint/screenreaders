@@ -1,14 +1,14 @@
 # AccessLint VoiceOver
 
-`@accesslint/voiceover` runs VoiceOver sessions in Safari on macOS. Use `withVoiceOver()` to move the VoiceOver cursor and read its speech from TypeScript.
+`@accesslint/voiceover` runs VoiceOver sessions in Safari or a foreground macOS app. Use `withVoiceOver()` to move the VoiceOver cursor and read its speech from TypeScript.
 
 ## Requirements
 
 - Apple silicon Mac running macOS 27 or later, in a logged-in desktop session.
 - Node.js 22 or later and a full installation of Xcode 27 or later. Select Xcode with `xcode-select` or set `DEVELOPER_DIR` to its `Contents/Developer` directory.
-- Safari WebDriver enabled. Run `/usr/bin/safaridriver --enable` or enable remote automation in Safari's Developer settings. [Safari WebDriver setup](https://developer.apple.com/documentation/safari-developer-tools/macos-enabling-webdriver)
+- URL targets require Safari WebDriver. Run `/usr/bin/safaridriver --enable` or enable remote automation in Safari's Developer settings. [Safari WebDriver setup](https://developer.apple.com/documentation/safari-developer-tools/macos-enabling-webdriver)
 
-> **Keep the Safari automation window in the foreground.** The runner stops the session and starts cleanup if that window loses focus, even between commands. Switching to another Safari window or another app can trigger this. Runs use the desktop and can affect its focus and audio.
+> **Keep the test window in the foreground.** The runner stops the session and starts cleanup if that window loses focus, even between commands. Runs use the desktop and can affect its focus and audio.
 
 ## Interactive sessions
 
@@ -28,11 +28,21 @@ console.log(speech);
 
 `currentSpeech()` samples the current item. `move(direction)` moves the cursor `forward`, `backward`, `in`, or `out` and samples the response. Both return a string or `null` if the command completes without speech. Speech can include browser controls and startup announcements. Both methods accept `{ signal }` for command cancellation and throw a `VoiceOverCommandError` with a `receipt` when a command is blocked or interrupted.
 
-For test runner integrations, see the [Playwright](../voiceover-playwright/README.md) and [Vitest](../voiceover-vitest/README.md) fixtures. For agent-driven testing in Codex or Claude Code, see the [VoiceOver Testing plugin](https://github.com/AccessLint/voiceover-agent-skills).
+For test runner integrations, see the [Playwright](../voiceover-playwright/README.md) and [Vitest](../voiceover-vitest/README.md) fixtures. For agent-driven testing, see the [VoiceOver MCP](../voiceover-mcp/README.md).
+
+### Test a foreground macOS app
+
+Bring the intended app window to the foreground, then pass its application bundle identifier to `withVoiceOver()` or `openVoiceOver()`. Both accept a bundle ID string or an object such as `{ applicationId: 'com.apple.TextEdit' }`.
+
+```ts
+const speech = await withVoiceOver('com.apple.TextEdit', (session) => session.currentSpeech());
+```
+
+The SDK attaches to the existing window and returns a session with `applicationId`. It checks the frontmost app and original window throughout the session. Cleanup restores VoiceOver and leaves the app window open.
 
 ### Keep a session open across tool calls
 
-Use `openVoiceOver()` when a caller needs to keep the same Safari session across separate requests. For example, an agent can explore a checkout page one step at a time through an MCP server.
+Use `openVoiceOver()` when a caller needs to keep the same session across separate requests. For example, an agent can explore a checkout page one step at a time through an MCP server.
 
 1. The agent asks to open the checkout URL. The server calls `openVoiceOver(url)`, stores the session, and returns its ID.
 2. The agent sends that ID in a new call to read `session.currentSpeech()`. If it hears “web area,” it can ask the server to call `session.move('in')`. If it hears the checkout heading, it can ask to move `forward` to inspect the next item.
@@ -41,6 +51,8 @@ Use `openVoiceOver()` when a caller needs to keep the same Safari session across
 Each tool call returns before the agent decides what to do next. The server can look up the same session by ID on each call. Using `withVoiceOver()` for this flow would require keeping its callback pending and routing later calls into it.
 
 The optional `{ signal }` argument to `openVoiceOver()` cancels startup. If a script manages the session directly, call `session.close()` in a `finally` block.
+
+For an agent command that needs additional desktop input, `session.window()` returns the verified bundle ID, PID, and window title. Recheck that identity immediately before sending input and call `session.window()` again before reporting the result. `session.signal` aborts when the SDK closes the session.
 
 ### Cancel a session
 
@@ -70,7 +82,7 @@ Use `session.run({ id, command }, { signal })` to track a command by ID. Repeati
 
 ## Desktop lock recovery
 
-Sessions run one at a time behind a desktop lock. If VoiceOver starts out disabled, the SDK starts it in the background. At shutdown it closes the Safari automation window and restores VoiceOver to its initial enabled state. The cleanup receipt reports the browser and VoiceOver results separately. If cleanup cannot be verified, the lock remains in place alongside the diagnostics directory. Check that directory for the Xcode log and any result bundle XCTest produced.
+Sessions run one at a time behind a desktop lock. If VoiceOver starts out disabled, the SDK starts it in the background. At shutdown it closes any Safari automation window it opened and restores VoiceOver to its initial enabled state. The cleanup receipt reports the browser and VoiceOver results separately. If cleanup cannot be verified, the lock remains in place alongside the diagnostics directory. Check that directory for the Xcode log and any result bundle XCTest produced.
 
 Inspect a retained lock from the Mac and user account that ran the test.
 
@@ -81,6 +93,10 @@ console.log(getVoiceOverLockStatus());
 ```
 
 After an interrupted run, pass the reported run ID to `recoverVoiceOverLock(runId)` from the same desktop session. Recovery checks the previous processes and the cleanup record before archiving the lock. If VoiceOver is still in a different enabled state, restore its original state and retry. A lock with missing ownership or launch evidence stays in place.
+
+## macOS permission checks
+
+Tools that use AppleScript alongside the SDK can import `getVoiceOverPermissions()` from `@accesslint/voiceover/macos`. It reports Accessibility trust and Automation status for the calling host without prompting.
 
 ## Development
 

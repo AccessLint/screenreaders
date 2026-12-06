@@ -16,6 +16,7 @@ import {
   type RunnerFocusLoss,
   type RunnerMessage,
   type RunnerRequest,
+  type RunnerTarget,
   type XCTestBootstrap,
   type XCTestReply,
 } from './runner-protocol';
@@ -132,7 +133,7 @@ function commandOutput(executable: string, args: string[], env: NodeJS.ProcessEn
 interface XCTestOptions {
   signal?: AbortSignal;
   sessionDeadline: number;
-  titleMarker: string;
+  target: RunnerTarget;
 }
 
 export type XCTestRunner = (
@@ -196,7 +197,7 @@ async function runXCTest(
       version: bootstrapVersion,
       endpoint: transport.endpoint,
       credential: transport.credential,
-      titleMarker: options.titleMarker,
+      target: options.target,
     };
     fs.writeFileSync(bootstrapPath, JSON.stringify(bootstrap), { mode: 0o600 });
 

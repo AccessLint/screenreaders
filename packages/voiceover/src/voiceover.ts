@@ -1,7 +1,13 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireDesktopLock, errorMessage, type VoiceOverCleanup } from './desktop-lock';
 import { createDesktopRun, parseURL, prepareXCTest } from './desktop-runner';
-import type { RunnerFocusLoss, RunnerOperation, XCTestReply } from './runner-protocol';
+import {
+  applicationIdSchema,
+  type RunnerFocusLoss,
+  type RunnerOperation,
+  type RunnerTarget,
+  type XCTestReply,
+} from './runner-protocol';
 import { createSafariTarget } from './safari-target';
 
 const idleMs = 60_000;
@@ -9,7 +15,6 @@ const lifetimeMs = 300_000;
 const startupMs = 120_000;
 const commandMs = 20_000;
 const commandLimit = 256;
-const focusLostReason = 'The Safari automation window lost focus.';
 const directions = ['forward', 'backward', 'in', 'out'] as const;
 
 export type VoiceOverDirection = (typeof directions)[number];
@@ -40,11 +45,18 @@ export interface VoiceOverSessionStatus {
   cleanup?: VoiceOverCleanup;
 }
 
-export interface VoiceOverSession {
-  readonly url: string;
+export interface VoiceOverWindow {
+  readonly bundleId: string;
+  readonly processId: number;
+  readonly windowTitle: string;
+}
+
+interface VoiceOverSessionControls {
+  readonly signal: AbortSignal;
   readonly capabilities: readonly VoiceOverCommand['kind'][];
   currentSpeech(options?: { signal?: AbortSignal }): Promise<string | null>;
   move(direction: VoiceOverDirection, options?: { signal?: AbortSignal }): Promise<string | null>;
+  window(options?: { signal?: AbortSignal }): Promise<VoiceOverWindow>;
   status(): VoiceOverSessionStatus;
   receipt(id: string): VoiceOverCommandReceipt | { outcome: 'pending' } | undefined;
   run(
@@ -53,6 +65,22 @@ export interface VoiceOverSession {
   ): Promise<VoiceOverCommandReceipt | { outcome: 'pending'; dispatch: 'unknown' }>;
   close(): Promise<VoiceOverCleanup>;
 }
+
+export interface VoiceOverSession extends VoiceOverSessionControls {
+  readonly url: string;
+}
+
+export interface VoiceOverApplicationSession extends VoiceOverSessionControls {
+  readonly applicationId: string;
+}
+
+export type VoiceOverTarget = string | URL | { applicationId: string };
+type SafariURL = URL | `${'http' | 'https'}://${string}`;
+type SessionFor<T extends VoiceOverTarget> = T extends SafariURL
+  ? VoiceOverSession
+  : T extends { applicationId: string } | `${string}.${string}`
+    ? VoiceOverApplicationSession
+    : VoiceOverSession | VoiceOverApplicationSession;
 
 export class VoiceOverCommandError extends Error {
   constructor(readonly receipt: Exclude<VoiceOverCommandReceipt, { outcome: 'completed' }>) {
@@ -74,11 +102,11 @@ export class VoiceOverStartupError extends Error {
   }
 }
 
-export async function openVoiceOver(
-  input: string | URL,
+export async function openVoiceOver<T extends VoiceOverTarget>(
+  input: T,
   { signal }: { signal?: AbortSignal } = {},
-): Promise<VoiceOverSession> {
-  return (await openSession(input, signal)).session;
+): Promise<SessionFor<T>> {
+  return (await openSession(input, signal)).session as SessionFor<T>;
 }
 
 function operation(command: VoiceOverCommand): RunnerOperation {
@@ -102,13 +130,35 @@ interface CommandRecord {
   receipt?: VoiceOverCommandReceipt;
 }
 
-async function openSession(input: string | URL, openingSignal?: AbortSignal) {
-  const url = parseURL(input);
+function parseTarget(input: VoiceOverTarget): { url: string } | { applicationId: string } {
+  if (typeof input === 'string') {
+    const app = applicationIdSchema.safeParse(input);
+
+    return app.success ? { applicationId: app.data } : { url: parseURL(input) };
+  }
+
+  if (input instanceof URL) {
+    return { url: parseURL(input) };
+  }
+
+  if (!input || !applicationIdSchema.safeParse(input.applicationId).success) {
+    throw new Error('Provide a macOS application bundle identifier, such as com.apple.Safari.');
+  }
+
+  return { applicationId: input.applicationId };
+}
+
+async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) {
+  const target = parseTarget(input);
+  const focusLostReason =
+    'url' in target
+      ? 'The Safari automation window lost focus.'
+      : 'The target application window lost focus.';
   openingSignal?.throwIfAborted();
   const launch = prepareXCTest();
   const desktop = createDesktopRun(acquireDesktopLock(), interruptForFocusLoss);
   const { hasEvent } = desktop;
-  const target = createSafariTarget(url, desktop);
+  const safari = 'url' in target ? createSafariTarget(target.url, desktop) : undefined;
 
   const stop = new AbortController();
   const startupTimeout = AbortSignal.timeout(startupMs);
@@ -135,9 +185,10 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
 
     const preserveFailure = failure !== undefined && closeReason === undefined;
     closeReason ??= failure === undefined ? 'XCTest ended the session.' : errorMessage(failure);
+    stop.abort(new Error(closeReason));
     let reason = closeReason;
     try {
-      await target.close();
+      await safari?.close();
     } catch (error) {
       targetFailure = error;
       reason += `\nCould not complete Safari teardown: ${errorMessage(error)}`;
@@ -150,13 +201,20 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
 
   const finished = Promise.resolve()
     .then(async () => {
-      const titleMarker = await target.identify(startupSignal);
+      let runnerTarget: RunnerTarget;
+      if ('applicationId' in target) {
+        runnerTarget = { kind: 'application', applicationId: target.applicationId };
+      } else if (safari) {
+        runnerTarget = { kind: 'safari', titleMarker: await safari.identify(startupSignal) };
+      } else {
+        throw new Error('The Safari WebDriver target is missing.');
+      }
       startupSignal.throwIfAborted();
 
       return launch(desktop, {
         signal: stop.signal,
         sessionDeadline: deadline,
-        titleMarker,
+        target: runnerTarget,
       });
     })
     .then(() => finish(), finish);
@@ -219,12 +277,14 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
     }
   }
 
-  let startupTimeoutMessage = 'XCTest could not match the page to a foreground Safari window.';
+  let startupTimeoutMessage = safari
+    ? 'XCTest could not match the page to a foreground Safari window.'
+    : 'XCTest could not match the foreground application window.';
   try {
     await waitFor(() => (hasEvent('target-matched') ? true : undefined), startupSignal);
 
     startupTimeoutMessage = 'Timed out confirming the Safari page.';
-    await target.confirm(startupSignal);
+    await safari?.confirm(startupSignal);
     startupSignal.throwIfAborted();
     checkOpen();
 
@@ -255,10 +315,10 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
   }
 
   async function runCommand(
-    id: string | symbol,
+    id: string | symbol | undefined,
     op: RunnerOperation,
     signal?: AbortSignal,
-  ): Promise<VoiceOverCommandReceipt> {
+  ): Promise<VoiceOverCommandReceipt & { target?: VoiceOverWindow }> {
     if (closeReason || cleanup) {
       if (focusLoss) {
         return { outcome: 'interrupted', dispatch: 'not-sent', reason: focusLostReason };
@@ -271,12 +331,14 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
       return blocked('A VoiceOver command is in progress.');
     }
 
-    if (receipts.size >= commandLimit) {
+    if (id !== undefined && receipts.size >= commandLimit) {
       return blocked('The session command limit was reached. Close the session.');
     }
 
     const record: CommandRecord = { operation: op };
-    receipts.set(id, record);
+    if (id !== undefined) {
+      receipts.set(id, record);
+    }
 
     if (signal?.aborted) {
       record.receipt = {
@@ -294,9 +356,10 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
 
     const sequence = nextSequence++;
     let dispatch: VoiceOverCommandReceipt['dispatch'] = 'not-sent';
+    let window: VoiceOverWindow | undefined;
 
     try {
-      await target.verify(signal);
+      await safari?.verify(signal);
       checkOpen();
       signal?.throwIfAborted();
       desktop.send({ kind: 'command', sequence, operation: op });
@@ -321,8 +384,15 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
 
       if (reply.reason === undefined) {
         dispatch = 'sent';
-        await target.verify(signal);
+        await safari?.verify(signal);
         checkOpen();
+
+        if (op === 'scope') {
+          if (!reply.target) {
+            throw new Error('XCTest did not identify the foreground window.');
+          }
+          window = reply.target;
+        }
 
         record.receipt = {
           outcome: 'completed',
@@ -352,14 +422,13 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
         reason: focusLoss ? focusLostReason : errorMessage(error),
       };
 
-      // A failed send also closes the session to keep the native sequence in sync.
       void close(record.receipt.reason, !focusLoss);
     } finally {
       busy = false;
       armIdle();
     }
 
-    return { ...record.receipt };
+    return { ...record.receipt, ...(window && { target: window }) };
   }
 
   async function completedCommand(command: VoiceOverCommand, signal?: AbortSignal) {
@@ -373,8 +442,9 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
 
   armIdle();
 
-  const session: VoiceOverSession = {
-    url,
+  const session: VoiceOverSession | VoiceOverApplicationSession = {
+    ...target,
+    signal: stop.signal,
     capabilities: Object.freeze(['read', 'move']),
 
     async currentSpeech({ signal } = {}) {
@@ -383,6 +453,19 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
 
     async move(direction, { signal } = {}) {
       return (await completedCommand({ kind: 'move', direction }, signal)).speech;
+    },
+
+    async window({ signal } = {}) {
+      const receipt = await runCommand(undefined, 'scope', signal);
+      if (receipt.outcome !== 'completed') {
+        throw new VoiceOverCommandError(receipt);
+      }
+
+      if (!receipt.target) {
+        throw new Error('XCTest did not identify the foreground window.');
+      }
+
+      return receipt.target;
     },
 
     status() {
@@ -426,12 +509,12 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
     },
   };
 
-  return { session, close, lostFocus: () => focusLoss !== undefined };
+  return { session, close, lostFocus: () => focusLoss && focusLostReason };
 }
 
-export async function withVoiceOver<T>(
-  input: string | URL,
-  use: (session: VoiceOverSession) => Promise<T> | T,
+export async function withVoiceOver<T, TInput extends VoiceOverTarget = VoiceOverTarget>(
+  input: TInput,
+  use: (session: SessionFor<TInput>) => Promise<T> | T,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<T> {
   const { session, close, lostFocus } = await openSession(input, signal);
@@ -447,7 +530,7 @@ export async function withVoiceOver<T>(
 
     try {
       signal?.throwIfAborted();
-      value = await use(session);
+      value = await use(session as SessionFor<TInput>);
     } catch (error) {
       const cleanup = await close(errorMessage(error), true);
       const diagnostics = cleanup.diagnostics ? '\nDiagnostics: ' + cleanup.diagnostics : '';
@@ -470,8 +553,9 @@ export async function withVoiceOver<T>(
       );
     }
 
-    if (lostFocus()) {
-      throw new Error(focusLostReason);
+    const focusError = lostFocus();
+    if (focusError) {
+      throw new Error(focusError);
     }
 
     signal?.throwIfAborted();

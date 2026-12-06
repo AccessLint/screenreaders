@@ -1,26 +1,16 @@
 import { spawn } from 'node:child_process';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunScript } from './voiceover-tools.ts';
 
 const scripts = join(__dirname, '../scripts');
-const voiceOverStarter =
-  '/System/Library/CoreServices/VoiceOver.app/Contents/MacOS/VoiceOverStarter';
 const maxOutput = 256 * 1024;
 
-function runNative(
-  executable: string,
-  args: string[],
-  signal?: AbortSignal,
-  lockFd?: number,
-): Promise<string> {
+function runNative(executable: string, args: string[], signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted();
 
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
-      stdio: ['ignore', 'pipe', 'pipe', lockFd ?? 'ignore'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       signal,
     });
     let stdout = '';
@@ -67,25 +57,3 @@ function runNative(
 
 export const runScript: RunScript = (script, args, { signal } = {}) =>
   runNative('/usr/bin/osascript', [join(scripts, script), ...args], signal);
-
-export async function startVoiceOver() {
-  await runNative(voiceOverStarter, []);
-}
-
-export async function withStartupLock<T>(start: () => Promise<T>, signal: AbortSignal) {
-  if (process.platform !== 'darwin') {
-    return start();
-  }
-
-  const flags = constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW;
-  const lock = await open(join(tmpdir(), 'voiceover-testing-start.lock'), flags, 0o600);
-  try {
-    // macOS lockf acquires the lock on our inherited descriptor. It survives
-    // the helper's exit and releases when this server closes the descriptor.
-    await runNative('/usr/bin/lockf', ['-s', '-t', '0', '3'], signal, lock.fd);
-
-    return await start();
-  } finally {
-    await lock.close();
-  }
-}

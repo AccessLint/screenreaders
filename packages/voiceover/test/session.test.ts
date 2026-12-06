@@ -65,6 +65,64 @@ test('withVoiceOver rejects cancellation before opening Safari', async () => {
   expect(target.create).not.toHaveBeenCalled();
 });
 
+test.each(['openVoiceOver', 'withVoiceOver'] as const)(
+  '%s attaches by application ID and leaves browser ownership untouched',
+  async (api) => {
+    const applicationId = 'com.apple.TextEdit';
+    const window = { bundleId: applicationId, processId: 42, windowTitle: 'Test Document' };
+    const safari = stubSafariTarget();
+    const { directory } = desktopFixture(async (run, { signal, target }) => {
+      expect(target).toEqual({ kind: 'application', applicationId });
+      run.connect((request) => {
+        if (request.kind === 'ack' && request.event === 'target-matched') {
+          run.receive({ kind: 'event', event: 'voiceover-owned', initiallyEnabled: true });
+          run.receive({ kind: 'event', event: 'ready' });
+        } else if (request.kind === 'command') {
+          run.receive({
+            kind: 'reply',
+            reply: {
+              sequence: request.sequence,
+              dispatch: 'sent',
+              ...(request.operation === 'scope' ? { target: window } : { speech: 'Test Document' }),
+            },
+          });
+        }
+      });
+      run.receive({ kind: 'event', event: 'target-matched' });
+      while (!signal?.aborted) {
+        await delay(5);
+      }
+      run.receive({ kind: 'event', event: 'restored' });
+    });
+
+    try {
+      if (api === 'openVoiceOver') {
+        const session = await openVoiceOver(applicationId);
+        try {
+          expect(session.applicationId).toBe(applicationId);
+          expect(await session.window()).toEqual(window);
+        } finally {
+          expect(await session.close()).toMatchObject({
+            status: 'verified',
+            browser: 'not-launched',
+          });
+        }
+      } else {
+        expect(
+          await withVoiceOver({ applicationId }, async (session) => {
+            expect(session.applicationId).toBe(applicationId);
+
+            return session.currentSpeech();
+          }),
+        ).toBe('Test Document');
+      }
+      expect(safari.create).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 test('confirms the Safari target, reuses its command cursor, and cleans up when the window changes', async () => {
   const target = stubSafariTarget();
   const observed: string[] = [];
@@ -73,8 +131,8 @@ test('confirms the Safari target, reuses its command cursor, and cleans up when 
     forward: 'Second heading',
   };
   let session: VoiceOverSession | undefined;
-  const { directory, lock } = desktopFixture(async (run, { signal, titleMarker }) => {
-    expect(titleMarker).toBe(target.marker);
+  const { directory, lock } = desktopFixture(async (run, { signal, target: selection }) => {
+    expect(selection).toEqual({ kind: 'safari', titleMarker: target.marker });
     expect(target.confirm).not.toHaveBeenCalled();
 
     run.connect((message) => {

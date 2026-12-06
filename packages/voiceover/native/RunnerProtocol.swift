@@ -1,15 +1,51 @@
 import Foundation
 
 struct RunnerBootstrap: Decodable {
-    private static let supportedVersion = 7
+    private static let supportedVersion = 8
 
     private enum CodingKeys: String, CodingKey {
-        case version, endpoint, credential, titleMarker
+        case version, endpoint, credential, target
+    }
+
+    enum Target: Decodable {
+        private enum CodingKeys: String, CodingKey {
+            case kind, titleMarker, applicationId
+        }
+
+        private enum Kind: String, Decodable {
+            case safari, application
+        }
+
+        case safari(titleMarker: String)
+        case application(bundleIdentifier: String)
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            switch try values.decode(Kind.self, forKey: .kind) {
+            case .safari:
+                let marker = try values.decode(String.self, forKey: .titleMarker)
+                guard !marker.isEmpty else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .titleMarker, in: values, debugDescription: "Missing page marker.")
+                }
+                self = .safari(titleMarker: marker)
+            case .application:
+                let id = try values.decode(String.self, forKey: .applicationId)
+                guard id.utf8.count <= 255,
+                    id.wholeMatch(of: /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/) != nil
+                else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .applicationId, in: values,
+                        debugDescription: "Invalid application bundle identifier.")
+                }
+                self = .application(bundleIdentifier: id)
+            }
+        }
     }
 
     let endpoint: URL
     let credential: String
-    let titleMarker: String
+    let target: Target
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -28,22 +64,15 @@ struct RunnerBootstrap: Decodable {
                 debugDescription: "Expected an IPv4 loopback WebSocket URL with a port.")
         }
 
-        let marker = try values.decode(String.self, forKey: .titleMarker)
-        guard !marker.isEmpty else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .titleMarker, in: values,
-                debugDescription: "Missing browser title marker.")
-        }
-
         self.endpoint = endpoint
         credential = try values.decode(String.self, forKey: .credential)
-        titleMarker = marker
+        target = try values.decode(Target.self, forKey: .target)
     }
 }
 
 struct RunnerCommand: Decodable {
     enum Operation: String, Decodable {
-        case read, forward, backward, `in`, out
+        case read, forward, backward, `in`, out, scope
     }
 
     let sequence: Int
@@ -73,20 +102,30 @@ struct RunnerReply: Encodable {
         let source: CursorProgressSource?
     }
 
+    struct Window: Encodable {
+        let bundleId: String
+        let processId: pid_t
+        let windowTitle: String
+    }
+
     let sequence: Int
     let dispatch: Dispatch
     let speech: String?
     let reason: String?
     let cursorProgress: CursorProgress?
     let cursorProgressSource: CursorProgressSource?
+    let target: Window?
 
-    init(sequence: Int, speech: String?, cursor: CursorObservation? = nil) {
+    init(
+        sequence: Int, speech: String?, cursor: CursorObservation? = nil, target: Window? = nil
+    ) {
         self.sequence = sequence
         dispatch = .sent
         self.speech = speech
         reason = nil
         cursorProgress = cursor?.progress
         cursorProgressSource = cursor?.source
+        self.target = target
     }
 
     init(sequence: Int, dispatch: Dispatch, reason: String) {
@@ -96,6 +135,7 @@ struct RunnerReply: Encodable {
         self.reason = reason
         cursorProgress = nil
         cursorProgressSource = nil
+        target = nil
     }
 }
 

@@ -4,10 +4,10 @@ Test websites with macOS VoiceOver from TypeScript, a test runner, or a coding a
 
 | Package | Use it to |
 | --- | --- |
-| [`@accesslint/voiceover`](packages/voiceover/README.md) | Navigate Safari with the VoiceOver cursor and read its speech from TypeScript. |
+| [`@accesslint/voiceover`](packages/voiceover/README.md) | Navigate Safari or a foreground macOS app with VoiceOver and read its speech from TypeScript. |
 | [`@accesslint/voiceover-playwright`](packages/voiceover-playwright/README.md) | Run a VoiceOver session in a Playwright test. |
 | [`@accesslint/voiceover-vitest`](packages/voiceover-vitest/README.md) | Run a VoiceOver session in a Vitest test. |
-| [`@accesslint/voiceover-mcp`](packages/voiceover-mcp/README.md) | Run the local server for the [VoiceOver Testing plugin](https://github.com/AccessLint/voiceover-agent-skills) in Codex and Claude Code. |
+| [`@accesslint/voiceover-mcp`](packages/voiceover-mcp/README.md) | Run scoped VoiceOver sessions from an MCP client such as Codex or Claude Code. |
 
 [`@accesslint/auto-vo`](packages/auto-vo/README.md) is deprecated. Use [`@accesslint/voiceover`](packages/voiceover/README.md) for new code and migrations.
 
