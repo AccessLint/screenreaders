@@ -43,7 +43,10 @@ jobs:
       - run: bun run --filter @accesslint/voiceover schema:check
       - run: bun run test:voiceover
       - run: bun run --filter @accesslint/voiceover-mcp check
-      - name: Publish to npm with provenance
-        env:
-          NPM_PACKAGE: ${{ inputs.package == 'mcp' && '@accesslint/voiceover-mcp' || '@accesslint/voiceover' }}
-        run: npm publish --workspace "$NPM_PACKAGE" --access public --provenance
+      - name: Stage SDK on npm with provenance
+        if: inputs.package == 'sdk'
+        working-directory: packages/voiceover
+        run: npm stage publish . --access public --provenance
+      - name: Publish MCP to npm with provenance
+        if: inputs.package == 'mcp'
+        run: npm publish --workspace @accesslint/voiceover-mcp --access public --provenance
