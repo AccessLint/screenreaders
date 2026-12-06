@@ -1,15 +1,15 @@
 import Foundation
 
 struct RunnerBootstrap: Decodable {
-    private static let supportedVersion = 4
+    private static let supportedVersion = 7
 
     private enum CodingKeys: String, CodingKey {
-        case version, endpoint, credential, webKitTitleMarker
+        case version, endpoint, credential, titleMarker
     }
 
     let endpoint: URL
     let credential: String
-    let webKitTitleMarker: String
+    let titleMarker: String
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -28,16 +28,16 @@ struct RunnerBootstrap: Decodable {
                 debugDescription: "Expected an IPv4 loopback WebSocket URL with a port.")
         }
 
-        let marker = try values.decode(String.self, forKey: .webKitTitleMarker)
+        let marker = try values.decode(String.self, forKey: .titleMarker)
         guard !marker.isEmpty else {
             throw DecodingError.dataCorruptedError(
-                forKey: .webKitTitleMarker, in: values,
-                debugDescription: "Missing WebKit title marker.")
+                forKey: .titleMarker, in: values,
+                debugDescription: "Missing browser title marker.")
         }
 
         self.endpoint = endpoint
         credential = try values.decode(String.self, forKey: .credential)
-        webKitTitleMarker = marker
+        titleMarker = marker
     }
 }
 
@@ -57,9 +57,20 @@ struct RunnerReply: Encodable {
         case unknown
     }
 
-    // Evidence from successive samples. A repeated observation can still hide movement within a container.
     enum CursorProgress: String, Encodable {
         case changed, unchanged, unknown
+    }
+
+    enum CursorProgressSource: String, Encodable {
+        case cursorSample = "cursor-sample"
+        case speech
+    }
+
+    struct CursorObservation {
+        static let unknown = Self(progress: .unknown, source: nil)
+
+        let progress: CursorProgress
+        let source: CursorProgressSource?
     }
 
     let sequence: Int
@@ -67,13 +78,15 @@ struct RunnerReply: Encodable {
     let speech: String?
     let reason: String?
     let cursorProgress: CursorProgress?
+    let cursorProgressSource: CursorProgressSource?
 
-    init(sequence: Int, speech: String?, cursorProgress: CursorProgress? = nil) {
+    init(sequence: Int, speech: String?, cursor: CursorObservation? = nil) {
         self.sequence = sequence
         dispatch = .sent
         self.speech = speech
         reason = nil
-        self.cursorProgress = cursorProgress
+        cursorProgress = cursor?.progress
+        cursorProgressSource = cursor?.source
     }
 
     init(sequence: Int, dispatch: Dispatch, reason: String) {
@@ -82,6 +95,7 @@ struct RunnerReply: Encodable {
         speech = nil
         self.reason = reason
         cursorProgress = nil
+        cursorProgressSource = nil
     }
 }
 
@@ -92,7 +106,13 @@ struct RunnerEvent: Encodable {
         case voiceOverOwned = "voiceover-owned"
         case voiceOverSettled = "voiceover-settled"
         case enableFailed = "enable-failed"
+        case focusLost = "focus-lost"
         case restored, ready
+    }
+
+    struct InterruptedCommand: Encodable {
+        let sequence: Int
+        let dispatch: RunnerReply.Dispatch
     }
 
     let kind = "event"
@@ -100,6 +120,7 @@ struct RunnerEvent: Encodable {
     private let pid: pid_t?
     private let initiallyEnabled: Bool?
     private let session: UInt32?
+    private let command: InterruptedCommand?
 
     var name: String { event.rawValue }
 
@@ -107,26 +128,29 @@ struct RunnerEvent: Encodable {
         Self(.runnerStarted, pid: pid)
     }
 
-    static func targetMatched(pid: pid_t) -> Self {
-        Self(.targetMatched, pid: pid)
-    }
-
     static func voiceOverOwned(initiallyEnabled: Bool, session: UInt32?) -> Self {
         Self(.voiceOverOwned, initiallyEnabled: initiallyEnabled, session: session)
     }
 
+    static func focusLost(command: InterruptedCommand?) -> Self {
+        Self(.focusLost, command: command)
+    }
+
+    static let targetMatched = Self(.targetMatched)
     static let voiceOverSettled = Self(.voiceOverSettled)
     static let enableFailed = Self(.enableFailed)
     static let restored = Self(.restored)
     static let ready = Self(.ready)
 
     private init(
-        _ event: Name, pid: pid_t? = nil, initiallyEnabled: Bool? = nil, session: UInt32? = nil
+        _ event: Name, pid: pid_t? = nil, initiallyEnabled: Bool? = nil, session: UInt32? = nil,
+        command: InterruptedCommand? = nil
     ) {
         self.event = event
         self.pid = pid
         self.initiallyEnabled = initiallyEnabled
         self.session = session
+        self.command = command
     }
 }
 

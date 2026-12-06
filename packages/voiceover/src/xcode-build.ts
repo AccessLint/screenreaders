@@ -56,13 +56,17 @@ export function xcodeBuildKey(native: string, identity: XcodeBuildIdentity): str
 
 function artifacts(derivedData: string) {
   const productDirectory = path.join(derivedData, 'Build', 'Products');
-  if (!fs.statSync(productDirectory, { throwIfNoEntry: false })?.isDirectory()) return;
+  if (!fs.statSync(productDirectory, { throwIfNoEntry: false })?.isDirectory()) {
+    return;
+  }
 
   const manifests = fs
     .readdirSync(productDirectory)
     .filter((file) => file.startsWith(`${scheme}_`) && path.extname(file) === '.xctestrun');
   const [manifest] = manifests;
-  if (manifest === undefined || manifests.length !== 1) return;
+  if (manifest === undefined || manifests.length !== 1) {
+    return;
+  }
 
   const xctestrun = path.join('Build', 'Products', manifest);
   const fingerprint = createHash('sha256');
@@ -70,7 +74,9 @@ function artifacts(derivedData: string) {
   for (const file of [xctestrun, ...productFiles]) {
     const absolute = path.join(derivedData, file);
     const stat = fs.statSync(absolute, { throwIfNoEntry: false });
-    if (!stat?.isFile() || !stat.size) return;
+    if (!stat?.isFile() || !stat.size) {
+      return;
+    }
     const digest = createHash('sha256').update(fs.readFileSync(absolute)).digest('hex');
     fingerprint.update(JSON.stringify([file, stat.mode, digest]));
   }
@@ -93,7 +99,9 @@ export async function ensureXCTestProducts(derivedData: string, build: () => Pro
   await build();
 
   const built = artifacts(derivedData);
-  if (!built) throw new Error('Xcode did not produce a complete VoiceOver runner and .xctestrun.');
+  if (!built) {
+    throw new Error('Xcode did not produce a complete VoiceOver runner and .xctestrun.');
+  }
 
   const temporary = complete + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(built), { flag: 'wx', mode: 0o600 });

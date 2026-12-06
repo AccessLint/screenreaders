@@ -60,6 +60,7 @@ test.skipIf(process.platform !== 'darwin')(
           '-swift-version',
           '6',
           localPath('../native/RunnerProtocol.swift'),
+          localPath('../native/VoiceOverCursor.swift'),
           localPath('./runner-contract.swift'),
           '-o',
           binary,
@@ -67,14 +68,17 @@ test.skipIf(process.platform !== 'darwin')(
         { encoding: 'utf8', timeout: 25_000 },
       );
 
-      if (compile.error || compile.status !== 0)
+      if (compile.error || compile.status !== 0) {
         throw new Error(compile.stderr, { cause: compile.error });
+      }
 
       const run = spawnSync(binary, [localPath('./runner-contract.json')], {
         encoding: 'utf8',
       });
 
-      if (run.error || run.status !== 0) throw new Error(run.stderr, { cause: run.error });
+      if (run.error || run.status !== 0) {
+        throw new Error(run.stderr, { cause: run.error });
+      }
 
       const frames = JSON.parse(run.stdout);
       const expectedReplies = Object.fromEntries(

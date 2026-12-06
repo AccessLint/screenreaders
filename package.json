@@ -11,7 +11,7 @@
     "format:ts": "biome check --write --only=plugin .",
     "format:swift": "xcrun swift-format format --in-place --recursive packages/voiceover/native packages/voiceover/test",
     "test:auto-vo": "bun run --filter @accesslint/auto-vo test",
-    "test:voiceover": "bun run --filter @accesslint/voiceover --filter @accesslint/voiceover-cli test"
+    "test:voiceover": "bun run --filter @accesslint/voiceover test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

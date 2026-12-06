@@ -4,7 +4,7 @@ Use `@accesslint/voiceover-playwright` alongside `@playwright/test`. Its `test` 
 
 ## Interactive tests
 
-Run `npx playwright install webkit` to install the WebKit browser for your Playwright version. Configure a dedicated project and let Playwright start your application and headed browser. Use one worker in a logged-in Mac desktop session with other headed Playwright WebKit instances closed. [Playwright browser setup](https://playwright.dev/docs/browsers#webkit)
+Enable Safari WebDriver and run the VoiceOver project with one worker in a logged-in Mac desktop session. Playwright Test can start your application through `webServer`. The fixture opens its own Safari automation window. [Safari setup and native requirements](../voiceover/README.md)
 
 ```ts
 import { defineConfig } from '@playwright/test';
@@ -18,37 +18,35 @@ export default defineConfig({
   projects: [{
     name: 'voiceover',
     testMatch: '**/*.voiceover.spec.ts',
-    use: { baseURL: 'http://127.0.0.1:4173', browserName: 'webkit', headless: false },
+    use: { baseURL: 'http://127.0.0.1:4173' },
   }],
 });
 ```
 
-Run it with `npx playwright test --project=voiceover --workers=1`. Tests that request `voiceover` navigate the Playwright `page` to `baseURL` and attach to that window. Set `voiceoverURL` to an absolute URL or a path relative to `baseURL` to choose another target.
+Run it with `npx playwright test --project=voiceover --workers=1`. The `voiceover` fixture opens `baseURL` in Safari. Set `voiceoverURL` to an absolute URL or a path relative to `baseURL` to choose another target. Request `voiceover` for Safari tests. Playwright's `browser`, `context`, and `page` fixtures target Playwright-managed browsers.
 
 ```ts
 import { expect, test } from '@accesslint/voiceover-playwright';
 
 test.use({ voiceoverURL: '/checkout' });
 
-test('captures checkout navigation', async ({ page, voiceover }, testInfo) => {
-  await expect(page).toHaveTitle(/Checkout/);
-  const before = await voiceover.run({ id: 'start', command: { kind: 'read' } });
-  const after = await voiceover.run({
-    id: 'next',
-    command: { kind: 'move', direction: 'forward' },
-  });
+test('captures checkout navigation', async ({ voiceover }, testInfo) => {
+  const before = await voiceover.currentSpeech();
+  const after = await voiceover.move('forward');
+  expect([before, after].some((speech) => speech !== null)).toBe(true);
 
   await testInfo.attach('VoiceOver transcript', {
     body: JSON.stringify([before, after], null, 2),
     contentType: 'application/json',
   });
-  expect(after.outcome).toBe('completed');
 });
 ```
 
-Playwright owns the browser, context, page, and navigation. Keep the original page as the only open page and await browser and VoiceOver commands in sequence. The VoiceOver fixture has its own timeout and releases the desktop lease before Playwright disposes of the page. [Playwright fixture lifecycle](https://playwright.dev/docs/test-fixtures) · [Playwright web server](https://playwright.dev/docs/test-webserver) · [Test attachments](https://playwright.dev/docs/api/class-testinfo#test-info-attach)
+Use `expect(speech).toEqual(expect.stringContaining('Checkout'))` when the cursor has reached the item you want to verify. If speech can settle asynchronously, poll `voiceover.currentSpeech()` with `expect.poll()`. Await each `move()` once outside the polling callback so retries only sample speech. The fixture closes Safari and restores VoiceOver after the test, including when an assertion fails or the test times out. [Playwright assertions](https://playwright.dev/docs/test-assertions) · [Playwright fixture lifecycle](https://playwright.dev/docs/test-fixtures)
 
-To run the two-heading smoke test from the packed test consumer, use `ACCESSLINT_WEBKIT_LIVE=1 npx playwright test playwright/webkit-live.spec.ts --workers=1` on a dedicated graphical Mac. The test reports native window matching separately from speech and checks that Playwright can still query the page after VoiceOver closes.
+Keep the Safari automation window in the foreground during the test. Switching to another window or app interrupts the session and starts cleanup, even when the test is between VoiceOver commands.
+
+To run the two-heading smoke test from the packed test consumer, use `ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/safari-live.spec.ts --workers=1` on a graphical Mac with Safari automation enabled. The test checks speech order and the Safari and VoiceOver cleanup receipt.
 
 ## One-shot capture
 

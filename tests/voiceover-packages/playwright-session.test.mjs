@@ -18,52 +18,39 @@ const record = (event, url) => appendFileSync(process.env.VOICEOVER_FIXTURE_LOG,
 
 require.cache[sdkPath].exports = {
   ...sdk,
-  async withWebKitVoiceOver(page, use) {
-    const url = page.url();
+  async withVoiceOver(target, use) {
+    const url = target.href;
+    const utterances = ['First heading', 'Second heading'];
     let position = 0;
-    record('attach', url);
+    record('open Safari', url);
     try {
       await use({
         url,
-        async run({ command }) {
-          if (command.kind === 'move') position++;
-          return position;
+        async currentSpeech() {
+          return utterances[position] ?? null;
+        },
+        async move(direction) {
+          if (direction === 'forward') position++;
+          return utterances[position] ?? null;
         },
       });
     } finally {
       await delay(200);
-      if (page.isClosed()) throw new Error('Playwright closed the page before VoiceOver restored.');
-      record('release', url);
+      record('close Safari', url);
     }
   },
 };
 
-const { expect, test: voiceoverTest } = require('@accesslint/voiceover-playwright');
-const test = voiceoverTest.extend({
-  page: async ({}, use) => {
-    let currentURL = '';
-    let closed = false;
-    try {
-      await use({
-        async goto(url) { currentURL = url; record('navigate', url); },
-        url: () => currentURL,
-        isClosed: () => closed,
-      });
-    } finally {
-      closed = true;
-      record('close page', currentURL);
-    }
-  },
-});
-test.use({ baseURL: 'http://127.0.0.1:4173/', browserName: 'webkit', headless: false });
+const { expect, test } = require('@accesslint/voiceover-playwright');
+test.use({ baseURL: 'http://127.0.0.1:4173/' });
 
 test('starts no session when the fixture is outside the test dependencies', () => {});
 
-test('reuses one lease on the test page', async ({ page, voiceover }) => {
+test('reuses one Safari session across speech assertions', async ({ voiceover }) => {
   expect(voiceover.url).toBe('http://127.0.0.1:4173/');
-  expect(voiceover.url).toBe(page.url());
-  expect(await voiceover.run({ id: 'first', command: { kind: 'read' } })).toBe(0);
-  expect(await voiceover.run({ id: 'next', command: { kind: 'move', direction: 'forward' } })).toBe(1);
+  expect(await voiceover.currentSpeech()).toBe('First heading');
+  expect(await voiceover.move('forward')).toBe('Second heading');
+  expect(await voiceover.currentSpeech()).toBe('Second heading');
 });
 
 test.describe('interrupted test', () => {
@@ -75,9 +62,22 @@ test.describe('interrupted test', () => {
     await new Promise(() => {});
   });
 });
+
+test.describe('failed assertion', () => {
+  test.use({ voiceoverURL: 'https://example.com/order' });
+
+  test('closes the Safari session after the assertion fails', async ({ voiceover }) => {
+    expect(voiceover.url).toBe('https://example.com/order');
+    expect(await voiceover.currentSpeech(), 'Speech assertion failed').toBe('Missing heading');
+  });
+});
+
+test('rejects the Playwright page fixture', ({ page }) => {
+  throw new Error('Unexpected Playwright page: ' + page.url());
+});
 `;
 
-test('the packed Playwright session is lazy and releases VoiceOver before closing the page', t => {
+test('the packed Playwright fixture owns a lazy Safari session and tears down on test failures', t => {
   const directory = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '.playwright-session-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const log = join(directory, 'voiceover.events');
@@ -91,17 +91,17 @@ test('the packed Playwright session is lazy and releases VoiceOver before closin
   assert.ifError(child.error);
   assert.equal(child.status, 1, child.stderr || child.stdout);
   assert.match(child.stdout, /Test timeout of 100ms exceeded/);
+  assert.match(child.stdout, /Speech assertion failed/);
+  assert.match(child.stdout, /The Playwright browser, context, and page fixtures require a Playwright browser/);
   const report = JSON.parse(child.stdout);
   assert.equal(report.stats.expected, 2, child.stdout);
-  assert.equal(report.stats.unexpected, 1, child.stdout);
+  assert.equal(report.stats.unexpected, 3, child.stdout);
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [
-    'navigate http://127.0.0.1:4173/',
-    'attach http://127.0.0.1:4173/',
-    'release http://127.0.0.1:4173/',
-    'close page http://127.0.0.1:4173/',
-    'navigate http://127.0.0.1:4173/checkout',
-    'attach http://127.0.0.1:4173/checkout',
-    'release http://127.0.0.1:4173/checkout',
-    'close page http://127.0.0.1:4173/checkout',
+    'open Safari http://127.0.0.1:4173/',
+    'close Safari http://127.0.0.1:4173/',
+    'open Safari http://127.0.0.1:4173/checkout',
+    'close Safari http://127.0.0.1:4173/checkout',
+    'open Safari https://example.com/order',
+    'close Safari https://example.com/order',
   ]);
 });

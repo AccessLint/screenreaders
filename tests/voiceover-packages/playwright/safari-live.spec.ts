@@ -2,11 +2,11 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { attachVoiceOverToWebKit, type VoiceOverSession } from '@accesslint/voiceover';
+import type { VoiceOverSession } from '@accesslint/voiceover';
 import { expect, test as base } from '@accesslint/voiceover-playwright';
 
 const headings = ['Cobalt Meridian', 'Amber Switchback'];
-const title = 'Playwright WebKit VoiceOver fixture';
+const title = 'Safari VoiceOver fixture';
 
 const test = base.extend({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object pattern for fixture dependencies.
@@ -35,21 +35,13 @@ const test = base.extend({
   },
 });
 
-test.use({ browserName: 'webkit', headless: false });
-test.skip(process.env.ACCESSLINT_WEBKIT_LIVE !== '1', 'Requires a dedicated graphical Mac.');
+test.skip(process.env.ACCESSLINT_SAFARI_LIVE !== '1', 'Requires a dedicated graphical Mac.');
 
-test('matches a headed WebKit page, reads both headings, and releases VoiceOver', async ({
-  page,
-  baseURL,
+test('matches the Safari window, reads both headings, and restores VoiceOver', async ({
+  voiceover,
 }, testInfo) => {
   test.setTimeout(180_000);
-
-  if (!baseURL) throw new Error('The WebKit smoke server did not provide a URL.');
-
-  await page.goto(baseURL);
-  await expect(page.getByRole('heading')).toHaveText(headings);
-
-  const voiceover = await attachVoiceOverToWebKit(page);
+  expect(voiceover.status().phase).toBe('ready');
   try {
     await hearHeadings(voiceover);
   } finally {
@@ -60,13 +52,11 @@ test('matches a headed WebKit page, reads both headings, and releases VoiceOver'
       contentType: 'application/json',
     });
 
-    expect(cleanup).toMatchObject({
+    expect.soft(cleanup).toMatchObject({
       status: 'verified',
       voiceover: 'restored',
-      browser: 'playwright-owned',
+      browser: 'closed',
     });
-    await expect(page).toHaveTitle(title);
-    await expect(page.getByRole('heading')).toHaveText(headings);
   }
 });
 
@@ -101,14 +91,11 @@ async function hearHeadings(voiceover: VoiceOverSession) {
     const heading = headings.find((text) => utterance?.includes(text));
 
     if (heading && !heard.has(heading)) {
-      const current = await voiceover.run({ id: 'heading-' + move, command: { kind: 'read' } });
-      expect(current).toMatchObject({
-        outcome: 'completed',
-        speech: expect.stringContaining(heading),
-      });
+      const current = await voiceover.currentSpeech();
+      expect(current).toEqual(expect.stringContaining(heading));
       heard.add(heading);
     }
   }
 
-  expect(heard).toEqual(new Set(headings));
+  expect([...heard]).toEqual(headings);
 }

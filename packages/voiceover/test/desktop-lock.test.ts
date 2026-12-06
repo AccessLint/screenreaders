@@ -22,7 +22,9 @@ function fixture() {
 async function exitedPid() {
   const child = spawn(process.execPath, ['-e', '']);
   const [code] = await once(child, 'exit');
-  if (code !== 0 || !child.pid) throw new Error('Could not create a test owner.');
+  if (code !== 0 || !child.pid) {
+    throw new Error('Could not create a test owner.');
+  }
 
   return child.pid;
 }
@@ -38,7 +40,9 @@ test.each([
     fs.mkdirSync(directory);
     fs.writeFileSync(path.join(directory, 'pid'), String(process.pid));
     fs.writeFileSync(path.join(directory, 'session'), path.join(cache, 'run-old'));
-    if (contents !== undefined) fs.writeFileSync(path.join(directory, 'state.json'), contents);
+    if (contents !== undefined) {
+      fs.writeFileSync(path.join(directory, 'state.json'), contents);
+    }
 
     expect(inspectDesktopLock(cache)).toEqual({
       state: 'cleanup-unverified',
@@ -59,7 +63,9 @@ test.skipIf(process.platform !== 'darwin')(
       const active = inspectDesktopLock(cache);
       expect(active.state).toBe('active');
       const { runId } = active;
-      if (!runId) throw new Error('Missing test run ID.');
+      if (!runId) {
+        throw new Error('Missing test run ID.');
+      }
 
       try {
         expect(() => acquireDesktopLock(cache)).toThrow(/locked/);

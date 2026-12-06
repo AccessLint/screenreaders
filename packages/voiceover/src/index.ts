@@ -1,24 +1,22 @@
 export {
-  captureVoiceOver,
-  type CaptureVoiceOverOptions,
-  type VoiceOverTranscript,
-} from './voiceover';
-export {
   getVoiceOverLockStatus,
   recoverVoiceOverLock,
   type VoiceOverCleanup,
   type VoiceOverLockStatus,
 } from './desktop-lock';
 export {
-  attachVoiceOverToWebKit,
+  captureVoiceOver,
   openVoiceOver,
-  withWebKitVoiceOver,
   withVoiceOver,
+  VoiceOverCommandError,
   VoiceOverStartupError,
+  type CaptureVoiceOverOptions,
   type VoiceOverCommand,
   type VoiceOverCommandReceipt,
+  type VoiceOverCursorProgress,
+  type VoiceOverCursorProgressSource,
   type VoiceOverDirection,
   type VoiceOverSession,
   type VoiceOverSessionStatus,
-} from './session';
-export type { PlaywrightWebKitPage } from './webkit-attachment';
+  type VoiceOverTranscript,
+} from './voiceover';

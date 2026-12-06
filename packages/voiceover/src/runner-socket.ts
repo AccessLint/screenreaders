@@ -29,8 +29,9 @@ export async function listenForRunner({
   let failure: Error | undefined;
 
   function send(request: RunnerRequest) {
-    if (peer?.readyState !== WebSocket.OPEN)
+    if (peer?.readyState !== WebSocket.OPEN) {
       throw new Error('The XCTest runner connection is closed.');
+    }
     peer.send(JSON.stringify(request));
   }
 
@@ -57,11 +58,14 @@ export async function listenForRunner({
       websocket.once('close', () => clearInterval(heartbeat));
       websocket.on('message', (data, binary) => {
         try {
-          if (binary) throw new Error('Expected a text message from XCTest.');
+          if (binary) {
+            throw new Error('Expected a text message from XCTest.');
+          }
           const message = decodeRunnerMessage(data.toString());
 
-          if (message.kind === 'event' && cancellation && message.event === 'voiceover-owned')
+          if (message.kind === 'event' && cancellation && message.event === 'voiceover-owned') {
             return;
+          }
 
           receive(message);
           if (
@@ -79,7 +83,9 @@ export async function listenForRunner({
 
       connected(send);
       heartbeat = setInterval(() => {
-        if (websocket.readyState === WebSocket.OPEN) send({ kind: 'heartbeat' });
+        if (websocket.readyState === WebSocket.OPEN) {
+          send({ kind: 'heartbeat' });
+        }
       }, 1_000);
     });
   });
@@ -99,7 +105,9 @@ export async function listenForRunner({
     error: () => failure,
     cancel() {
       cancellation = true;
-      if (peer?.readyState === WebSocket.OPEN) send({ kind: 'cancel' });
+      if (peer?.readyState === WebSocket.OPEN) {
+        send({ kind: 'cancel' });
+      }
     },
     close() {
       cancellation = true;

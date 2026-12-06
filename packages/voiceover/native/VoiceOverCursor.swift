@@ -5,12 +5,60 @@ import OSLog
 
 @MainActor
 final class VoiceOverCursor {
-    private struct Sample {
+    struct Sample {
         let bounds: CGRect
         let element: AXUIElement
-        let speech: String?
     }
 
+    private let sample: ((CGRect) -> Sample?)?
+    private var previousSample: (cursor: Sample, speech: String?)?
+    private var previousForwardSpeech: String?
+
+    convenience init(browserPID: pid_t, voiceOverBundleIdentifier: String) {
+        let sampler = VoiceOverCursorSampler(
+            browserPID: browserPID, voiceOverBundleIdentifier: voiceOverBundleIdentifier)
+        self.init(sample: sampler.map { $0.sample(in:) })
+    }
+
+    init(sample: ((CGRect) -> Sample?)?) {
+        self.sample = sample
+    }
+
+    func observe(
+        _ operation: RunnerCommand.Operation, in window: @autoclosure () -> CGRect?, speech: String?
+    ) -> RunnerReply.CursorObservation? {
+        let current = sample.flatMap { sampler in window().flatMap(sampler) }
+        let previous = previousSample
+        previousSample = current.map { (cursor: $0, speech: speech) }
+
+        // A read can refresh the native sample while preserving the last forward move's speech.
+        guard operation != .read else { return nil }
+        defer { previousForwardSpeech = operation == .forward ? speech : nil }
+
+        if let previous, let current {
+            let sameElement = CFEqual(previous.cursor.element, current.element)
+            let sameBounds = previous.cursor.bounds == current.bounds
+            if !sameElement, !sameBounds {
+                return .init(progress: .changed, source: .cursorSample)
+            }
+            if sameElement, sameBounds, let speech, speech == previous.speech {
+                return .init(progress: .unchanged, source: .cursorSample)
+            }
+        }
+
+        guard operation == .forward || operation == .backward,
+            let speech, let previousForwardSpeech
+        else { return .unknown }
+
+        if speech.utf16.elementsEqual(previousForwardSpeech.utf16) {
+            return .init(progress: .unchanged, source: .speech)
+        }
+        return operation == .backward ? .init(progress: .changed, source: .speech) : .unknown
+    }
+}
+
+@MainActor
+private struct VoiceOverCursorSampler {
     // Apple Event property code "vocu" in VoiceOver.sdef.
     private static let cursorProperty: OSType = 0x766F_6375
     private static let eventClass = AEEventClass(kAECoreSuite)
@@ -21,7 +69,6 @@ final class VoiceOverCursor {
     private let browser: AXUIElement
     private let voiceOver: NSAppleEventDescriptor
     private let boundsProperty: NSAppleEventDescriptor
-    private var previous: Sample?
 
     init?(browserPID: pid_t, voiceOverBundleIdentifier: String) {
         guard AXIsProcessTrusted() else {
@@ -54,21 +101,7 @@ final class VoiceOverCursor {
         self.boundsProperty = bounds
     }
 
-    func observe(in window: CGRect?, speech: String?) -> RunnerReply.CursorProgress {
-        let current = window.flatMap { sample(in: $0, speech: speech) }
-        defer { previous = current }
-
-        guard let previous, let current else { return .unknown }
-
-        let sameElement = CFEqual(previous.element, current.element)
-        if !sameElement, previous.bounds != current.bounds { return .changed }
-        if sameElement, previous.bounds == current.bounds, let speech, speech == previous.speech {
-            return .unchanged
-        }
-        return .unknown
-    }
-
-    private func sample(in window: CGRect, speech: String?) -> Sample? {
+    func sample(in window: CGRect) -> VoiceOverCursor.Sample? {
         let request = NSAppleEventDescriptor(
             eventClass: Self.eventClass, eventID: Self.getData, targetDescriptor: voiceOver,
             returnID: AEReturnID(kAutoGenerateReturnID),
@@ -99,7 +132,7 @@ final class VoiceOverCursor {
             return nil
         }
 
-        return Sample(bounds: bounds, element: hit, speech: speech)
+        return .init(bounds: bounds, element: hit)
     }
 
     private static func property(_ code: OSType, of container: NSAppleEventDescriptor)

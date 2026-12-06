@@ -1,10 +1,9 @@
 ## Screen Reader automation
 
-- [VoiceOver](packages/voiceover/README.md) provides a TypeScript API for capturing VoiceOver speech from headed Playwright WebKit on macOS
-- [VoiceOver CLI](packages/voiceover-cli/README.md) runs `voiceover open <url>`
+- [VoiceOver Testing](https://github.com/AccessLint/voiceover-agent-skills) provides a local MCP server and skill for testing VoiceOver journeys in Codex and Claude Code
+- [VoiceOver](packages/voiceover/README.md) provides a TypeScript API for capturing VoiceOver speech from Safari on macOS
 - [Playwright](packages/voiceover-playwright/README.md) and [Vitest](packages/voiceover-vitest/README.md) provide VoiceOver test fixtures
 - [Auto-VO](packages/auto-vo/README.md) a convenience CLI for the legacy VoiceOver.js 0.5 API
-- [VoiceOver Testing](https://github.com/AccessLint/voiceover-agent-skills) a Codex plugin for testing user journeys with VoiceOver on macOS
 
 ## Linting and formatting
 

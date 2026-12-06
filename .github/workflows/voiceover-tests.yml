@@ -50,30 +50,9 @@ jobs:
           mkdir -p packages/voiceover/lib
           touch packages/voiceover/lib/VoiceOver.js packages/voiceover/lib/Commands.js
           npm pack --workspace @accesslint/voiceover \
-            --workspace @accesslint/voiceover-cli \
             --workspace @accesslint/voiceover-playwright \
             --workspace @accesslint/voiceover-vitest \
             --pack-destination "$RUNNER_TEMP/voiceover-packages"
-      - name: Run the packed CLI with npx
-        working-directory: ${{ runner.temp }}/voiceover-packages
-        run: |
-          export PATH="$(dirname "$(command -v node)"):/usr/bin:/bin"
-          if command -v bun; then
-            echo "Bun must be absent from PATH for this check."
-            exit 1
-          fi
-          export npm_config_cache="$RUNNER_TEMP/voiceover-npm-cache"
-          core=$(find . -maxdepth 1 -name 'accesslint-voiceover-[0-9]*.tgz')
-          cli=$(find . -maxdepth 1 -name 'accesslint-voiceover-cli-[0-9]*.tgz')
-          usage=$(npx --yes --package "$core" --package "$cli" -- voiceover --help)
-          test "$usage" = 'Usage: voiceover open <url>
-                 voiceover lock status
-                 voiceover lock recover <run-id>'
-          if npx --yes --package "$core" --package "$cli" -- voiceover open example.com 2> error.log; then
-            echo "voiceover accepted a relative URL."
-            exit 1
-          fi
-          grep -Fx 'Provide an absolute HTTP or HTTPS URL without embedded credentials.' error.log
       - name: Import the packed library and run both adapters
         working-directory: ${{ runner.temp }}/voiceover-packages
         run: |

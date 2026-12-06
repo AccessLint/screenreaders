@@ -1,8 +1,4 @@
-import {
-  type captureVoiceOver,
-  withWebKitVoiceOver,
-  type VoiceOverSession,
-} from '@accesslint/voiceover';
+import { type captureVoiceOver, withVoiceOver, type VoiceOverSession } from '@accesslint/voiceover';
 import { useVoiceOverCapture } from '@accesslint/voiceover/fixture';
 import { test as base } from '@playwright/test';
 
@@ -33,17 +29,18 @@ function targetURL(baseURL: string | undefined, voiceoverURL: string | undefined
 export const test = base.extend<VoiceOverFixtures>({
   voiceoverURL: [undefined, { option: true }],
 
-  voiceover: [
-    async ({ browserName, headless, page, baseURL, voiceoverURL }, use) => {
-      if (browserName !== 'webkit' || headless) {
-        throw new Error(
-          'Configure the Playwright VoiceOver project with browserName: "webkit" and headless: false.',
-        );
-      }
-
-      await page.goto(targetURL(baseURL, voiceoverURL).href);
-      await withWebKitVoiceOver(page, use);
+  browser: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object pattern for fixture dependencies.
+    async ({}, _use) => {
+      throw new Error(
+        'Use the voiceover fixture for Safari. The Playwright browser, context, and page fixtures require a Playwright browser.',
+      );
     },
+    { scope: 'worker' },
+  ],
+
+  voiceover: [
+    async ({ baseURL, voiceoverURL }, use) => withVoiceOver(targetURL(baseURL, voiceoverURL), use),
     { timeout: 165_000 },
   ],
 

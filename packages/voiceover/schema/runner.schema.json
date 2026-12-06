@@ -25,10 +25,7 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "enum": [
-                    "runner-started",
-                    "target-matched"
-                  ]
+                  "const": "runner-started"
                 },
                 {
                   "type": "string",
@@ -36,7 +33,12 @@
                 },
                 {
                   "type": "string",
+                  "const": "focus-lost"
+                },
+                {
+                  "type": "string",
                   "enum": [
+                    "target-matched",
                     "voiceover-settled",
                     "enable-failed",
                     "restored",
@@ -110,10 +112,7 @@
                 },
                 "event": {
                   "type": "string",
-                  "enum": [
-                    "runner-started",
-                    "target-matched"
-                  ]
+                  "const": "runner-started"
                 },
                 "pid": {
                   "type": "integer",
@@ -163,10 +162,50 @@
                 "event": {
                   "type": "string",
                   "enum": [
+                    "target-matched",
                     "voiceover-settled",
                     "enable-failed",
                     "restored",
                     "ready"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "event"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "event"
+                },
+                "event": {
+                  "type": "string",
+                  "const": "focus-lost"
+                },
+                "command": {
+                  "type": "object",
+                  "properties": {
+                    "sequence": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "dispatch": {
+                      "type": "string",
+                      "enum": [
+                        "sent",
+                        "not-sent",
+                        "unknown"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "sequence",
+                    "dispatch"
                   ]
                 }
               },
@@ -203,11 +242,62 @@
                     },
                     "reason": {
                       "not": {}
+                    },
+                    "cursorProgress": {
+                      "type": "string",
+                      "enum": [
+                        "changed",
+                        "unchanged",
+                        "unknown"
+                      ]
+                    },
+                    "cursorProgressSource": {
+                      "not": {}
                     }
                   },
                   "required": [
                     "sequence",
                     "dispatch"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "sequence": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "dispatch": {
+                      "type": "string",
+                      "const": "sent"
+                    },
+                    "speech": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "not": {}
+                    },
+                    "cursorProgress": {
+                      "type": "string",
+                      "enum": [
+                        "changed",
+                        "unchanged"
+                      ]
+                    },
+                    "cursorProgressSource": {
+                      "type": "string",
+                      "enum": [
+                        "cursor-sample",
+                        "speech"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "sequence",
+                    "dispatch",
+                    "cursorProgress",
+                    "cursorProgressSource"
                   ]
                 },
                 {
@@ -230,6 +320,12 @@
                       "type": "string"
                     },
                     "speech": {
+                      "not": {}
+                    },
+                    "cursorProgress": {
+                      "not": {}
+                    },
+                    "cursorProgressSource": {
                       "not": {}
                     }
                   },
@@ -254,7 +350,7 @@
       "properties": {
         "version": {
           "type": "number",
-          "const": 4
+          "const": 7
         },
         "endpoint": {
           "type": "string",
@@ -263,7 +359,7 @@
         "credential": {
           "type": "string"
         },
-        "webKitTitleMarker": {
+        "titleMarker": {
           "type": "string",
           "minLength": 1
         }
@@ -272,7 +368,7 @@
         "version",
         "endpoint",
         "credential",
-        "webKitTitleMarker"
+        "titleMarker"
       ]
     }
   }

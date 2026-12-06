@@ -13,6 +13,7 @@ import {
 import {
   bootstrapVersion,
   type RunnerEvent,
+  type RunnerFocusLoss,
   type RunnerMessage,
   type RunnerRequest,
   type XCTestBootstrap,
@@ -131,7 +132,7 @@ function commandOutput(executable: string, args: string[], env: NodeJS.ProcessEn
 interface XCTestOptions {
   signal?: AbortSignal;
   sessionDeadline: number;
-  webKitTitleMarker: string;
+  titleMarker: string;
 }
 
 export type XCTestRunner = (
@@ -179,10 +180,11 @@ async function runXCTest(
         ...timeoutOptions,
       ],
     );
-    if (code !== 0)
+    if (code !== 0) {
       throw new Error(
         `Xcode could not build the VoiceOver runner (${exitSignal ?? `exit ${code}`}).`,
       );
+    }
   });
 
   options.signal?.throwIfAborted();
@@ -194,7 +196,7 @@ async function runXCTest(
       version: bootstrapVersion,
       endpoint: transport.endpoint,
       credential: transport.credential,
-      webKitTitleMarker: options.webKitTitleMarker,
+      titleMarker: options.titleMarker,
     };
     fs.writeFileSync(bootstrapPath, JSON.stringify(bootstrap), { mode: 0o600 });
 
@@ -220,7 +222,9 @@ async function runXCTest(
     );
 
     const transportError = transport.error();
-    if (transportError) throw transportError;
+    if (transportError) {
+      throw transportError;
+    }
 
     if (code !== 0) {
       if (run.hasEvent('enable-failed')) {
@@ -262,7 +266,9 @@ async function runXcodeProcess(
   let kill: ReturnType<typeof setTimeout> | undefined;
 
   const signalGroup = (groupSignal: NodeJS.Signals) => {
-    if (!child.pid) return;
+    if (!child.pid) {
+      return;
+    }
 
     try {
       process.kill(-child.pid, groupSignal);
@@ -274,7 +280,9 @@ async function runXcodeProcess(
   };
 
   function cancel(error: Error) {
-    if (cancellation) return;
+    if (cancellation) {
+      return;
+    }
 
     cancellation = error;
 
@@ -295,7 +303,9 @@ async function runXcodeProcess(
   );
 
   signal?.addEventListener('abort', abort, { once: true });
-  if (signal?.aborted) abort();
+  if (signal?.aborted) {
+    abort();
+  }
 
   try {
     try {
@@ -306,7 +316,9 @@ async function runXcodeProcess(
     const result = await exited;
     run.recordXCTest(null);
 
-    if (cancellation) throw cancellation;
+    if (cancellation) {
+      throw cancellation;
+    }
 
     return result;
   } finally {
@@ -317,7 +329,10 @@ async function runXcodeProcess(
   }
 }
 
-export function createDesktopRun(lease: DesktopLease) {
+export function createDesktopRun(
+  lease: DesktopLease,
+  onFocusLost?: (event: RunnerFocusLoss) => void,
+) {
   const { recordEvent, ...journal } = createDesktopJournal(lease);
   const events = new Set<RunnerEvent>();
   let reply: XCTestReply | undefined;
@@ -328,6 +343,9 @@ export function createDesktopRun(lease: DesktopLease) {
       case 'event':
         recordEvent(message);
         events.add(message.event);
+        if (message.event === 'focus-lost') {
+          onFocusLost?.(message);
+        }
         break;
       case 'reply':
         reply = message.reply;
@@ -344,7 +362,9 @@ export function createDesktopRun(lease: DesktopLease) {
       sender = send;
     },
     send(message: RunnerRequest) {
-      if (!sender) throw new Error('The XCTest runner did not connect.');
+      if (!sender) {
+        throw new Error('The XCTest runner did not connect.');
+      }
       sender(message);
     },
   };

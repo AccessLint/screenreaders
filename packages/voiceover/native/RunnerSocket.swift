@@ -8,6 +8,7 @@ enum RunnerError: LocalizedError {
     case missingHeartbeat
     case timeout(String)
     case invalidMessage(String)
+    case focusLost(command: RunnerEvent.InterruptedCommand? = nil)
     case targetUnavailable(String)
     case voiceOverUnavailable(String)
 
@@ -16,6 +17,7 @@ enum RunnerError: LocalizedError {
         case .cancelled: "The VoiceOver session was cancelled."
         case .connectionClosed: "The VoiceOver runner connection closed."
         case .missingHeartbeat: "The VoiceOver host stopped sending heartbeats."
+        case .focusLost: "The Safari automation window lost focus."
         case .timeout(let message), .invalidMessage(let message),
             .targetUnavailable(let message), .voiceOverUnavailable(let message):
             message

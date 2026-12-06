@@ -1,7 +1,0 @@
-{
-  "extends": "../../tsconfig.voiceover.json",
-  "compilerOptions": {
-    "noEmit": true
-  },
-  "include": ["src"]
-}
