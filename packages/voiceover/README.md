@@ -5,6 +5,7 @@
 ## Requirements
 
 - Apple silicon Mac running macOS 27 or later, in a logged-in desktop session.
+- [VoiceOver Companion running on the test Mac](#use-the-macos-companion-development-build).
 - Node.js 22 or later and a full installation of Xcode 27 or later. Select Xcode with `xcode-select` or set `DEVELOPER_DIR` to its `Contents/Developer` directory.
 - URL targets require Safari WebDriver. Run `/usr/bin/safaridriver --enable` or enable remote automation in Safari's Developer settings. [Safari WebDriver setup](https://developer.apple.com/documentation/safari-developer-tools/macos-enabling-webdriver)
 
@@ -22,9 +23,8 @@ the `export` into the shell that launches your tests.
 
 The grant works for 30 minutes. **Stop Session** closes the current session and returns VoiceOver
 to its starting state. **Revoke All Access** in Settings ends the grants and stops active
-automation. Keep the copied grant private, and use a fresh one after restarting the app. The SDK,
-Playwright, Vitest, and MCP use the companion when `ACCESSLINT_VOICEOVER_COMPANION` is set. Unset
-that variable to use the direct runner again.
+automation. Keep the copied grant private, and use a fresh one after restarting the app. SDK scripts,
+Playwright, and Vitest inherit the `ACCESSLINT_VOICEOVER_COMPANION` grant from the shell that starts them.
 
 The development app uses the requirements above, including Xcode and Safari WebDriver. Additional
 keyboard actions and phrase observations use the macOS Accessibility and Automation permissions of

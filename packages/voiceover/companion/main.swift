@@ -21,7 +21,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quitting = false
     private var approval: String?
     private var settingsWindow: CompanionSettingsWindow?
-    private var canCopySDK = false
+    private var workerReady = false
+    private var connected = false
+    private var connectedStatus = "Pair this Mac with your AccessLint workspace."
     private var hasAccess = false
     #if VOICEOVER_COMPANION_SMOKE
         private var printAccess = CommandLine.arguments.contains("--print-sdk-access")
@@ -66,6 +68,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let resources = Bundle.main.resourceURL
         else {
             status.title = "Bundled Node.js is missing. Reinstall VoiceOver Companion."
+            updateSettings()
             return
         }
 
@@ -137,7 +140,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             target.title = event.target ?? ""
             target.isHidden = event.target == nil
             stop.isEnabled = event.active == true
-            canCopySDK = true
+        }
+        if event.ready == true {
+            workerReady = worker.isRunning
         }
 
         if let request = event.approval {
@@ -147,6 +152,19 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if let active = event.accessActive {
             hasAccess = active
+        }
+        if let text = event.connectedStatus {
+            connectedStatus = text
+        }
+        if let enabled = event.connected {
+            connected = enabled
+        }
+        if let code = event.pairingCode {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(code, forType: .string)
+            if let settings = URL(string: "https://app.accesslint.com/settings/voiceover_workers") {
+                NSWorkspace.shared.open(settings)
+            }
         }
         updateSettings()
 
@@ -167,13 +185,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try? control.fileHandleForWriting.write(contentsOf: Data((message + "\n").utf8))
     }
 
-    @objc private func copyAccess() { send("authorize") }
+    @objc private func copyAccess() {
+        if workerReady { send("authorize") }
+    }
 
     @objc private func showSettings() {
         if settingsWindow == nil {
             settingsWindow = CompanionSettingsWindow(
                 title: "\(displayName) Settings", target: self, copySDK: #selector(copyAccess),
-                copyCodex: #selector(copyMCPSetup), revoke: #selector(revokeAccess))
+                copyCodex: #selector(copyMCPSetup), revoke: #selector(revokeAccess),
+                connect: #selector(connectMac))
         }
         updateSettings()
         NSApplication.shared.activate()
@@ -181,8 +202,29 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateSettings() {
-        settingsWindow?.update(canCopySDK: canCopySDK, hasAccess: hasAccess)
+        guard let settingsWindow else { return }
+        let pendingApproval = approval != nil
+        let accessStatus =
+            if !workerReady {
+                status.title
+            } else if pendingApproval && hasAccess {
+                "Access is active. MCP approval is pending in the menu bar."
+            } else if pendingApproval {
+                "MCP approval is pending in the menu bar."
+            } else if hasAccess {
+                "Access is active. Revoking it stops any running session."
+            } else {
+                "No SDK or MCP access is active."
+            }
+        settingsWindow.update(
+            canCopySDK: workerReady, canCopyCodex: codexLauncher != nil,
+            canRevokeAccess: workerReady && (hasAccess || pendingApproval),
+            accessStatus: accessStatus)
+        settingsWindow.updateConnection(
+            ready: workerReady, connected: connected, status: connectedStatus)
     }
+
+    @objc private func connectMac() { send(connected ? "disconnect-mac" : "connect-mac") }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool)
         -> Bool
@@ -197,9 +239,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         decline.representedObject = approval
     }
 
+    private var codexLauncher: URL? {
+        guard let launcher = Bundle.main.url(forAuxiliaryExecutable: "voiceover-mcp"),
+            FileManager.default.isExecutableFile(atPath: launcher.path)
+        else { return nil }
+        return launcher
+    }
+
     @objc private func copyMCPSetup() {
-        let launcher = Bundle.main.bundleURL.appending(path: "Contents/MacOS/voiceover-mcp").path
-        let shellArgument = launcher.replacingOccurrences(of: "'", with: "'\\''")
+        guard let launcher = codexLauncher else { return }
+        let shellArgument = launcher.path.replacingOccurrences(of: "'", with: "'\\''")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(
             "codex mcp add voiceover_companion -- '\(shellArgument)'", forType: .string)
@@ -215,8 +264,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func revokeAccess() {
         send("revoke")
-        hasAccess = false
-        updateSettings()
     }
 
     @objc private func stopSession() { send("stop") }
@@ -225,9 +272,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updates.fileHandleForReading.readabilityHandler = nil
         approval = nil
         updateApprovalMenu()
-        canCopySDK = false
+        workerReady = false
         hasAccess = false
-        updateSettings()
         target.isHidden = true
         if stop.isEnabled {
             status.title = "Cleanup unverified. Check the desktop lock."
@@ -235,6 +281,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             status.title = "Companion stopped"
         }
         stop.isEnabled = false
+        updateSettings()
 
         if quitting {
             NSApplication.shared.reply(toApplicationShouldTerminate: true)
@@ -250,12 +297,16 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 private struct WorkerEvent: Decodable {
+    var ready: Bool?
     var status: String?
     var target: String?
     var active: Bool?
     var access: String?
     var approval: String?
     var accessActive: Bool?
+    var connectedStatus: String?
+    var pairingCode: String?
+    var connected: Bool?
 }
 
 MainActor.assumeIsolated {

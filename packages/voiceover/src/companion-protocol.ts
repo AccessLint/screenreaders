@@ -6,6 +6,7 @@ import { voiceOverActionInput } from './desktop-actions';
 import { cacheDirectory, type VoiceOverCleanup } from './desktop-lock';
 import { applicationIdSchema } from './runner-protocol';
 import type { SessionReceipt, VoiceOverCommandError, VoiceOverSessionStatus } from './voiceover';
+import { vmMcpChallengePattern, vmMcpSignaturePattern } from './vm-mcp-challenge';
 
 export const protocolVersion = 1;
 export const directions = ['forward', 'backward', 'in', 'out'] as const;
@@ -13,6 +14,7 @@ const messageLimit = 256 * 1024;
 const callId = z.int().positive();
 const messageId = z.string().regex(/\S/).max(256);
 const token = z.string().regex(/^[a-f0-9]{64}$/);
+export const vmMcpChallengeSchema = z.string().regex(vmMcpChallengePattern);
 
 export const accessSchema = z.strictObject({
   socket: z.string().startsWith('/').max(103),
@@ -40,6 +42,12 @@ export const companionCommandSchema = z.discriminatedUnion('kind', [
 const request = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('hello'), version: z.int(), token }),
   z.strictObject({ op: z.literal('pair-mcp'), version: z.int() }),
+  z.strictObject({ op: z.literal('vm-mcp-challenge'), version: z.int() }),
+  z.strictObject({
+    op: z.literal('pair-vm-mcp'),
+    version: z.int(),
+    signature: z.string().regex(vmMcpSignaturePattern),
+  }),
   z.strictObject({ op: z.literal('open'), target: targetSchema }),
   z.strictObject({
     op: z.literal('run'),

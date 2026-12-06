@@ -28,6 +28,11 @@ guard FileManager.default.isReadableFile(atPath: server.path) else {
     fail("VoiceOver Companion is missing its bundled MCP server.")
 }
 
-var arguments = [node.path, server.path, bundleURL.path].map { strdup($0) } + [nil]
+let options = Array(CommandLine.arguments.dropFirst())
+guard options.isEmpty || options == ["--vm-pair"] else {
+    fail("Usage: voiceover-mcp [--vm-pair]")
+}
+
+var arguments = ([node.path, server.path, bundleURL.path] + options).map { strdup($0) } + [nil]
 execv(node.path, &arguments)
 fail("VoiceOver Companion could not launch its MCP server.")

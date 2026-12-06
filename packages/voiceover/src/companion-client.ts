@@ -14,6 +14,7 @@ import {
   readCompanionMessages,
   sendCompanionMessage,
   type targetSchema,
+  vmMcpChallengeSchema,
 } from './companion-protocol';
 import { errorMessage, type VoiceOverCleanup } from './desktop-lock';
 import {
@@ -194,7 +195,13 @@ async function connect(access: Access, signal?: AbortSignal) {
   }
 }
 
-export async function pairVoiceOverCompanion(appBundle: string, { signal }: Options = {}) {
+export async function pairVoiceOverCompanion(
+  appBundle: string,
+  {
+    signal,
+    proveVmKey,
+  }: Options & { proveVmKey?: (challenge: string, signal: AbortSignal) => Promise<string> } = {},
+) {
   let path: string;
   try {
     const locator = await readFile(companionDiscoveryPath(appBundle), { encoding: 'utf8', signal });
@@ -210,11 +217,18 @@ export async function pairVoiceOverCompanion(appBundle: string, { signal }: Opti
   const deadline = AbortSignal.timeout(40_000);
   const approval = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
-    const { result } = await connection.request(
-      { op: 'pair-mcp', version: protocolVersion },
-      approval,
-      false,
-    );
+    let request: CompanionRequest = { op: 'pair-mcp', version: protocolVersion };
+    if (proveVmKey) {
+      const challenge = await connection.request(
+        { op: 'vm-mcp-challenge', version: protocolVersion },
+        approval,
+        false,
+      );
+      const signature = await proveVmKey(vmMcpChallengeSchema.parse(challenge.result), approval);
+      request = { op: 'pair-vm-mcp', version: protocolVersion, signature };
+    }
+
+    const { result } = await connection.request(request, approval, false);
     const access = accessSchema.parse(result);
     if (access.socket !== path) {
       throw new Error('The VoiceOver companion returned access for a different socket.');

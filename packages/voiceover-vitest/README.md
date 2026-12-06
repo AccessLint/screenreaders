@@ -4,6 +4,8 @@ Use the `withVoiceOver` fixture from `@accesslint/voiceover-vitest` to run Safar
 
 Run on a logged-in Mac with Safari WebDriver enabled. Keep the Safari automation window in the foreground. The runner stops if that window loses focus. [Safari setup and system requirements](../voiceover/README.md#requirements)
 
+Open VoiceOver Companion and load its SDK access grant in the shell that starts Vitest. [Companion setup](../voiceover/README.md#use-the-macos-companion-development-build)
+
 ```ts
 import { expect, test } from '@accesslint/voiceover-vitest';
 

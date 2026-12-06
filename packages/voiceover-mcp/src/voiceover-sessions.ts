@@ -38,6 +38,7 @@ const codexMetadata = z.object({
 });
 type Turn = { sessionId: string; turnId: string };
 type Options = { signal?: AbortSignal; turn?: Turn };
+type OpenOptions = Options & { sessionId?: string };
 type Session = VoiceOverSession | VoiceOverApplicationSession;
 type OpenSession = (
   target: URL | { applicationId: string },
@@ -155,7 +156,7 @@ export function createVoiceOverSessions(openSession: OpenSession) {
   }
 
   return {
-    async open(input: z.infer<typeof openInput>, options: Options = {}) {
+    async open(input: z.infer<typeof openInput>, options: OpenOptions = {}) {
       if (shutdownTask) {
         return { outcome: 'blocked', reason: 'The MCP connection is closing.' };
       }
@@ -176,7 +177,7 @@ export function createVoiceOverSessions(openSession: OpenSession) {
         ? AbortSignal.any([controller.signal, options.signal])
         : controller.signal;
       const lease: Lease = {
-        id: randomUUID(),
+        id: options.sessionId ?? randomUUID(),
         controller,
         owner: options.turn,
         opening: Promise.resolve(),

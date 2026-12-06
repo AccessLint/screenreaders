@@ -175,11 +175,14 @@ function parseTarget(input: VoiceOverTarget): { url: string } | { applicationId:
 }
 
 async function openSession(input: VoiceOverTarget, signal?: AbortSignal) {
+  const target = parseTarget(input);
+  signal?.throwIfAborted();
   const access = companionAccess();
+  if (!access) {
+    throw new Error('Open VoiceOver Companion and choose Copy SDK Access in Settings.');
+  }
 
-  return access
-    ? openCompanionSession(access, parseTarget(input), signal)
-    : openLocalSession(input, signal);
+  return openCompanionSession(access, target, signal);
 }
 
 export async function openLocalSession(input: VoiceOverTarget, openingSignal?: AbortSignal) {

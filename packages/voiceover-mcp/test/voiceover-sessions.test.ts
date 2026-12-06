@@ -1,8 +1,13 @@
 /// <reference lib="es2024.promise" />
 
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import type { VoiceOverSession } from '@accesslint/voiceover';
+import { createConnectedWorker } from '../src/connected-worker.ts';
 import { createVoiceOverSessions } from '../src/voiceover-sessions.ts';
 
 const turn = { sessionId: 'codex-session', turnId: 'codex-turn' };
@@ -128,4 +133,96 @@ test('an application session drains in-flight work before interrupt cleanup', as
   assert.equal((await running).dispatch, 'unknown');
   await sessions.shutdown();
   assert.deepEqual(calls, ['open', 'settled', 'close']);
+});
+
+test('an outbound worker keeps its credential private and reports native cleanup', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'accesslint-worker-test-'));
+  const stateFile = join(directory, 'worker.json');
+  const opened = randomUUID();
+  const read = randomUUID();
+  const close = randomUUID();
+  const finished = Promise.withResolvers<void>();
+  const { sdk, calls } = fixture();
+  let pairingCode: string | undefined;
+  const worker = createConnectedWorker({
+    report(event) {
+      pairingCode ??= event.pairingCode;
+    },
+    stateFile,
+    async open(target) {
+      assert.ok(target instanceof URL);
+      assert.equal(target.href, sdk.url);
+
+      return sdk;
+    },
+    async fetcher(input, init) {
+      try {
+        const url = new URL(String(input));
+        assert.equal(url.origin, 'https://app.accesslint.com');
+        const headers = new Headers(init?.headers);
+        const secret = headers.get('authorization')?.split(' ')[1];
+        const data = JSON.parse(String(init?.body));
+        assert.ok(secret);
+        assert.equal(createHash('sha256').update(secret).digest('base64url'), pairingCode);
+        assert.notEqual(secret, pairingCode);
+        if (url.pathname.endsWith('/revoke')) {
+          return new Response(null, { status: 204 });
+        }
+
+        if (data.receipt?.id === opened) {
+          assert.equal(data.receipt.result.outcome, 'opened');
+
+          return Response.json({
+            operation: {
+              id: read,
+              kind: 'command',
+              arguments: {
+                sessionId: data.receipt.result.sessionId,
+                commandId: 'read-1',
+                command: { kind: 'read' },
+              },
+            },
+          });
+        }
+
+        if (data.receipt?.id === read) {
+          assert.equal(data.receipt.result.speech, 'Fixture');
+
+          return Response.json({
+            operation: {
+              id: close,
+              kind: 'close',
+              arguments: { sessionId: data.receipt.result.sessionId },
+            },
+          });
+        }
+
+        if (data.receipt?.id === close) {
+          assert.equal(data.receipt.result.cleanup.status, 'verified');
+          finished.resolve();
+
+          return Response.json({});
+        }
+
+        return Response.json({
+          operation: { id: opened, kind: 'open', arguments: { url: sdk.url } },
+        });
+      } catch (error) {
+        finished.reject(error);
+
+        return new Response(null, { status: 500 });
+      }
+    },
+  });
+  try {
+    await worker.pair();
+    await finished.promise;
+    assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).approved, true);
+    assert.deepEqual(calls, ['read', 'close']);
+    await worker.disconnect();
+    await assert.rejects(readFile(stateFile, 'utf8'), { code: 'ENOENT' });
+  } finally {
+    await worker.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

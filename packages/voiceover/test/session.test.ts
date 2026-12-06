@@ -4,12 +4,14 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { openVoiceOver, VoiceOverCommandError, type VoiceOverSession, withVoiceOver } from '../src';
+import { openVoiceOver, VoiceOverCommandError, withVoiceOver } from '../src';
 import * as appleScript from '../src/apple-script';
+import { startCompanion } from '../src/companion-server';
 import * as desktopLock from '../src/desktop-lock';
 import * as desktopRunner from '../src/desktop-runner';
 import type { RunnerOperation, XCTestReply } from '../src/runner-protocol';
 import * as safari from '../src/safari-target';
+import { openLocalSession } from '../src/voiceover';
 
 const url = 'https://example.com/';
 const firstRead = { id: 'read', command: { kind: 'read' } } as const;
@@ -25,6 +27,31 @@ function desktopFixture(launch: desktopRunner.XCTestRunner) {
   spyOn(desktopRunner, 'prepareXCTest').mockReturnValue(launch);
 
   return { directory, lock };
+}
+
+async function companionFixture(directory: string) {
+  spyOn(desktopLock, 'cacheDirectory').mockReturnValue(directory);
+  spyOn(desktopLock, 'getVoiceOverLockStatus').mockReturnValue({ state: 'free' });
+
+  const previousAccess = process.env.ACCESSLINT_VOICEOVER_COMPANION;
+  const host = await startCompanion(directory, () => {}).catch((error) => {
+    fs.rmSync(directory, { recursive: true, force: true });
+    throw error;
+  });
+  process.env.ACCESSLINT_VOICEOVER_COMPANION = host.authorize();
+
+  return async () => {
+    try {
+      await host.shutdown();
+    } finally {
+      if (previousAccess === undefined) {
+        delete process.env.ACCESSLINT_VOICEOVER_COMPANION;
+      } else {
+        process.env.ACCESSLINT_VOICEOVER_COMPANION = previousAccess;
+      }
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  };
 }
 
 function stubSafariTarget() {
@@ -109,7 +136,7 @@ test.each(['scope change', 'explicit close'])(
     } as const;
 
     try {
-      const session = await openVoiceOver({ applicationId: bundleId });
+      const { session } = await openLocalSession({ applicationId: bundleId });
       try {
         const observe = { id: 'observe', command: { kind: 'observe' } } as const;
         const observation = await session.run(observe);
@@ -207,6 +234,7 @@ test.each(['openVoiceOver', 'withVoiceOver'] as const)(
       }
       run.receive({ kind: 'event', event: 'restored' });
     });
+    const dispose = await companionFixture(directory);
 
     try {
       if (api === 'openVoiceOver') {
@@ -231,7 +259,7 @@ test.each(['openVoiceOver', 'withVoiceOver'] as const)(
       }
       expect(safari.create).not.toHaveBeenCalled();
     } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
+      await dispose();
     }
   },
 );
@@ -243,7 +271,7 @@ test('confirms the Safari target, reuses its command cursor, and cleans up when 
     read: 'First heading',
     forward: 'Second heading',
   };
-  let session: VoiceOverSession | undefined;
+  let session: Awaited<ReturnType<typeof openLocalSession>>['session'] | undefined;
   const { directory, lock } = desktopFixture(async (run, { signal, target: selection }) => {
     expect(selection).toEqual({ kind: 'safari', titleMarker: target.marker });
     expect(target.confirm).not.toHaveBeenCalled();
@@ -277,7 +305,7 @@ test('confirms the Safari target, reuses its command cursor, and cleans up when 
   });
 
   try {
-    session = await openVoiceOver(url);
+    ({ session } = await openLocalSession(url));
     expect(target.create).toHaveBeenCalledWith(url, expect.any(Object));
 
     expect(await session.currentSpeech()).toBe('First heading');
@@ -342,7 +370,7 @@ test('waits for Safari startup to settle before releasing the lock on cancellati
   });
 
   try {
-    const opening = openVoiceOver(url, { signal: controller.signal });
+    const opening = openLocalSession(url, controller.signal);
     await identifying.promise;
     controller.abort(new Error('Cancelled Safari startup.'));
     expect(fs.existsSync(lock)).toBe(true);
@@ -369,7 +397,8 @@ test('withVoiceOver keeps diagnostics and propagates the callback error', async 
       await delay(5);
     }
   });
-  let session: VoiceOverSession | undefined;
+  const dispose = await companionFixture(directory);
+  let session: Awaited<ReturnType<typeof openLocalSession>>['session'] | undefined;
 
   try {
     const result = withVoiceOver(url, (opened) => {
@@ -385,7 +414,7 @@ test('withVoiceOver keeps diagnostics and propagates the callback error', async 
     ).toBe('Runner output');
     expect(fs.existsSync(lock)).toBe(false);
   } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
+    await dispose();
   }
 });
 
@@ -405,10 +434,10 @@ test('retains the desktop lock when an interrupted command has no native cleanup
       await delay(5);
     }
   });
-  let session: VoiceOverSession | undefined;
+  let session: Awaited<ReturnType<typeof openLocalSession>>['session'] | undefined;
 
   try {
-    session = await openVoiceOver(url);
+    ({ session } = await openLocalSession(url));
 
     const controller = new AbortController();
     const moving = session.run(nextMove, { signal: controller.signal });

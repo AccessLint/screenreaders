@@ -1,3 +1,7 @@
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { startCompanion } from './companion-server';
 
@@ -12,14 +16,47 @@ async function main() {
   }
 
   const host = await startCompanion(appBundle, describe);
+  const connectedWorkerPath = join(appBundle, 'Contents', 'Resources', 'connected-worker.cjs');
+  const requireWorker = createRequire(connectedWorkerPath);
+  let connected:
+    | {
+        load(): Promise<void>;
+        pair(): Promise<void>;
+        disconnect(): Promise<void>;
+        shutdown(): Promise<void>;
+      }
+    | undefined;
+  if (existsSync(connectedWorkerPath)) {
+    try {
+      const { createConnectedWorker } = requireWorker(connectedWorkerPath);
+      connected = createConnectedWorker({
+        stateFile: join(
+          homedir(),
+          'Library',
+          'Application Support',
+          'AccessLint',
+          'VoiceOver',
+          'connected-mac.json',
+        ),
+        open: host.openHosted,
+        report: describe,
+      });
+      void connected?.load();
+    } catch {
+      describe({ connectedStatus: 'Connect a Mac is unavailable.' });
+    }
+  }
+  describe({ ready: true });
   const input = createInterface({ input: process.stdin });
   let shutdown: Promise<void> | undefined;
 
   function quit() {
-    shutdown ??= host.shutdown().finally(() => {
-      input.close();
-      process.stdin.destroy();
-    });
+    shutdown ??= Promise.resolve(connected?.shutdown())
+      .finally(host.shutdown)
+      .finally(() => {
+        input.close();
+        process.stdin.destroy();
+      });
     void shutdown.catch(() => {
       process.exitCode = 1;
     });
@@ -32,8 +69,15 @@ async function main() {
   input.on('line', (line) => {
     if (line === 'authorize') {
       describe({ access: host.authorize() });
-    } else if (line === 'revoke' || line === 'stop') {
-      void host[line]().catch(() => describe({ status: 'Cleanup unverified', active: false }));
+    } else if (line === 'stop') {
+      void host.stop().catch(() => describe({ status: 'Cleanup unverified', active: false }));
+    } else if (line === 'revoke' || line === 'disconnect-mac') {
+      void Promise.all([
+        connected?.disconnect(),
+        line === 'revoke' ? host.revoke() : host.revokeHosted(),
+      ]).catch(() => describe({ status: 'Cleanup unverified', active: false }));
+    } else if (line === 'connect-mac') {
+      void connected?.pair();
     } else if (line === 'quit') {
       quit();
     } else {

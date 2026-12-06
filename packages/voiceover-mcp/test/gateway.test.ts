@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { gatewayConfig } from '../src/gateway-config.ts';
+import type { GuestConnection } from '../src/gateway-leases.ts';
+import { metadataPath } from '../src/gateway-oauth.ts';
+import { createVoiceOverGateway } from '../src/gateway-server.ts';
+
+test('Streamable HTTP validates OAuth and assigns each session to its caller and guest', async (t) => {
+  const stateDirectory = await mkdtemp(join(tmpdir(), 'voiceover-gateway-test-'));
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: 'test' }] };
+  let gateway: ReturnType<typeof createVoiceOverGateway>;
+  let verified = true;
+  const calls: string[] = [];
+  const connection: GuestConnection = {
+    async call(tool, args) {
+      calls.push(tool);
+      switch (tool) {
+        case 'voiceover_session_open':
+          return { outcome: 'opened', sessionId: 'guest-session' };
+        case 'voiceover_session_command':
+          assert.equal(args.sessionId, 'guest-session');
+
+          return { outcome: 'completed', speech: 'heading level 1 Example' };
+        case 'voiceover_session_close':
+          assert.equal(args.sessionId, 'guest-session');
+
+          return {
+            phase: 'closed',
+            cleanup: {
+              status: verified ? 'verified' : 'unverified',
+              browser: 'closed',
+              voiceover: 'restored',
+            },
+          };
+        default:
+          throw new Error(`Unexpected guest tool ${tool}`);
+      }
+    },
+    async disconnect() {},
+  };
+  const server = createServer((req, res) => {
+    if (req.url === '/jwks') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(keys));
+    } else {
+      void gateway.request(req, res);
+    }
+  });
+  await once(server.listen(0, '127.0.0.1'), 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = `http://127.0.0.1:${address.port}`;
+  const resource = `https://127.0.0.1:${address.port}/mcp`;
+  const issuer = 'https://issuer.example.test';
+  const target = 'https://tests.example.test/fixture';
+  const config = gatewayConfig.parse({
+    resource,
+    oauth: { issuer, jwksUrl: `${issuer}/jwks` },
+    tls: { certFile: '/test-cert.pem', keyFile: '/test-key.pem' },
+    testUrls: [target],
+    stateDirectory,
+    guests: [
+      { id: 'test-vm', sshHost: 'test-vm', keyFile: '/test-private.pem', sshConfig: '/test-ssh' },
+    ],
+  });
+  // The CLI requires HTTPS. This in-process fixture exercises the request handler on loopback.
+  gateway = createVoiceOverGateway(
+    { ...config, oauth: { issuer, jwksUrl: `${base}/jwks` } },
+    async () => connection,
+  );
+  const clients: Client[] = [];
+  t.after(async () => {
+    await Promise.all(clients.map((client) => client.close()));
+    await gateway.shutdown();
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+    await rm(stateDirectory, { recursive: true, force: true });
+  });
+
+  async function token({
+    subject = 'alice',
+    audience = resource,
+    scope = 'voiceover:run',
+    expiration = '5m',
+  } = {}) {
+    return await new SignJWT({ scope, client_id: 'test-client' })
+      .setProtectedHeader({ typ: 'at+jwt', alg: 'RS256', kid: 'test' })
+      .setIssuer(issuer)
+      .setAudience(audience)
+      .setSubject(subject)
+      .setIssuedAt()
+      .setJti('test-token')
+      .setExpirationTime(
+        expiration.charAt(0) === '-' ? Math.floor(Date.now() / 1000) - 60 : expiration,
+      )
+      .sign(privateKey);
+  }
+
+  const anonymous = await fetch(`${base}/mcp`, { method: 'POST' });
+  assert.equal(anonymous.status, 401);
+  assert.match(
+    anonymous.headers.get('www-authenticate') ?? '',
+    /resource_metadata=.*oauth-protected-resource\/mcp/,
+  );
+  const metadata = (await (await fetch(base + metadataPath)).json()) as {
+    resource: string;
+    authorization_servers: string[];
+  };
+  assert.equal(metadata.resource, resource);
+  assert.deepEqual(metadata.authorization_servers, [issuer]);
+
+  for (const [jwt, expected] of [
+    [await token({ audience: 'https://elsewhere.example.test/mcp' }), 401],
+    [await token({ expiration: '-1m' }), 401],
+    [await token({ scope: 'unrelated' }), 403],
+  ] as const) {
+    const rejected = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${jwt}` },
+    });
+    assert.equal(rejected.status, expected);
+  }
+  const foreignOrigin = await fetch(`${base}/mcp`, {
+    headers: { Origin: 'https://untrusted.example.test' },
+  });
+  assert.equal(foreignOrigin.status, 403);
+
+  async function client(subject: string, mode: 'auto' | 'legacy') {
+    const client = new Client(
+      { name: 'gateway-test', version: '1' },
+      { versionNegotiation: { mode } },
+    );
+    clients.push(client);
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${await token({ subject })}` } },
+      }),
+    );
+    assert.equal(client.getProtocolEra(), mode === 'auto' ? 'modern' : 'legacy');
+
+    return async (name: string, args: Record<string, unknown>) => {
+      const result = await client.callTool({ name, arguments: args });
+      assert.equal(result.isError, undefined, JSON.stringify(result));
+
+      return result.structuredContent as Record<string, unknown>;
+    };
+  }
+
+  const alice = await client('alice', 'auto');
+  const bob = await client('bob', 'legacy');
+  const denied = await alice('voiceover_session_open', { url: 'https://elsewhere.example.test/' });
+  assert.equal(denied.outcome, 'blocked');
+  assert.deepEqual(calls, []);
+
+  const opened = await alice('voiceover_session_open', { url: target });
+  assert.equal(opened.outcome, 'opened');
+  const requested = { sessionId: opened.sessionId };
+  assert.equal((await bob('voiceover_session_open', { url: target })).outcome, 'busy');
+  assert.deepEqual(await bob('voiceover_session_status', requested), { outcome: 'missing' });
+  assert.deepEqual(await bob('voiceover_session_close', requested), { outcome: 'missing' });
+  const command = { ...requested, commandId: 'read', command: { kind: 'read' } };
+  assert.equal((await bob('voiceover_session_command', command)).outcome, 'missing');
+  assert.equal(
+    (await alice('voiceover_session_command', command)).speech,
+    'heading level 1 Example',
+  );
+  assert.deepEqual(calls, ['voiceover_session_open', 'voiceover_session_command']);
+
+  async function checkedClose(tool: typeof bob, args: typeof requested) {
+    await tool('voiceover_session_close', args);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const receipt = await tool('voiceover_session_status', args);
+      if (receipt.phase === 'closed') {
+        return receipt.cleanup;
+      }
+      await delay(10);
+    }
+    assert.fail('No closed receipt');
+  }
+
+  assert.deepEqual(await checkedClose(alice, requested), {
+    status: 'verified',
+    browser: 'closed',
+    voiceover: 'restored',
+  });
+  assert.deepEqual(await readdir(stateDirectory), []);
+
+  verified = false;
+  const next = await bob('voiceover_session_open', { url: target });
+  assert.equal(next.outcome, 'opened');
+  assert.deepEqual(await checkedClose(bob, { sessionId: next.sessionId }), {
+    status: 'unverified',
+    browser: 'closed',
+    voiceover: 'restored',
+  });
+  assert.deepEqual(await readdir(stateDirectory), ['test-vm.lease']);
+  assert.equal((await alice('voiceover_session_open', { url: target })).outcome, 'busy');
+});

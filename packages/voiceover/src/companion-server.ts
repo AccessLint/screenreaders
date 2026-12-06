@@ -1,8 +1,9 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual, verify } from 'node:crypto';
 import { once } from 'node:events';
 import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
+import { openCompanionSession } from './companion-client';
 import { dirname, join } from 'node:path';
 import {
   accessSchema,
@@ -18,6 +19,8 @@ import {
 import { errorMessage, getVoiceOverLockStatus } from './desktop-lock';
 import { checkVoiceOverPermissions, checkVoiceOverRunning } from './macos';
 import { openLocalSession, VoiceOverCommandError, VoiceOverStartupError } from './voiceover';
+import { vmMcpChallengePrefix } from './vm-mcp-challenge';
+import { readVmMcpEnrollment } from './vm-mcp-enrollment';
 
 type LocalSession = Awaited<ReturnType<typeof openLocalSession>>;
 type Target = typeof targetSchema._output;
@@ -25,6 +28,7 @@ type Connection = {
   socket: Socket;
   token?: string;
   pairToken?: string;
+  vmChallenge?: { text: string; fingerprint: string; expiresAt: number };
   handle?: LocalSession;
   commandKeys: Map<string, string>;
 };
@@ -43,6 +47,7 @@ type Report = (
 const accessLifetimeMs = 30 * 60_000;
 const maximumConnections = 16;
 const maximumCalls = 32;
+const vmProofLifetimeMs = 15_000;
 
 async function publishSocket(path: string, appBundle: string) {
   const locator = companionDiscoveryPath(appBundle);
@@ -56,17 +61,26 @@ async function publishSocket(path: string, appBundle: string) {
   }
 }
 
-export async function startCompanion(appBundle: string, report: Report) {
+export async function startCompanion(
+  appBundle: string,
+  report: Report,
+  { readVmEnrollment = readVmMcpEnrollment } = {},
+) {
   const initialLock = getVoiceOverLockStatus();
   const directory = await mkdtemp(join(tmpdir(), 'al-vo-'));
   const path = join(directory, 'host.sock');
   const connections = new Set<Connection>();
   let grant: string | undefined;
+  let hostedGrant: string | undefined;
   let expiry: NodeJS.Timeout | undefined;
   let current: Run | undefined;
   let closing = false;
   let approval: { id: string; owner: Connection; decide: (allow: boolean) => void } | undefined;
-  const mcpGrants = new Map<string, { owner: Connection; expiry: NodeJS.Timeout }>();
+  const mcpGrants = new Map<
+    string,
+    { owner: Connection; expiry: NodeJS.Timeout; vmFingerprint?: string }
+  >();
+  let vmRevocationCheck: NodeJS.Timeout | undefined;
 
   function send(owner: Connection, message: CompanionMessage) {
     sendCompanionMessage(owner.socket, message);
@@ -110,11 +124,46 @@ export async function startCompanion(appBundle: string, report: Report) {
     owner.pairToken = undefined;
     clearTimeout(mcpGrants.get(token)?.expiry);
     mcpGrants.delete(token);
+    if (
+      vmRevocationCheck &&
+      !Array.from(mcpGrants.values()).some(({ vmFingerprint }) => vmFingerprint)
+    ) {
+      clearInterval(vmRevocationCheck);
+      vmRevocationCheck = undefined;
+    }
     owner.socket.end(() => owner.socket.destroy());
     reportAccess();
     if (current?.owner.token === token) {
       await stop(reason);
     }
+  }
+
+  function refreshVmEnrollment() {
+    const enrolled = readVmEnrollment();
+    for (const { owner, vmFingerprint } of mcpGrants.values()) {
+      if (vmFingerprint && vmFingerprint !== enrolled?.fingerprint) {
+        void expireMcp(owner, 'The VM MCP enrollment was revoked.').catch(() => {});
+      }
+    }
+
+    return enrolled;
+  }
+
+  function issueMcpGrant(owner: Connection, vmFingerprint?: string) {
+    const token = randomBytes(32).toString('hex');
+    owner.pairToken = token;
+    const expiry = setTimeout(() => {
+      void expireMcp(owner, 'MCP access to the VoiceOver companion expired.').catch(() => {});
+    }, accessLifetimeMs);
+    expiry.unref();
+    mcpGrants.set(token, { owner, expiry, vmFingerprint });
+    if (vmFingerprint && !vmRevocationCheck) {
+      vmRevocationCheck = setInterval(refreshVmEnrollment, 1000);
+      vmRevocationCheck.unref();
+    }
+    reportAccess();
+
+    return { socket: path, token };
   }
 
   async function pairMcp(owner: Connection, signal: AbortSignal) {
@@ -152,21 +201,45 @@ export async function startCompanion(appBundle: string, report: Report) {
         throw new Error('The VoiceOver companion is busy. Finish the current session and retry.');
       }
 
-      const token = randomBytes(32).toString('hex');
-      owner.pairToken = token;
-      const expiry = setTimeout(() => {
-        void expireMcp(owner, 'MCP access to the VoiceOver companion expired.').catch(() => {});
-      }, accessLifetimeMs);
-      expiry.unref();
-      mcpGrants.set(token, { owner, expiry });
-      reportAccess();
-
-      return { socket: path, token };
+      return issueMcpGrant(owner);
     } finally {
       waiting.removeEventListener('abort', cancelApproval);
       approval = undefined;
       report({ approval: '' });
     }
+  }
+
+  function beginVmPairing(owner: Connection) {
+    const enrolled = refreshVmEnrollment();
+    if (!enrolled) {
+      throw new Error('No VM MCP client key is enrolled in VoiceOver Companion.');
+    }
+
+    const text = `${vmMcpChallengePrefix} ${enrolled.fingerprint} ${randomBytes(32).toString('hex')}`;
+    owner.vmChallenge = {
+      text,
+      fingerprint: enrolled.fingerprint,
+      expiresAt: performance.now() + vmProofLifetimeMs,
+    };
+
+    return text;
+  }
+
+  function finishVmPairing(owner: Connection, signature: string) {
+    const challenge = owner.vmChallenge;
+    owner.vmChallenge = undefined;
+    const enrolled = refreshVmEnrollment();
+    if (
+      !challenge ||
+      performance.now() >= challenge.expiresAt ||
+      !enrolled ||
+      challenge.fingerprint !== enrolled.fingerprint ||
+      !verify(null, Buffer.from(challenge.text), enrolled.key, Buffer.from(signature, 'hex'))
+    ) {
+      throw new Error('VoiceOver Companion rejected the VM MCP key proof.');
+    }
+
+    return issueMcpGrant(owner, enrolled.fingerprint);
   }
 
   async function open(owner: Connection, target: Target, signal: AbortSignal) {
@@ -246,8 +319,13 @@ export async function startCompanion(appBundle: string, report: Report) {
   }
 
   async function call(owner: Connection, request: CompanionRequest, signal: AbortSignal) {
-    if (request.op === 'hello' || request.op === 'pair-mcp') {
-      if (owner.token || owner.pairToken || approval?.owner === owner) {
+    if (
+      request.op === 'hello' ||
+      request.op === 'pair-mcp' ||
+      request.op === 'vm-mcp-challenge' ||
+      request.op === 'pair-vm-mcp'
+    ) {
+      if (owner.token || owner.pairToken || approval?.owner === owner || closing) {
         throw new Error('Start a new connection to change VoiceOver companion access.');
       }
 
@@ -258,11 +336,32 @@ export async function startCompanion(appBundle: string, report: Report) {
       }
 
       if (request.op === 'pair-mcp') {
+        if (owner.vmChallenge) {
+          throw new Error('Start a new connection to request menu approval.');
+        }
+
         return await pairMcp(owner, signal);
       }
 
-      const sdkGrant = grant && timingSafeEqual(Buffer.from(request.token), Buffer.from(grant));
-      if (!sdkGrant && !mcpGrants.has(request.token)) {
+      if (request.op === 'vm-mcp-challenge') {
+        if (owner.vmChallenge) {
+          throw new Error('Start a new connection to request another VM MCP key challenge.');
+        }
+
+        return beginVmPairing(owner);
+      }
+
+      if (request.op === 'pair-vm-mcp') {
+        return finishVmPairing(owner, request.signature);
+      }
+
+      if (mcpGrants.get(request.token)?.vmFingerprint) {
+        refreshVmEnrollment();
+      }
+      const hasGrant = [grant, hostedGrant].some(
+        (key) => key && timingSafeEqual(Buffer.from(request.token), Buffer.from(key)),
+      );
+      if (!hasGrant && !mcpGrants.has(request.token)) {
         throw new Error(
           'VoiceOver companion access expired or was revoked. Copy fresh SDK access.',
         );
@@ -274,7 +373,12 @@ export async function startCompanion(appBundle: string, report: Report) {
     }
 
     // The owner can still collect its terminal receipt after the app revokes access.
-    const authorized = owner.token && (owner.token === grant || mcpGrants.has(owner.token));
+    if (owner.token && mcpGrants.get(owner.token)?.vmFingerprint) {
+      refreshVmEnrollment();
+    }
+    const authorized =
+      owner.token &&
+      (owner.token === grant || owner.token === hostedGrant || mcpGrants.has(owner.token));
     if (!authorized && !(request.op === 'close' && owner.handle)) {
       throw new Error('VoiceOver companion access expired or was revoked. Copy fresh SDK access.');
     }
@@ -343,14 +447,27 @@ export async function startCompanion(appBundle: string, report: Report) {
     const owner: Connection = { socket, commandKeys: new Map() };
     const calls = new Map<number, AbortController>();
     connections.add(owner);
-    const handshake = setTimeout(() => {
+    let proofTimeout: NodeJS.Timeout | undefined;
+    function closeUnauthenticated() {
       if (!owner.token && !owner.pairToken && approval?.owner !== owner) {
         socket.destroy();
+      }
+    }
+
+    const handshake = setTimeout(() => {
+      if (owner.vmChallenge) {
+        proofTimeout = setTimeout(
+          closeUnauthenticated,
+          Math.max(0, owner.vmChallenge.expiresAt - performance.now()),
+        );
+      } else {
+        closeUnauthenticated();
       }
     }, 5000);
 
     socket.once('close', () => {
       clearTimeout(handshake);
+      clearTimeout(proofTimeout);
       connections.delete(owner);
       if (current?.owner === owner) {
         void stop('The SDK disconnected.').catch(() => {});
@@ -406,7 +523,9 @@ export async function startCompanion(appBundle: string, report: Report) {
               ...(error instanceof VoiceOverCommandError && { receipt: error.receipt }),
             });
             if (
-              request.op === 'pair-mcp' &&
+              (request.op === 'pair-mcp' ||
+                request.op === 'vm-mcp-challenge' ||
+                request.op === 'pair-vm-mcp') &&
               !owner.token &&
               !owner.pairToken &&
               approval?.owner !== owner
@@ -449,15 +568,38 @@ export async function startCompanion(appBundle: string, report: Report) {
     }
   }
 
+  async function revokeHosted() {
+    const revoked = hostedGrant;
+    hostedGrant = undefined;
+    if (revoked && current?.owner.token === revoked) {
+      await stop('AccessLint worker access was disconnected.');
+    }
+  }
+
   async function revoke() {
     approval?.decide(false);
     await Promise.all([
       revokeSdk(),
+      revokeHosted(),
       ...Array.from(mcpGrants.values(), ({ owner }) => expireMcp(owner, 'MCP access was revoked.')),
     ]);
   }
 
   return {
+    async openHosted(target: URL | { applicationId: string }, { signal }: { signal: AbortSignal }) {
+      if (!(target instanceof URL)) {
+        throw new Error('AccessLint workers can open Safari test URLs.');
+      }
+      hostedGrant ??= randomBytes(32).toString('hex');
+      const handle = await openCompanionSession(
+        { socket: path, token: hostedGrant },
+        { url: target.href },
+        signal,
+      );
+
+      return handle.session;
+    },
+    revokeHosted,
     authorize() {
       if (!grant) {
         grant = randomBytes(32).toString('hex');
@@ -478,6 +620,7 @@ export async function startCompanion(appBundle: string, report: Report) {
     async shutdown() {
       closing = true;
       clearTimeout(expiry);
+      clearInterval(vmRevocationCheck);
       approval?.decide(false);
       for (const grant of mcpGrants.values()) {
         clearTimeout(grant.expiry);
