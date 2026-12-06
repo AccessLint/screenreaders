@@ -1,6 +1,6 @@
 {
   "name": "@accesslint/auto-vo",
-  "description": "Automated VoiceOver macOS screen reader runner.",
+  "description": "Deprecated. Use @accesslint/voiceover directly.",
   "files": [
     "bin/*.js",
     "lib/*.js",
@@ -21,8 +21,8 @@
   "homepage": "https://github.com/AccessLint/screenreaders/blob/main/packages/auto-vo/README.md",
   "scripts": {
     "build": "rimraf lib && tsc",
-    "start": "yarn build && bin/auto-vo.js --url https://example.com --times 1",
-    "test": "yarn build && mocha"
+    "start": "bun run build && node bin/cli.js --url https://example.com --times 1",
+    "test": "bun run build && mocha"
   },
   "bin": {
     "auto-vo": "bin/cli.js"
@@ -36,6 +36,7 @@
     "@types/yargs": "^17.0.10",
     "chai": "^4.3.4",
     "mocha": "^9.2.2",
+    "rimraf": "^3.0.2",
     "ts-node": "^10.0.0",
     "typescript": "^4.3.2"
   },

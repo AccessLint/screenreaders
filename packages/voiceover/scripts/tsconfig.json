@@ -1,0 +1,7 @@
+{
+  "extends": "../../../tsconfig.voiceover.json",
+  "compilerOptions": {
+    "module": "Preserve",
+    "noEmit": true
+  }
+}

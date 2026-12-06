@@ -1,0 +1,464 @@
+// Repeated helpers are patterns so Grit releases their call frames.
+pattern rightCandidate0() { JsReturnStatement() }
+pattern leftCandidate1() { JsIfStatement() }
+pattern rightCandidate1() { JsIfStatement() }
+
+pattern paddingPolicy($previous, $policy) {
+  $current where {
+    or { and { $previous <: or { JsIfStatement() }, $current <: or { JsIfStatement() }, $policy = "always" },
+       and { $current <: or { JsReturnStatement() }, $policy = "always" },
+       $policy = "any" }
+  }
+}
+
+pattern firstInitializer($value) {
+  JsVariableStatement(declaration=JsVariableDeclaration(
+    declarators=[JsVariableDeclarator(initializer=JsInitializerClause(expression=$value)), ...]
+  ))
+}
+
+pattern commonJsImport() {
+  firstInitializer(value=$value) where { $value <: r"(?s)^require\(.*$" }
+}
+
+pattern requireCall() {
+  or {
+    JsCallExpression(callee=JsIdentifierExpression() as $callee) where { $callee <: r"^require$" },
+    JsStaticMemberExpression(object=requireCall()),
+    JsComputedMemberExpression(object=requireCall()),
+    JsParenthesizedExpression(expression=requireCall())
+  }
+}
+
+pattern requireDeclaration() {
+  firstInitializer(value=requireCall())
+}
+
+pattern commonJsExport() {
+  JsExpressionStatement(expression=JsAssignmentExpression(left=$left)) where {
+    $left <: r"(?s)^(?:module\s*\.\s*)?exports(?:\s*(?:\.|\[).*)?$"
+  }
+}
+
+pattern commonJsExportMember() {
+  JsExpressionStatement(expression=JsAssignmentExpression(left=$left)) where {
+    $left <: r"(?s)^(?:exports\s*(?:\.|\[).*|module\s*\.\s*exports(?:\s*(?:\.|\[).*)?)$"
+  }
+}
+
+pattern iifeCallee() {
+  or {
+    JsFunctionExpression(),
+    JsArrowFunctionExpression(),
+    JsParenthesizedExpression(expression=iifeCallee()),
+    JsSequenceExpression(right=iifeCallee())
+  }
+}
+
+pattern iifeCall() {
+  or {
+    JsCallExpression(callee=iifeCallee()),
+    JsParenthesizedExpression(expression=iifeCall())
+  }
+}
+
+pattern iifeStatement() {
+  JsExpressionStatement(expression=or {
+    iifeCall(),
+    JsUnaryExpression(argument=iifeCall())
+  })
+}
+
+pattern blockEndingExpression() {
+  or {
+    JsFunctionExpression(),
+    JsArrowFunctionExpression(body=or { JsFunctionBody(), blockEndingExpression() }),
+    JsAssignmentExpression(right=blockEndingExpression()),
+    JsSequenceExpression(right=blockEndingExpression()),
+    JsConditionalExpression(alternate=blockEndingExpression()),
+    JsBinaryExpression(right=blockEndingExpression()),
+    JsLogicalExpression(right=blockEndingExpression()),
+    JsUnaryExpression(argument=blockEndingExpression()),
+    JsAwaitExpression(argument=blockEndingExpression()),
+    JsYieldExpression(argument=blockEndingExpression())
+  }
+}
+
+pattern blockEndingDeclaration() {
+  JsVariableDeclaration(declarators=[
+    ..., JsVariableDeclarator(initializer=JsInitializerClause(expression=blockEndingExpression()))
+  ])
+}
+
+pattern blockLike() {
+  or {
+    JsBlockStatement(),
+    JsFunctionDeclaration(),
+    JsSwitchStatement(),
+    JsTryStatement(),
+    JsTryFinallyStatement(),
+    JsDoWhileStatement(body=JsBlockStatement()),
+    JsIfStatement(else_clause=JsElseClause(alternate=blockLike())),
+    JsIfStatement(consequent=blockLike()) as $if where { $if <: not JsIfStatement(else_clause=JsElseClause()) },
+    JsForStatement(body=blockLike()),
+    JsForInStatement(body=blockLike()),
+    JsForOfStatement(body=blockLike()),
+    JsWhileStatement(body=blockLike()),
+    JsWithStatement(body=blockLike()),
+    JsLabeledStatement(body=blockLike()),
+    JsVariableStatement(declaration=blockEndingDeclaration()),
+    JsExpressionStatement(expression=blockEndingExpression()),
+    JsReturnStatement(argument=blockEndingExpression()),
+    JsThrowStatement(argument=blockEndingExpression()),
+    JsExport(export_clause=or {
+      JsFunctionDeclaration(),
+      JsVariableDeclarationClause(declaration=blockEndingDeclaration()),
+      JsExportDefaultDeclarationClause(declaration=JsFunctionExportDefaultDeclaration()),
+      JsExportDefaultExpressionClause(expression=blockEndingExpression())
+    }),
+    iifeStatement()
+  }
+}
+
+pattern collapsePart($remainingTrivia, $result) {
+  $piece where {
+    $remainingTrivia <: r"(?s)^((?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))*)((?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/)|$)(.*)$"($spaces, $comment, $tail),
+    or {
+      and {
+        $spaces <: r"^((?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029}))(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029}))+((?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*)$"($line, $indent),
+        $part = `$line$indent`
+      },
+      $part = $spaces
+    },
+    $prefix = $result,
+    $result = `$prefix$part$comment`,
+    $remainingTrivia = $tail
+  }
+}
+
+pattern collapseGap($replacement) {
+  $gap where {
+    // A slash per comment is enough iterations, including the final whitespace.
+    $parts = split(string=$gap, separator="/"),
+    $rest = $gap,
+    $result = "",
+    $parts <: some collapsePart(remainingTrivia=$rest, result=$result),
+    $replacement = $result
+  }
+}
+
+// Use fixed regexes so Grit can reuse their compiled form. Regex captures
+// preserve the original source ranges, including when statement text repeats.
+pattern skipChunk($source, $size) {
+  $chunk where {
+    $count = $size,
+    $rest = $count % 2048,
+    not $rest == $count,
+    $source <: r"(?s)^.{2048}(.*)$"($tail),
+    $next = $count - 2048,
+    $source = $tail,
+    $size = $next
+  }
+}
+
+pattern afterStatement($statement, $remainder) {
+  $input where {
+    $source = $input,
+    if ($statement <: r"^[\x00-\x7F]*$") {
+      $size = length(target=$statement)
+    } else {
+      $characters = split(string=text(string=$statement), separator=""),
+      $count = length(target=$characters),
+      $size = $count - 2
+    },
+    $rest = $size % 2048,
+    if ($rest == $size) { true } else {
+      $chunks = split(string="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", separator="x"),
+      $chunks <: some skipChunk(source=$source, size=$size),
+      $size == $rest
+    },
+    $bit = $size % 1024,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{1024}(.*)$"($tail1024),
+    $source = $tail1024,
+    $size = $bit
+  },
+  $bit = $size % 512,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{512}(.*)$"($tail512),
+    $source = $tail512,
+    $size = $bit
+  },
+  $bit = $size % 256,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{256}(.*)$"($tail256),
+    $source = $tail256,
+    $size = $bit
+  },
+  $bit = $size % 128,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{128}(.*)$"($tail128),
+    $source = $tail128,
+    $size = $bit
+  },
+  $bit = $size % 64,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{64}(.*)$"($tail64),
+    $source = $tail64,
+    $size = $bit
+  },
+  $bit = $size % 32,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{32}(.*)$"($tail32),
+    $source = $tail32,
+    $size = $bit
+  },
+  $bit = $size % 16,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{16}(.*)$"($tail16),
+    $source = $tail16,
+    $size = $bit
+  },
+  $bit = $size % 8,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{8}(.*)$"($tail8),
+    $source = $tail8,
+    $size = $bit
+  },
+  $bit = $size % 4,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{4}(.*)$"($tail4),
+    $source = $tail4,
+    $size = $bit
+  },
+  $bit = $size % 2,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{2}(.*)$"($tail2),
+    $source = $tail2,
+    $size = $bit
+  },
+  $bit = $size % 1,
+  if ($bit == $size) { true } else {
+    $source <: r"(?s)^.{1}(.*)$"($tail1),
+    $source = $tail1,
+    $size = $bit
+  },
+    $remainder = $source
+  }
+}
+
+// split() skips overlapping matches. Check again starting just after the
+// match's first character before trusting the partition.
+pattern splitUnique($separator, $prefixResult, $suffixResult) {
+  $source where {
+    $delimiter = $separator,
+    $pieces = split(string=$source, separator=$delimiter),
+    $pieces <: [$prefix, $suffix],
+    $delimiter <: r"(?s)^.(.*)$"($tail),
+    $rest = `$tail$suffix`,
+    $overlaps = split(string=$rest, separator=$delimiter),
+    $overlaps <: [`$_`],
+    $prefixResult = $prefix,
+    $suffixResult = $suffix
+  }
+}
+
+// If each statement text occurs once, the splits identify the exact gap.
+// A newline at its start can be duplicated at the preceding node's end.
+pattern directGap($source, $previous, $policy, $newline) {
+  $current where {
+    $currentText = text(string=$current),
+    $previousText = text(string=$previous),
+    $source <: splitUnique(separator=$currentText, prefixResult=$beforeCurrent, suffixResult=$afterCurrent),
+    $beforeCurrent <: splitUnique(separator=$previousText, prefixResult=$beforePrevious, suffixResult=$gap),
+    $gap <: r"(?s)^(?:(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))|\r)+$",
+    // With no newline, the explicit semicolon may own the gap. Use the cursor.
+    $gap <: r"(?s).*[\r\n\x{2028}\x{2029}].*",
+    $requirement = $policy,
+    if ($requirement == "always") {
+      if ($gap <: r"^(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))*(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029})(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029}))+(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*$") {
+        $newline = ""
+      } else {
+        $gap <: r"(?s)^((?:\r?\n|\x{2028}|\x{2029})).*$"($ending),
+        $newline = $ending
+      }
+    } else {
+      $gap <: not r"^(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))*(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029})(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029}))+(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*$",
+      $newline = ""
+    }
+  }
+}
+
+// Find the final pair that might need a rewrite. A source range is only needed
+// for an edit or when the text cannot identify the gap unambiguously.
+pattern mark($source, $previous, $index, $last) {
+  $current where {
+    $position = $index,
+    if ($position == 0) { true } else {
+      $current <: paddingPolicy(previous=$previous, policy=$policy),
+      or {
+        $policy == "any",
+        and {
+          $current <: directGap(source=$source, previous=$previous, policy=$policy, newline=$newline),
+          if ($newline == "") { true } else {
+            $previous <: r"(?s)^.*()$"($insertion),
+            $insertion => $newline,
+            register_diagnostic(span=$current, message="Expected blank line before this statement.", fix_kind="safe")
+          }
+        },
+        $last = $position
+      }
+    },
+    $previous = $current,
+    $next = $position + 1,
+    $index = $next
+  }
+}
+
+// Move the source cursor in AST order. Captures retain the original ranges, so
+// identical statements in the same list still produce distinct edits.
+pattern step($source, $previous, $remaining, $index, $ending, $lastIndex) {
+  $current where {
+    $position = $index,
+    not $position == "done",
+    $last = $lastIndex,
+    $fileNewline = $ending,
+    or {
+      $position == 0,
+      and {
+        $remaining <: afterStatement(statement=$previous, remainder=$afterPrevious),
+        $afterPrevious <: r"(?s)^((?:(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))|\r)*)(.*)$"($physicalGap, $tail),
+        $current <: paddingPolicy(previous=$previous, policy=$policy),
+        if (or {
+          $policy == "any",
+          $current <: directGap(source=$source, previous=$previous, policy=$policy, newline=$newlineAlreadyHandled)
+        }) { true } else {
+          // A semicolon starting the next line may belong to the previous CST node.
+          or {
+            and {
+              $physicalGap <: r"^[^\r\n\x{2028}\x{2029}]*$",
+              $previous <: r"(?s)^.*?((?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029}))+(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*);$"($beforeSemicolon),
+              $gap = $beforeSemicolon
+            },
+            $gap = $physicalGap
+          },
+          or {
+            and {
+              $policy == "always",
+              $gap <: not r"^(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))*(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029})(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029}))+(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*$",
+              or {
+                and {
+                  $gap <: r"^(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:\*/|[^*](?:[^*]|\*+[^*/])*\*+/)))*((?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*((?:\r?\n|\x{2028}|\x{2029})))(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*$"($insertion, $newline),
+                  $insertion => `$insertion$newline`
+                },
+                and {
+                  $gap <: r"^(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:\*/|[^*](?:[^*]|\*+[^*/])*\*+/)))*((?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*)(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*$"($inline),
+                  $inline => `$fileNewline$fileNewline$inline`
+                }
+              },
+              register_diagnostic(span=$current, message="Expected blank line before this statement.", fix_kind="safe")
+            },
+            and {
+              $policy == "never",
+              $gap <: r"^(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))*(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029})(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})*(?:\r?\n|\x{2028}|\x{2029}))+(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*$",
+              $gap <: collapseGap(replacement=$replacement),
+              $gap => $replacement,
+              register_diagnostic(span=$current, message="Unexpected blank line before this statement.", fix_kind="safe")
+            },
+            true
+          }
+        },
+        $remaining = $tail
+      }
+    },
+    $previous = $current,
+    if ($position == $last) {
+      $index = "done"
+    } else {
+      $next = $position + 1,
+      $index = $next
+    }
+  }
+}
+
+pattern scan($lineEnding) {
+  $body where {
+    $body <: or { [..., `$_`, rightCandidate0(), ...], [..., leftCandidate1(), rightCandidate1(), ...] },
+    $prev = $body,
+    $i = 0,
+    $last = 0,
+    $body <: every mark(source=$body, previous=$prev, index=$i, last=$last),
+    if ($last == 0) { true } else {
+      $i = 0,
+      $rest = $body,
+      $body <: some step(source=$body, previous=$prev, remaining=$rest, index=$i, ending=$lineEnding, lastIndex=$last)
+    }
+  }
+}
+
+pattern scanPrologue($directives, $body, $lineEnding) {
+  $container where {
+    if ($directives <: []) {
+      or { $body <: scan(lineEnding=$lineEnding), true }
+    } else {
+      $prev = $body,
+      $i = 0,
+      $last = 0,
+      $directives <: every mark(source=$container, previous=$prev, index=$i, last=$last),
+      $body <: every mark(source=$container, previous=$prev, index=$i, last=$last),
+      if ($last == 0) { true } else {
+        $container <: or {
+          r"(?s)^\{(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*(.*)\}$"($start),
+          r"(?s)^\x{feff}?(?:#![^\r\n]*(?:\r?\n|\x{2028}|\x{2029}))?(?:(?:(?:[^\S\r\n\x{2028}\x{2029}]|\x{feff})|(?:\r?\n|\x{2028}|\x{2029}))|(?://[^\r\n\x{2028}\x{2029}]*|/\*(?:[^*]|\*+[^*/])*\*+/))*(.*)$"($start)
+        },
+        $i = 0,
+        $rest = $start,
+        $directives <: some step(source=$container, previous=$prev, remaining=$rest, index=$i, ending=$lineEnding, lastIndex=$last),
+        or {
+          $body <: some step(source=$container, previous=$prev, remaining=$rest, index=$i, ending=$lineEnding, lastIndex=$last),
+          true
+        }
+      }
+    }
+  }
+}
+
+pattern nested($eol) {
+  or {
+    JsFunctionBody(directives=$directives, statements=$body) as $block where {
+      $block <: scanPrologue(directives=$directives, body=$body, lineEnding=$eol)
+    },
+    or {
+      JsBlockStatement(statements=$body),
+      JsStaticInitializationBlockClassMember(statements=$body),
+      JsCaseClause(consequent=$body),
+      JsDefaultClause(consequent=$body),
+      JsSwitchStatement(cases=$body),
+      TsModuleBlock(items=$body),
+      TsInterfaceDeclaration(members=$body),
+      TsObjectType(members=$body)
+    } where { $body <: scan(lineEnding=$eol) }
+  }
+}
+
+file(body=$root) where {
+  or {
+    and {
+      $root <: r"(?s)^.*?(\r?\n|\x{2028}|\x{2029}).*$"($firstNewline),
+      $eol = text(string=$firstNewline)
+    },
+    $eol = `\n`
+  },
+  or {
+    and {
+      $root <: or {
+        JsModule(directives=$directives, items=$top),
+        JsScript(directives=$directives, statements=$top),
+        TsDeclarationModule(directives=$directives, items=$top)
+      },
+      $root <: scanPrologue(directives=$directives, body=$top, lineEnding=$eol)
+    },
+    true
+  },
+  or { $root <: contains and { or { JsFunctionBody(), JsBlockStatement(), JsStaticInitializationBlockClassMember(), JsCaseClause(), JsDefaultClause(), JsSwitchStatement(), TsModuleBlock(), TsInterfaceDeclaration(), TsObjectType() }, nested(eol=$eol) }, true }
+}

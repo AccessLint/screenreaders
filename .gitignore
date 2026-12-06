@@ -1,5 +1,16 @@
 *.log
 .env
+/docs/
 lib/
 node_modules/
 tmp/
+
+# macOS and Xcode artifacts
+.DS_Store
+DerivedData/
+xcuserdata/
+*.xcresult/
+
+# Playwright artifacts
+playwright-report/
+test-results/

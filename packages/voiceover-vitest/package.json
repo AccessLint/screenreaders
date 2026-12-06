@@ -1,0 +1,32 @@
+{
+  "name": "@accesslint/voiceover-vitest",
+  "version": "1.0.0",
+  "description": "Vitest fixture for macOS VoiceOver sessions in Safari",
+  "license": "MIT",
+  "repository": "https://github.com/AccessLint/screenreaders",
+  "type": "module",
+  "files": ["lib"],
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    "types": "./lib/index.d.ts",
+    "import": "./lib/index.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepack": "bun run build"
+  },
+  "dependencies": {
+    "@accesslint/voiceover": "^1.0.0"
+  },
+  "peerDependencies": {
+    "vitest": "^4.1.0 || ^5.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,5 +1,33 @@
-## Screen Reader automation
+# AccessLint screen reader automation
 
-- [VoiceOver.js](packages/voiceover/README.md) a standalone driver for VoiceOver screen reader on macOS
-- [Auto-VO](packages/auto-vo/README.md) a convenience CLI around VoiceOver.js
-- [VoiceOver Testing](https://github.com/AccessLint/voiceover-agent-skills) a Codex plugin for testing user journeys with VoiceOver on macOS
+Test websites with macOS VoiceOver from TypeScript, a test runner, or a coding agent.
+
+| Package | Use it to |
+| --- | --- |
+| [`@accesslint/voiceover`](packages/voiceover/README.md) | Navigate Safari with the VoiceOver cursor and read its speech from TypeScript. |
+| [`@accesslint/voiceover-playwright`](packages/voiceover-playwright/README.md) | Run a VoiceOver session in a Playwright test. |
+| [`@accesslint/voiceover-vitest`](packages/voiceover-vitest/README.md) | Run a VoiceOver session in a Vitest test. |
+| [`@accesslint/voiceover-mcp`](packages/voiceover-mcp/README.md) | Run the local server for the [VoiceOver Testing plugin](https://github.com/AccessLint/voiceover-agent-skills) in Codex and Claude Code. |
+
+[`@accesslint/auto-vo`](packages/auto-vo/README.md) is deprecated. Use [`@accesslint/voiceover`](packages/voiceover/README.md) for new code and migrations.
+
+Keep the Safari automation window in the foreground during SDK-backed tests. The runner stops if that window loses focus.
+
+## Development
+
+From the repository root, install dependencies with Bun 1.4.5.
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+bun run test:voiceover
+```
+
+The test command runs the VoiceOver SDK and MCP server suites. For tests that drive Safari on a Mac desktop, see the [VoiceOver setup instructions](packages/voiceover/README.md#requirements).
+
+### Lint and build
+
+- `bun run lint:ts` checks TypeScript formatting, Biome's recommended rules, and the repository's blank-line rules. `bun run format:ts` fixes blank lines before returns and between consecutive `if` statements.
+- `bun run lint:swift` checks Swift with Xcode's `swift-format`. `bun run format:swift` applies Swift formatting. Select Xcode 27.2 with `xcode-select` or `DEVELOPER_DIR` to match CI.
+- On macOS, `bun run lint` and `bun run format` run the corresponding checks or fixes for both languages. `bun run build:voiceover` runs both commands before compiling the VoiceOver packages.
+
+After changing `biome-padding.jsonc`, run `bun run --bun biome-padding generate` to regenerate the rule in `.biome/`.

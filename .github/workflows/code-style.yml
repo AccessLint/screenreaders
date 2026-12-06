@@ -1,0 +1,69 @@
+name: Code style
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/code-style.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'bunfig.toml'
+      - 'biome.json'
+      - 'biome-padding.jsonc'
+      - '.biome/padding-line-between-statements.grit'
+      - '.editorconfig'
+      - '.gitignore'
+      - '.swift-format'
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/*.mts'
+      - '**/*.cts'
+      - '**/*.swift'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/code-style.yml'
+      - 'package.json'
+      - 'bun.lock'
+      - 'bunfig.toml'
+      - 'biome.json'
+      - 'biome-padding.jsonc'
+      - '.biome/padding-line-between-statements.grit'
+      - '.editorconfig'
+      - '.gitignore'
+      - '.swift-format'
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/*.mts'
+      - '**/*.cts'
+      - '**/*.swift'
+
+permissions:
+  contents: read
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Verify the generated padding rule
+        run: |
+          bun run --bun biome-padding generate
+          git ls-files --error-unmatch .biome/padding-line-between-statements.grit
+          git diff --exit-code -- biome.json .biome/padding-line-between-statements.grit
+      - run: bun run lint:ts
+
+  swift:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun run lint:swift

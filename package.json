@@ -1,9 +1,21 @@
 {
   "private": true,
+  "packageManager": "bun@1.4.5",
   "workspaces": ["packages/*"],
   "scripts": {
-    "test:auto-vo": "yarn workspace auto-vo test",
-    "test:voiceover": "yarn workspace @accesslint/voiceover test",
-    "test:browser-tests": "yarn workspace @accesslint/browser-tests test"
+    "build:voiceover": "bun run format && bun run lint && bun run --filter '@accesslint/voiceover*' build",
+    "lint": "bun run lint:ts && bun run lint:swift",
+    "lint:ts": "biome check --diagnostic-level=warn --error-on-warnings .",
+    "lint:swift": "xcrun swift-format lint --strict --recursive packages/voiceover/native packages/voiceover/test",
+    "format": "bun run format:ts && bun run format:swift",
+    "format:ts": "biome check --write --only=plugin .",
+    "format:swift": "xcrun swift-format format --in-place --recursive packages/voiceover/native packages/voiceover/test",
+    "test:auto-vo": "bun run --filter @accesslint/auto-vo test",
+    "test:voiceover": "bun run --filter @accesslint/voiceover test && bun run --filter @accesslint/voiceover-mcp test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "biome-plugin-padding": "0.4.2",
+    "typescript": "6.0.3"
   }
 }
