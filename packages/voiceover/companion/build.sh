@@ -34,7 +34,8 @@ if [[ "${ACCESSLINT_VOICEOVER_SMOKE_BUILD:-}" == 1 ]]; then
     swift_flags+=(-D VOICEOVER_COMPANION_SMOKE)
 fi
 /usr/bin/xcrun swiftc "${swift_flags[@]}" \
-    "$source_dir/main.swift" -o "$contents/MacOS/VoiceOverCompanion"
+    "$source_dir/main.swift" "$source_dir/CompanionSettingsWindow.swift" \
+    -o "$contents/MacOS/VoiceOverCompanion"
 /usr/bin/xcrun swiftc -target arm64-apple-macos27 \
     "$source_dir/mcp-launcher.swift" -o "$contents/MacOS/voiceover-mcp"
 

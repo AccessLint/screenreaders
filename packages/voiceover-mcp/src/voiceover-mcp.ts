@@ -35,7 +35,11 @@ const sessions = createVoiceOverSessions(async (target, options) => {
 
 const stdio = serveStdio(() => {
   const server = new McpServer(
-    { name: 'voiceover-testing', version: manifest.version },
+    {
+      name: bundled ? 'voiceover_companion' : 'voiceover-testing',
+      ...(bundled && { title: 'VoiceOver Companion' }),
+      version: manifest.version,
+    },
     {
       instructions:
         'Open a developer-authorized test URL or select an application foreground window and open a VoiceOver session. Use its session ID for successive commands. Prefer native read and move commands for navigation. Use scoped AppleScript actions for the rotor and keyboard input. Close the session when finished and verify cleanup.',

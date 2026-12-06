@@ -5,18 +5,13 @@ import Darwin
 final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let displayName = "VoiceOver Companion"
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let status = NSMenuItem(title: "Starting companion", action: nil, keyEquivalent: "")
+    private let status = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
     private let target = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let access = NSMenuItem(
-        title: "Copy SDK Access", action: #selector(copyAccess), keyEquivalent: "")
-    private let copyMCP = NSMenuItem(
-        title: "Copy Codex MCP Setup Command", action: #selector(copyMCPSetup), keyEquivalent: "")
     private let allow = NSMenuItem(
-        title: "Allow MCP Connection", action: #selector(allowMCP(_:)), keyEquivalent: "")
+        title: "Allow MCP Access", action: #selector(allowMCP(_:)), keyEquivalent: "")
     private let decline = NSMenuItem(
-        title: "Decline MCP Connection", action: #selector(declineMCP(_:)), keyEquivalent: "")
-    private let revoke = NSMenuItem(
-        title: "Revoke Local Access", action: #selector(revokeAccess), keyEquivalent: "")
+        title: "Decline MCP Access", action: #selector(declineMCP(_:)), keyEquivalent: "")
+    private let approvalDivider = NSMenuItem.separator()
     private let stop = NSMenuItem(
         title: "Stop Session", action: #selector(stopSession), keyEquivalent: "")
     private let worker = Process()
@@ -25,6 +20,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var buffer = Data()
     private var quitting = false
     private var approval: String?
+    private var settingsWindow: CompanionSettingsWindow?
+    private var canCopySDK = false
+    private var hasAccess = false
     #if VOICEOVER_COMPANION_SMOKE
         private var printAccess = CommandLine.arguments.contains("--print-sdk-access")
     #else
@@ -39,7 +37,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem.button?.image = logo
             statusItem.button?.imagePosition = .imageLeading
         }
-        updateMenuBarButton()
+        updateApprovalMenu()
 
         let menu = NSMenu()
         menu.delegate = self
@@ -47,22 +45,19 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.isEnabled = false
         target.isEnabled = false
         target.isHidden = true
-        access.isEnabled = false
-        allow.isHidden = true
-        decline.isHidden = true
-        revoke.isEnabled = false
         stop.isEnabled = false
-        for item in [access, copyMCP, allow, decline, revoke, stop] {
+        for item in [allow, decline, stop] {
             item.target = self
         }
         for item in [
-            status, target, .separator(), access, copyMCP, allow, decline, revoke, stop,
-            .separator(),
+            status, target, .separator(), allow, decline, approvalDivider, stop, .separator(),
         ] {
             menu.addItem(item)
         }
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+            .target = self
         menu.addItem(
-            withTitle: "Quit \(displayName)", action: #selector(NSApplication.terminate(_:)),
+            withTitle: "Quit", action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q")
         statusItem.menu = menu
 
@@ -70,7 +65,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             FileManager.default.isExecutableFile(atPath: node),
             let resources = Bundle.main.resourceURL
         else {
-            status.title = "Node is missing. Rebuild the companion with Node 22 or newer."
+            status.title = "Rebuild with Node.js 22 or later."
             return
         }
 
@@ -119,9 +114,13 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func updateMenuBarButton() {
-        guard let button = statusItem.button else { return }
+    private func updateApprovalMenu() {
         let pending = approval != nil
+        allow.isHidden = !pending
+        decline.isHidden = !pending
+        approvalDivider.isHidden = !pending
+
+        guard let button = statusItem.button else { return }
         let label = pending ? "\(displayName), MCP approval requested" : displayName
         if button.image == nil {
             button.title = pending ? "\(displayName) • MCP request" : displayName
@@ -138,19 +137,18 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             target.title = event.target ?? ""
             target.isHidden = event.target == nil
             stop.isEnabled = event.active == true
-            access.isEnabled = true
+            canCopySDK = true
         }
 
         if let request = event.approval {
             approval = request.isEmpty ? nil : request
-            allow.isHidden = approval == nil
-            decline.isHidden = approval == nil
-            updateMenuBarButton()
+            updateApprovalMenu()
         }
 
         if let active = event.accessActive {
-            revoke.isEnabled = active
+            hasAccess = active
         }
+        updateSettings()
 
         if let token = event.access {
             let command = "export ACCESSLINT_VOICEOVER_COMPANION=\(token)"
@@ -171,6 +169,28 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func copyAccess() { send("authorize") }
 
+    @objc private func showSettings() {
+        if settingsWindow == nil {
+            settingsWindow = CompanionSettingsWindow(
+                title: "\(displayName) Settings", target: self, copySDK: #selector(copyAccess),
+                copyCodex: #selector(copyMCPSetup), revoke: #selector(revokeAccess))
+        }
+        updateSettings()
+        NSApplication.shared.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    private func updateSettings() {
+        settingsWindow?.update(canCopySDK: canCopySDK, hasAccess: hasAccess)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool)
+        -> Bool
+    {
+        showSettings()
+        return true
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
         // A request can expire while the menu is open. Apply the choice to the displayed request.
         allow.representedObject = approval
@@ -182,7 +202,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let shellArgument = launcher.replacingOccurrences(of: "'", with: "'\\''")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(
-            "codex mcp add voiceover -- '\(shellArgument)'", forType: .string)
+            "codex mcp add voiceover_companion -- '\(shellArgument)'", forType: .string)
     }
 
     @objc private func allowMCP(_ sender: NSMenuItem) {
@@ -195,7 +215,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func revokeAccess() {
         send("revoke")
-        revoke.isEnabled = false
+        hasAccess = false
+        updateSettings()
     }
 
     @objc private func stopSession() { send("stop") }
@@ -203,16 +224,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func workerExited() {
         updates.fileHandleForReading.readabilityHandler = nil
         approval = nil
-        updateMenuBarButton()
-        access.isEnabled = false
-        allow.isHidden = true
-        decline.isHidden = true
-        revoke.isEnabled = false
+        updateApprovalMenu()
+        canCopySDK = false
+        hasAccess = false
+        updateSettings()
         target.isHidden = true
         if stop.isEnabled {
-            status.title = "Companion stopped. Inspect the desktop lock for cleanup."
+            status.title = "Cleanup unverified. Check the desktop lock."
         } else {
-            status.title = "Companion worker stopped"
+            status.title = "Companion stopped"
         }
         stop.isEnabled = false
 

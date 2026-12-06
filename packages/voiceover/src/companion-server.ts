@@ -136,9 +136,7 @@ export async function startCompanion(appBundle: string, report: Report) {
     const cancelApproval = () =>
       rejectApproval(
         deadline.aborted
-          ? new Error(
-              'MCP approval expired. Start a session again and choose Allow MCP Connection in the app menu.',
-            )
+          ? new Error('MCP approval expired. Retry and choose Allow MCP Access in the menu bar.')
           : waiting.reason,
       );
     waiting.addEventListener('abort', cancelApproval, { once: true });
@@ -190,7 +188,7 @@ export async function startCompanion(appBundle: string, report: Report) {
     // Test URLs can include sensitive paths or query parameters.
     const label = 'url' in target ? 'Safari' : target.applicationId;
     report({
-      status: 'url' in target ? 'Attaching to Safari' : 'Starting VoiceOver',
+      status: 'Starting session…',
       target: label,
       active: true,
     });
@@ -202,7 +200,7 @@ export async function startCompanion(appBundle: string, report: Report) {
         'abort',
         () => {
           snapshot(owner);
-          report({ status: 'Restoring VoiceOver', target: label, active: true });
+          report({ status: 'Ending session…', target: label, active: true });
         },
         { once: true },
       );
@@ -228,7 +226,7 @@ export async function startCompanion(appBundle: string, report: Report) {
         throw new VoiceOverStartupError(new Error(reason), await handle.close(reason));
       }
 
-      report({ status: 'Testing with VoiceOver', target: label, active: true });
+      report({ status: 'Session active', target: label, active: true });
 
       return handle.session.capabilities;
     } catch (error) {
@@ -436,7 +434,7 @@ export async function startCompanion(appBundle: string, report: Report) {
   report({
     status:
       initialLock.state === 'free'
-        ? 'Ready for SDK connection'
+        ? 'Ready'
         : (initialLock.detail ?? `Desktop lock: ${initialLock.state}`),
     active: false,
   });

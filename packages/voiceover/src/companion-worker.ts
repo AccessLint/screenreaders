@@ -46,7 +46,7 @@ async function main() {
 }
 
 void main().catch(() => {
-  describe({ status: 'Companion worker failed to start', active: false });
+  describe({ status: 'Companion failed to start', active: false });
   process.stdin.destroy();
   process.exitCode = 1;
 });

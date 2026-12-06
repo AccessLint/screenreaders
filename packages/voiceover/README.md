@@ -17,14 +17,15 @@
 From this repository, run `bash packages/voiceover/companion/build.sh` on the test Mac. The script
 builds a local `VoiceOver Companion.app` under `tmp/voiceover-companion` using the selected Xcode and
 your installed Node. Set `ACCESSLINT_VOICEOVER_NODE` to an absolute Node executable path to choose a
-different installation. Open the generated app, click the AccessLint logo in the menu bar, and
-choose **Copy SDK Access**. Paste the copied `export` into the shell that launches your tests.
+different installation. Open the generated app and choose **Settings…** from the AccessLint logo
+in the menu bar. Click **Copy SDK Access** and paste the `export` into the shell that launches
+your tests.
 
 The grant works for 30 minutes. **Stop Session** closes the current session and returns VoiceOver
-to its starting state. **Revoke Local Access** ends the grants and stops active automation. Keep the
-copied grant private, and use a fresh one after restarting the app. The SDK, Playwright, Vitest, and
-MCP use the companion when `ACCESSLINT_VOICEOVER_COMPANION` is set. Unset that variable to use the
-direct runner again.
+to its starting state. **Revoke All Access** in Settings ends the grants and stops active
+automation. Keep the copied grant private, and use a fresh one after restarting the app. The SDK,
+Playwright, Vitest, and MCP use the companion when `ACCESSLINT_VOICEOVER_COMPANION` is set. Unset
+that variable to use the direct runner again.
 
 The development app uses the requirements above, including Xcode and Safari WebDriver. Additional
 keyboard actions and phrase observations use the macOS Accessibility and Automation permissions of
@@ -33,13 +34,13 @@ unverified cleanup.
 
 ### Connect the bundled MCP server
 
-Open the companion app, click the AccessLint logo in the menu bar, and choose **Copy Codex MCP
-Setup Command**. Run the copied command on the test Mac. For another stdio MCP client, use the app's
+Open **Settings…** from the AccessLint logo in the menu bar and click **Copy Codex Setup**.
+Run the copied command on the test Mac to register `voiceover_companion`. For another stdio MCP client, use the app's
 `Contents/MacOS/voiceover-mcp` executable as the server command.
 
-When the client first calls `voiceover_session_open`, choose **Allow MCP Connection** in the app
-menu. The approval lasts for 30 minutes or until the client disconnects. Choose **Revoke Local
-Access** to end approved MCP connections and copied SDK access. The app owns the desktop session
+When the client first calls `voiceover_session_open`, choose **Allow MCP Access** in the menu.
+The approval lasts for 30 minutes or until the client disconnects. Use **Revoke All Access** in
+Settings to end approved MCP connections and copied SDK access. The app owns the desktop session
 and restores VoiceOver when the client disconnects. Client configuration only needs the launcher
 path.
 
