@@ -61,15 +61,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyEquivalent: "q")
         statusItem.menu = menu
 
-        guard let node = Bundle.main.object(forInfoDictionaryKey: "AccessLintNode") as? String,
-            FileManager.default.isExecutableFile(atPath: node),
+        guard let node = Bundle.main.url(forAuxiliaryExecutable: "node"),
+            FileManager.default.isExecutableFile(atPath: node.path),
             let resources = Bundle.main.resourceURL
         else {
-            status.title = "Rebuild with Node.js 22 or later."
+            status.title = "Bundled Node.js is missing. Reinstall VoiceOver Companion."
             return
         }
 
-        worker.executableURL = URL(fileURLWithPath: node)
+        worker.executableURL = node
         worker.arguments = [
             resources.appending(path: "node_modules/@accesslint/voiceover/lib/companion-worker.js")
                 .path,

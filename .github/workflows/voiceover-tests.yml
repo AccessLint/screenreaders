@@ -80,12 +80,24 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run test:voiceover
-      - name: Verify the bundled MCP launcher
+      - name: Verify the relocated MCP launcher
         run: |
           companion_dir="$RUNNER_TEMP/voiceover-companion"
           bash packages/voiceover/companion/build.sh "$companion_dir"
-          ACCESSLINT_VOICEOVER_TEST_EXECUTABLE="$companion_dir/VoiceOver Companion.app/Contents/MacOS/voiceover-mcp" \
-            packages/voiceover-mcp/node_modules/.bin/tsx --test packages/voiceover-mcp/test/voiceover-mcp.test.ts
+          relocated_dir="$RUNNER_TEMP/Relocated Companion"
+          mkdir "$relocated_dir"
+          mv "$companion_dir/VoiceOver Companion.app" "$relocated_dir/"
+          bundle="$relocated_dir/VoiceOver Companion.app"
+          /usr/bin/codesign --verify --deep --strict "$bundle"
+          test -x "$bundle/Contents/MacOS/node"
+          if /usr/bin/plutil -extract AccessLintNode raw "$bundle/Contents/Info.plist" >/dev/null 2>&1; then
+            echo "The companion still embeds a build-machine Node path."
+            exit 1
+          fi
+          env PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            ACCESSLINT_VOICEOVER_TEST_EXECUTABLE="$bundle/Contents/MacOS/voiceover-mcp" \
+            "$(command -v node)" packages/voiceover-mcp/node_modules/.bin/tsx \
+            --test packages/voiceover-mcp/test/voiceover-mcp.test.ts
       - name: Build the XCTest runner
         run: |
           xcodebuild build-for-testing -quiet \

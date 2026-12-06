@@ -15,11 +15,10 @@
 ### Use the macOS companion development build
 
 From this repository, run `bash packages/voiceover/companion/build.sh` on the test Mac. The script
-builds a local `VoiceOver Companion.app` under `tmp/voiceover-companion` using the selected Xcode and
-your installed Node. Set `ACCESSLINT_VOICEOVER_NODE` to an absolute Node executable path to choose a
-different installation. Open the generated app and choose **Settings…** from the AccessLint logo
-in the menu bar. Click **Copy SDK Access** and paste the `export` into the shell that launches
-your tests.
+builds `VoiceOver Companion.app` under `tmp/voiceover-companion` using the selected Xcode and bundles
+Node.js for the app and its MCP launcher. Move the app to its intended location, then open it and
+choose **Settings…** from the AccessLint logo in the menu bar. Click **Copy SDK Access** and paste
+the `export` into the shell that launches your tests.
 
 The grant works for 30 minutes. **Stop Session** closes the current session and returns VoiceOver
 to its starting state. **Revoke All Access** in Settings ends the grants and stops active

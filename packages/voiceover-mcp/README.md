@@ -1,6 +1,6 @@
 # VoiceOver Companion MCP
 
-VoiceOver Companion provides MCP tools over standard input and output. Sessions require the app running on a logged-in Apple silicon Mac with macOS 27 or later. Use Node.js 22 or later and Xcode 27 or later. URL targets also require Safari WebDriver. [SDK requirements](../voiceover/README.md#requirements)
+VoiceOver Companion provides MCP tools over standard input and output. Sessions require the app running on a logged-in Apple silicon Mac with macOS 27 or later and Xcode 27 or later. The app includes Node.js for its bundled MCP launcher. URL targets also require Safari WebDriver. [SDK requirements](../voiceover/README.md#requirements)
 
 ## Connect to VoiceOver Companion
 

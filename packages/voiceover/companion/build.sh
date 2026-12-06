@@ -4,13 +4,8 @@ set -euo pipefail
 source_dir=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$source_dir/../../.." && pwd)
 destination=${1:-"$repo/tmp/voiceover-companion"}
-node_path=${ACCESSLINT_VOICEOVER_NODE:-$(command -v node)}
-node_path=$("$node_path" -p 'require("node:fs").realpathSync(process.execPath)')
-
-if ! "$node_path" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
-    printf '%s\n' 'The VoiceOver companion requires Node.js 22 or newer.' >&2
-    exit 1
-fi
+node_version=24.23.0
+node_sha256=4826b81554389e505b393282725544a0dbf3604701d6a1f3701810632200c017
 
 mkdir -p "$destination"
 destination=$(cd "$destination" && pwd)
@@ -28,7 +23,16 @@ contents="$bundle/Contents"
 mkdir -p "$contents/Resources" "$contents/MacOS"
 cp "$source_dir/Info.plist" "$contents/Info.plist"
 cp "$source_dir/AccessLintMenuBar.svg" "$contents/Resources/"
-/usr/bin/plutil -insert AccessLintNode -string "$node_path" "$contents/Info.plist"
+
+node_release="node-v$node_version-darwin-arm64"
+node_archive="$staging/$node_release.tar.xz"
+/usr/bin/curl --fail --silent --show-error --location --retry 3 \
+    "https://nodejs.org/dist/v$node_version/$node_release.tar.xz" --output "$node_archive"
+printf '%s  %s\n' "$node_sha256" "$node_archive" | /usr/bin/shasum -a 256 --check >&2
+/usr/bin/tar -xf "$node_archive" -C "$staging" "$node_release/bin/node" "$node_release/LICENSE"
+cp "$staging/$node_release/bin/node" "$contents/MacOS/"
+cp "$staging/$node_release/LICENSE" "$contents/Resources/node.LICENSE"
+
 swift_flags=(-target arm64-apple-macos27 -framework AppKit)
 if [[ "${ACCESSLINT_VOICEOVER_SMOKE_BUILD:-}" == 1 ]]; then
     swift_flags+=(-D VOICEOVER_COMPANION_SMOKE)
@@ -44,7 +48,11 @@ fi
     npm pack --silent --workspace @accesslint/voiceover --pack-destination "$staging" > /dev/null
     bun run --filter @accesslint/voiceover-mcp build >&2
 )
-npm install --prefix "$contents/Resources" --ignore-scripts --no-audit --no-fund "$staging"/*.tgz > /dev/null
+dependencies="$staging/dependencies"
+npm install --prefix "$dependencies" --ignore-scripts --no-audit --no-fund --no-package-lock \
+    "$staging"/*.tgz > /dev/null
+rm -f "$dependencies/node_modules/.package-lock.json"
+/usr/bin/ditto "$dependencies/node_modules" "$contents/Resources/node_modules"
 cp "$repo/packages/voiceover-mcp/lib/voiceover-mcp.cjs" "$contents/Resources/"
 cp "$repo/packages/voiceover-mcp/LICENSE" "$contents/Resources/voiceover-mcp.LICENSE"
 cp "$repo/packages/voiceover-mcp/THIRD-PARTY-NOTICES.txt" "$contents/Resources/"

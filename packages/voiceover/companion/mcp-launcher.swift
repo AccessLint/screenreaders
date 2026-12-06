@@ -16,11 +16,11 @@ guard _NSGetExecutablePath(&executable, &capacity) == 0 else {
 let bundleURL = URL(fileURLWithPath: String(cString: executable)).resolvingSymlinksInPath()
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 guard let bundle = Bundle(url: bundleURL),
-    let node = bundle.object(forInfoDictionaryKey: "AccessLintNode") as? String,
-    FileManager.default.isExecutableFile(atPath: node),
+    let node = bundle.url(forAuxiliaryExecutable: "node"),
+    FileManager.default.isExecutableFile(atPath: node.path),
     let resources = bundle.resourceURL
 else {
-    fail("VoiceOver Companion could not find its configured Node runtime.")
+    fail("Bundled Node.js is missing. Reinstall VoiceOver Companion.")
 }
 
 let server = resources.appending(path: "voiceover-mcp.cjs")
@@ -28,6 +28,6 @@ guard FileManager.default.isReadableFile(atPath: server.path) else {
     fail("VoiceOver Companion is missing its bundled MCP server.")
 }
 
-var arguments = [node, server.path, bundleURL.path].map { strdup($0) } + [nil]
-execv(node, &arguments)
+var arguments = [node.path, server.path, bundleURL.path].map { strdup($0) } + [nil]
+execv(node.path, &arguments)
 fail("VoiceOver Companion could not launch its MCP server.")
