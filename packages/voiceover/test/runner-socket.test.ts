@@ -25,7 +25,11 @@ test('authenticates the upgrade and records ownership before acknowledging it', 
     });
     await once(runner, 'open');
     const acknowledgement = once(runner, 'message');
-    const ownership = { kind: 'event', event: 'voiceover-owned', initiallyEnabled: false };
+    const ownership = {
+      kind: 'event',
+      event: 'voiceover-owned',
+      initiallyEnabled: false,
+    } satisfies RunnerMessage;
     runner.send(JSON.stringify(ownership));
 
     const [data] = await acknowledgement;

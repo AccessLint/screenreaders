@@ -9,8 +9,7 @@
     "includes": ["**/*.{ts,tsx,mts,cts}"]
   },
   "formatter": {
-    "indentStyle": "space",
-    "indentWidth": 2,
+    "useEditorconfig": true,
     "lineWidth": 100
   },
   "javascript": {
@@ -25,5 +24,6 @@
   },
   "assist": {
     "enabled": false
-  }
+  },
+  "plugins": ["./.biome/padding-line-between-statements.grit"]
 }

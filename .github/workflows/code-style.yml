@@ -9,6 +9,9 @@ on:
       - 'bun.lock'
       - 'bunfig.toml'
       - 'biome.json'
+      - 'biome-padding.jsonc'
+      - '.biome/padding-line-between-statements.grit'
+      - '.editorconfig'
       - '.gitignore'
       - '.swift-format'
       - '**/*.ts'
@@ -24,6 +27,9 @@ on:
       - 'bun.lock'
       - 'bunfig.toml'
       - 'biome.json'
+      - 'biome-padding.jsonc'
+      - '.biome/padding-line-between-statements.grit'
+      - '.editorconfig'
       - '.gitignore'
       - '.swift-format'
       - '**/*.ts'
@@ -44,6 +50,11 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Verify the generated padding rule
+        run: |
+          bun run --bun biome-padding generate
+          git ls-files --error-unmatch .biome/padding-line-between-statements.grit
+          git diff --exit-code -- biome.json .biome/padding-line-between-statements.grit
       - run: bun run lint:ts
 
   swift:

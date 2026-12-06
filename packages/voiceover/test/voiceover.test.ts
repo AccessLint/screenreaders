@@ -15,6 +15,7 @@ test('captures a transcript by entering the WebKit window and web area', async (
     url: 'https://example.com/',
     async run({ command }) {
       commands.push(command);
+
       return {
         outcome: 'completed',
         dispatch: 'sent',

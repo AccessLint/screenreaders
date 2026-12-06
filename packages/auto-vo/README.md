@@ -32,4 +32,3 @@ Running the cli outputs the phrases spoken by the screen reader to stdout.
 ### Node Module
 
 Auto-VO uses the [VoiceOver 0.5 API](https://github.com/AccessLint/screenreaders/blob/077d1bff9804cb52e7d1be20da4df19fa029a0d9/packages/voiceover/README.md#nodejs).
-

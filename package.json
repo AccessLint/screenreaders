@@ -8,13 +8,14 @@
     "lint:ts": "biome check --diagnostic-level=warn --error-on-warnings .",
     "lint:swift": "xcrun swift-format lint --strict --recursive packages/voiceover/native packages/voiceover/test",
     "format": "bun run format:ts && bun run format:swift",
-    "format:ts": "biome format --write .",
+    "format:ts": "biome check --write --only=plugin .",
     "format:swift": "xcrun swift-format format --in-place --recursive packages/voiceover/native packages/voiceover/test",
     "test:auto-vo": "bun run --filter @accesslint/auto-vo test",
     "test:voiceover": "bun run --filter @accesslint/voiceover --filter @accesslint/voiceover-cli test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "biome-plugin-padding": "0.4.2",
     "typescript": "6.0.3"
   }
 }

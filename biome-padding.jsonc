@@ -1,0 +1,4 @@
+[
+  { "prev": "*", "next": "return", "blankLine": "always" },
+  { "prev": "if", "next": "if", "blankLine": "always" }
+]

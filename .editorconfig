@@ -1,0 +1,15 @@
+root = true
+
+[*]
+indent_style = space
+indent_size = 2
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.swift]
+indent_size = 4
+
+[*.{md,markdown}]
+# Two trailing spaces can specify a Markdown hard break.
+trim_trailing_whitespace = false

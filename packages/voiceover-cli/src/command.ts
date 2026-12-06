@@ -17,10 +17,12 @@ export function parseCommand(args: readonly string[]): Command {
 
   if (command === 'lock') {
     if (argument === 'status' && args.length === 2) return { command: 'lock-status' };
+
     if (argument === 'recover' && args.length === 3 && runId) {
       return { command: 'lock-recover', runId };
     }
   }
+
   if (command === 'open' && args.length === 2 && argument !== undefined) {
     return { command: 'open', url: argument };
   }
