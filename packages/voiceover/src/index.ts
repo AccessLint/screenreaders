@@ -1,3 +1,4 @@
+export type { VoiceOverDesktopCommand } from './desktop-actions';
 export {
   getVoiceOverLockStatus,
   recoverVoiceOverLock,
@@ -13,6 +14,7 @@ export {
   type VoiceOverCommandReceipt,
   type VoiceOverCursorProgress,
   type VoiceOverCursorProgressSource,
+  type VoiceOverDesktopCommandReceipt,
   type VoiceOverDirection,
   type VoiceOverApplicationSession,
   type VoiceOverSession,

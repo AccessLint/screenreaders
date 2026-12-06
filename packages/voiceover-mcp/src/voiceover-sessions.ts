@@ -5,9 +5,9 @@ import type {
   VoiceOverCleanup,
   VoiceOverSession,
 } from '@accesslint/voiceover';
+import { voiceOverActionInput } from '@accesslint/voiceover/macos';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
-import { actInput, type createVoiceOverActions } from './voiceover-tools.ts';
 
 export const identity = z.string().min(1).max(256);
 const openInput = z
@@ -25,7 +25,7 @@ const commandSchema = z.discriminatedUnion('kind', [
     direction: z.enum(['forward', 'backward', 'in', 'out']),
   }),
   z.strictObject({ kind: z.literal('observe') }),
-  actInput.extend({ kind: z.literal('act') }),
+  voiceOverActionInput.extend({ kind: z.literal('act') }),
 ]);
 const commandInput = z.strictObject({
   sessionId: identity,
@@ -43,9 +43,6 @@ type OpenSession = (
   target: URL | { applicationId: string },
   options: { signal: AbortSignal },
 ) => Promise<Session>;
-type Command = z.infer<typeof commandSchema>;
-type ScopedCommand = Extract<Command, { kind: 'observe' | 'act' }>;
-type Actions = ReturnType<typeof createVoiceOverActions>;
 type Receipt = {
   outcome: string;
   dispatch: 'not-sent' | 'sent' | 'unknown';
@@ -95,38 +92,7 @@ function matches(left: Turn | undefined, right: Turn) {
   return left?.sessionId === right.sessionId && left.turnId === right.turnId;
 }
 
-async function runAppleScript(
-  actions: Actions,
-  session: Session,
-  command: ScopedCommand,
-  signal: AbortSignal,
-): Promise<Receipt> {
-  let dispatch: Receipt['dispatch'] = 'not-sent';
-  try {
-    const window = await session.window({ signal });
-    const observation =
-      command.kind === 'observe'
-        ? await actions.observe(window, { signal })
-        : await actions.act(window, command, { signal });
-    if ('actionStatus' in observation) {
-      dispatch = observation.actionStatus;
-    }
-    const after = await session.window({ signal });
-    if (
-      after.bundleId !== window.bundleId ||
-      after.processId !== window.processId ||
-      after.windowTitle !== window.windowTitle
-    ) {
-      throw new Error('The foreground window title changed during the command.');
-    }
-
-    return { ...observation, dispatch, reason: observation.message };
-  } catch (error) {
-    return { outcome: 'interrupted', dispatch, reason: message(error), scopeLost: true };
-  }
-}
-
-export function createVoiceOverSessions(openSession: OpenSession, actions: Actions) {
+export function createVoiceOverSessions(openSession: OpenSession) {
   let current: Lease | undefined;
   let previous: Lease | undefined;
   let shutdownTask: Promise<void> | undefined;
@@ -159,7 +125,7 @@ export function createVoiceOverSessions(openSession: OpenSession, actions: Actio
       url: lease.session && 'url' in lease.session ? lease.session.url : undefined,
       applicationId:
         lease.session && 'applicationId' in lease.session ? lease.session.applicationId : undefined,
-      capabilities: lease.session ? ['read', 'move', 'observe', 'act'] : undefined,
+      capabilities: lease.session?.capabilities,
       expiresAt: sdk?.expiresAt,
       idleExpiresAt: phase === 'ready' ? sdk?.idleExpiresAt : undefined,
       cleanup,
@@ -304,9 +270,7 @@ export function createVoiceOverSessions(openSession: OpenSession, actions: Actio
         }
 
         try {
-          return command.kind === 'act' || command.kind === 'observe'
-            ? await runAppleScript(actions, session, command, signal)
-            : await session.run({ id: commandId, command }, { signal });
+          return await session.run({ id: commandId, command }, { signal });
         } catch (error) {
           return { outcome: 'interrupted', dispatch: 'unknown', reason: message(error) };
         }

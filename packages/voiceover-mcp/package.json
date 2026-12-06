@@ -15,7 +15,7 @@
   "bin": {
     "accesslint-voiceover-mcp": "lib/voiceover-mcp.cjs"
   },
-  "files": ["lib/voiceover-mcp.cjs", "scripts/*.applescript", "THIRD-PARTY-NOTICES.txt"],
+  "files": ["lib/voiceover-mcp.cjs", "THIRD-PARTY-NOTICES.txt"],
   "scripts": {
     "build": "esbuild src/voiceover-mcp.ts --bundle --platform=node --target=node22 --format=cjs --external:@accesslint/voiceover --minify --line-limit=120 --outfile=lib/voiceover-mcp.cjs",
     "check": "tsc --noEmit",

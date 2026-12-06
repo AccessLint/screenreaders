@@ -1,4 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { runScript } from './apple-script';
+import {
+  type ActResult,
+  createVoiceOverActions,
+  desktopCommandSchema,
+  type ObserveResult,
+  type VoiceOverDesktopCommand,
+} from './desktop-actions';
 import { acquireDesktopLock, errorMessage, type VoiceOverCleanup } from './desktop-lock';
 import { createDesktopRun, parseURL, prepareXCTest } from './desktop-runner';
 import {
@@ -23,6 +31,13 @@ export type VoiceOverCommand = { kind: 'read' } | { kind: 'move'; direction: Voi
 export type VoiceOverCursorProgress = NonNullable<XCTestReply['cursorProgress']>;
 export type VoiceOverCursorProgressSource = NonNullable<XCTestReply['cursorProgressSource']>;
 
+type RejectedReceipt = {
+  outcome: 'blocked' | 'interrupted';
+  dispatch: 'not-sent' | 'sent' | 'unknown';
+  reason: string;
+};
+type PendingReceipt = { outcome: 'pending'; dispatch: 'unknown' };
+
 export type VoiceOverCommandReceipt =
   | {
       outcome: 'completed';
@@ -32,11 +47,17 @@ export type VoiceOverCommandReceipt =
       cursorProgress?: VoiceOverCursorProgress;
       cursorProgressSource?: VoiceOverCursorProgressSource;
     }
-  | {
-      outcome: 'blocked' | 'interrupted';
-      dispatch: 'not-sent' | 'sent' | 'unknown';
-      reason: string;
-    };
+  | RejectedReceipt;
+
+export type VoiceOverDesktopCommandReceipt = (ObserveResult | ActResult | RejectedReceipt) & {
+  dispatch: VoiceOverCommandReceipt['dispatch'];
+  reason?: string;
+  scopeLost?: true;
+};
+
+type SessionCommand = VoiceOverCommand | VoiceOverDesktopCommand;
+type SessionReceipt = VoiceOverCommandReceipt | VoiceOverDesktopCommandReceipt;
+type RunnerReceipt = VoiceOverCommandReceipt & { target?: VoiceOverWindow };
 
 export interface VoiceOverSessionStatus {
   phase: 'ready' | 'busy' | 'closing' | 'closed';
@@ -53,16 +74,20 @@ export interface VoiceOverWindow {
 
 interface VoiceOverSessionControls {
   readonly signal: AbortSignal;
-  readonly capabilities: readonly VoiceOverCommand['kind'][];
+  readonly capabilities: readonly SessionCommand['kind'][];
   currentSpeech(options?: { signal?: AbortSignal }): Promise<string | null>;
   move(direction: VoiceOverDirection, options?: { signal?: AbortSignal }): Promise<string | null>;
   window(options?: { signal?: AbortSignal }): Promise<VoiceOverWindow>;
   status(): VoiceOverSessionStatus;
-  receipt(id: string): VoiceOverCommandReceipt | { outcome: 'pending' } | undefined;
+  receipt(id: string): SessionReceipt | { outcome: 'pending' } | undefined;
   run(
     request: { id: string; command: VoiceOverCommand },
     options?: { signal?: AbortSignal },
-  ): Promise<VoiceOverCommandReceipt | { outcome: 'pending'; dispatch: 'unknown' }>;
+  ): Promise<VoiceOverCommandReceipt | PendingReceipt>;
+  run(
+    request: { id: string; command: SessionCommand },
+    options?: { signal?: AbortSignal },
+  ): Promise<SessionReceipt | PendingReceipt>;
   close(): Promise<VoiceOverCleanup>;
 }
 
@@ -121,13 +146,13 @@ function operation(command: VoiceOverCommand): RunnerOperation {
   throw new Error('Provide read or move with a supported VoiceOver direction.');
 }
 
-function blocked(reason: string): VoiceOverCommandReceipt {
+function blocked(reason: string): RejectedReceipt {
   return { outcome: 'blocked', dispatch: 'not-sent', reason };
 }
 
 interface CommandRecord {
-  operation: RunnerOperation;
-  receipt?: VoiceOverCommandReceipt;
+  key: string;
+  receipt?: SessionReceipt;
 }
 
 function parseTarget(input: VoiceOverTarget): { url: string } | { applicationId: string } {
@@ -158,9 +183,11 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
   const launch = prepareXCTest();
   const desktop = createDesktopRun(acquireDesktopLock(), interruptForFocusLoss);
   const { hasEvent } = desktop;
+  const desktopActions = createVoiceOverActions(runScript);
   const safari = 'url' in target ? createSafariTarget(target.url, desktop) : undefined;
 
   const stop = new AbortController();
+  const runnerStop = new AbortController();
   const startupTimeout = AbortSignal.timeout(startupMs);
   const startupSignal = AbortSignal.any(
     openingSignal ? [openingSignal, startupTimeout, stop.signal] : [startupTimeout, stop.signal],
@@ -175,6 +202,7 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
   let idleExpiresAt: number | undefined;
   let idle: NodeJS.Timeout | undefined;
   let busy = false;
+  let pendingDesktopCommand: Promise<VoiceOverDesktopCommandReceipt> | undefined;
   let nextSequence = 1;
   let targetFailure: unknown;
   let keepDiagnostics = false;
@@ -186,6 +214,9 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
     const preserveFailure = failure !== undefined && closeReason === undefined;
     closeReason ??= failure === undefined ? 'XCTest ended the session.' : errorMessage(failure);
     stop.abort(new Error(closeReason));
+    // A cancelled AppleScript can still be in flight after XCTest exits.
+    await pendingDesktopCommand;
+
     let reason = closeReason;
     try {
       await safari?.close();
@@ -212,7 +243,7 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
       startupSignal.throwIfAborted();
 
       return launch(desktop, {
-        signal: stop.signal,
+        signal: runnerStop.signal,
         sessionDeadline: deadline,
         target: runnerTarget,
       });
@@ -227,6 +258,14 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
       clearTimeout(idle);
       idleExpiresAt = undefined;
       stop.abort(new Error(reason));
+
+      const cancelRunner = () => runnerStop.abort(stop.signal.reason);
+      if (pendingDesktopCommand) {
+        // Let the input helper exit before asking XCTest to restore VoiceOver.
+        void pendingDesktopCommand.then(cancelRunner, cancelRunner);
+      } else {
+        cancelRunner();
+      }
     }
 
     return finished;
@@ -314,11 +353,12 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
     throw new VoiceOverStartupError(error, receipt);
   }
 
-  async function runCommand(
+  async function runCommand<T extends SessionReceipt>(
     id: string | symbol | undefined,
-    op: RunnerOperation,
-    signal?: AbortSignal,
-  ): Promise<VoiceOverCommandReceipt & { target?: VoiceOverWindow }> {
+    key: string,
+    signal: AbortSignal | undefined,
+    execute: () => Promise<T>,
+  ): Promise<T | RejectedReceipt> {
     if (closeReason || cleanup) {
       if (focusLoss) {
         return { outcome: 'interrupted', dispatch: 'not-sent', reason: focusLostReason };
@@ -335,25 +375,38 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
       return blocked('The session command limit was reached. Close the session.');
     }
 
-    const record: CommandRecord = { operation: op };
+    const record: CommandRecord = { key };
     if (id !== undefined) {
       receipts.set(id, record);
     }
 
     if (signal?.aborted) {
-      record.receipt = {
+      const receipt: RejectedReceipt = {
         outcome: 'interrupted',
         dispatch: 'not-sent',
         reason: errorMessage(signal.reason),
       };
+      record.receipt = receipt;
 
-      return { ...record.receipt };
+      return { ...receipt };
     }
 
     clearTimeout(idle);
     idleExpiresAt = undefined;
     busy = true;
 
+    try {
+      const receipt = await execute();
+      record.receipt = receipt;
+
+      return structuredClone(receipt);
+    } finally {
+      busy = false;
+      armIdle();
+    }
+  }
+
+  async function executeXCTest(op: RunnerOperation, signal?: AbortSignal): Promise<RunnerReceipt> {
     const sequence = nextSequence++;
     let dispatch: VoiceOverCommandReceipt['dispatch'] = 'not-sent';
     let window: VoiceOverWindow | undefined;
@@ -394,45 +447,90 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
           window = reply.target;
         }
 
-        record.receipt = {
+        return {
           outcome: 'completed',
           dispatch: 'sent',
           speech: reply.speech ?? null,
           source: op === 'read' ? 'current-speech' : 'move-response',
+          ...(window && { target: window }),
           ...(reply.cursorProgress !== undefined && { cursorProgress: reply.cursorProgress }),
           ...(reply.cursorProgressSource !== undefined && {
             cursorProgressSource: reply.cursorProgressSource,
           }),
         };
-      } else {
-        record.receipt = {
-          outcome: 'blocked',
-          dispatch: reply.dispatch,
-          reason: reply.reason,
-        };
-
-        void close(record.receipt.reason, true);
       }
+
+      void close(reply.reason, true);
+
+      return { outcome: 'blocked', dispatch: reply.dispatch, reason: reply.reason };
     } catch (error) {
       const interruptedCommand = focusLoss?.command;
-      record.receipt = {
+      const reason = focusLoss ? focusLostReason : errorMessage(error);
+      void close(reason, !focusLoss);
+
+      return {
         outcome: 'interrupted',
         dispatch:
           interruptedCommand?.sequence === sequence ? interruptedCommand.dispatch : dispatch,
-        reason: focusLoss ? focusLostReason : errorMessage(error),
+        reason,
       };
+    }
+  }
 
-      void close(record.receipt.reason, !focusLoss);
-    } finally {
-      busy = false;
-      armIdle();
+  function commandWindow(receipt: RunnerReceipt): VoiceOverWindow {
+    if (receipt.outcome !== 'completed') {
+      throw new VoiceOverCommandError(receipt);
     }
 
-    return { ...record.receipt, ...(window && { target: window }) };
+    if (!receipt.target) {
+      throw new Error('XCTest did not identify the foreground window.');
+    }
+
+    return receipt.target;
+  }
+
+  async function executeDesktop(
+    command: VoiceOverDesktopCommand,
+    commandSignal?: AbortSignal,
+  ): Promise<VoiceOverDesktopCommandReceipt> {
+    let dispatch: VoiceOverCommandReceipt['dispatch'] = 'not-sent';
+    try {
+      const signal = commandSignal ? AbortSignal.any([stop.signal, commandSignal]) : stop.signal;
+      const window = commandWindow(await executeXCTest('scope', signal));
+      signal.throwIfAborted();
+      const observation =
+        command.kind === 'observe'
+          ? await desktopActions.observe(window, { signal })
+          : await desktopActions.act(window, command, { signal });
+      if ('actionStatus' in observation) {
+        dispatch = observation.actionStatus;
+      }
+
+      const after = commandWindow(await executeXCTest('scope', signal));
+      if (
+        after.bundleId !== window.bundleId ||
+        after.processId !== window.processId ||
+        after.windowTitle !== window.windowTitle
+      ) {
+        throw new Error('The foreground window title changed during the command.');
+      }
+
+      if (observation.outcome === 'interrupted' && dispatch === 'unknown') {
+        void close(observation.message ?? 'VoiceOver input delivery was uncertain.');
+      }
+
+      return { ...observation, dispatch, reason: observation.message };
+    } catch (error) {
+      const reason = focusLoss ? focusLostReason : errorMessage(error);
+      void close(reason);
+
+      return { outcome: 'interrupted', dispatch, reason, scopeLost: true };
+    }
   }
 
   async function completedCommand(command: VoiceOverCommand, signal?: AbortSignal) {
-    const receipt = await runCommand(Symbol(), operation(command), signal);
+    const op = operation(command);
+    const receipt = await runCommand(Symbol(), op, signal, () => executeXCTest(op, signal));
     if (receipt.outcome !== 'completed') {
       throw new VoiceOverCommandError(receipt);
     }
@@ -440,12 +538,65 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
     return receipt;
   }
 
+  function run(
+    request: { id: string; command: VoiceOverCommand },
+    options?: { signal?: AbortSignal },
+  ): Promise<VoiceOverCommandReceipt | PendingReceipt>;
+  function run(
+    request: { id: string; command: SessionCommand },
+    options?: { signal?: AbortSignal },
+  ): Promise<SessionReceipt | PendingReceipt>;
+  async function run(
+    { id, command }: { id: string; command: SessionCommand },
+    { signal }: { signal?: AbortSignal } = {},
+  ): Promise<SessionReceipt | PendingReceipt> {
+    if (typeof id !== 'string' || !id.trim() || id.length > 256) {
+      return blocked('A command ID of 1 to 256 characters is required.');
+    }
+
+    let key: string;
+    let execute: () => Promise<SessionReceipt>;
+    if (command?.kind === 'act' || command?.kind === 'observe') {
+      const parsed = desktopCommandSchema.safeParse(command);
+      if (!parsed.success) {
+        return blocked('Provide a supported VoiceOver action or observation.');
+      }
+
+      key = JSON.stringify(parsed.data);
+      execute = async () => {
+        pendingDesktopCommand = executeDesktop(parsed.data, signal);
+        try {
+          return await pendingDesktopCommand;
+        } finally {
+          pendingDesktopCommand = undefined;
+        }
+      };
+    } else {
+      const op = operation(command);
+      key = op;
+      execute = () => executeXCTest(op, signal);
+    }
+
+    const existing = receipts.get(id);
+    if (existing) {
+      if (existing.key !== key) {
+        return blocked('This command ID was used for a different command.');
+      }
+
+      return existing.receipt
+        ? structuredClone(existing.receipt)
+        : { outcome: 'pending', dispatch: 'unknown' };
+    }
+
+    return runCommand(id, key, signal, execute);
+  }
+
   armIdle();
 
   const session: VoiceOverSession | VoiceOverApplicationSession = {
     ...target,
     signal: stop.signal,
-    capabilities: Object.freeze(['read', 'move']),
+    capabilities: Object.freeze(['read', 'move', 'observe', 'act']),
 
     async currentSpeech({ signal } = {}) {
       return (await completedCommand({ kind: 'read' }, signal)).speech;
@@ -456,16 +607,9 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
     },
 
     async window({ signal } = {}) {
-      const receipt = await runCommand(undefined, 'scope', signal);
-      if (receipt.outcome !== 'completed') {
-        throw new VoiceOverCommandError(receipt);
-      }
-
-      if (!receipt.target) {
-        throw new Error('XCTest did not identify the foreground window.');
-      }
-
-      return receipt.target;
+      return commandWindow(
+        await runCommand(undefined, 'scope', signal, () => executeXCTest('scope', signal)),
+      );
     },
 
     status() {
@@ -480,29 +624,10 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
     receipt(id) {
       const record = receipts.get(id);
 
-      return record?.receipt ? { ...record.receipt } : record && { outcome: 'pending' };
+      return record?.receipt ? structuredClone(record.receipt) : record && { outcome: 'pending' };
     },
 
-    async run({ id, command }, { signal } = {}) {
-      if (typeof id !== 'string' || !id.trim() || id.length > 256) {
-        return blocked('A command ID of 1 to 256 characters is required.');
-      }
-
-      const op = operation(command);
-      const existing = receipts.get(id);
-
-      if (existing) {
-        if (existing.operation !== op) {
-          return blocked('This command ID was used for a different command.');
-        }
-
-        return existing.receipt
-          ? { ...existing.receipt }
-          : { outcome: 'pending', dispatch: 'unknown' };
-      }
-
-      return runCommand(id, op, signal);
-    },
+    run,
 
     close() {
       return close('Closed by the caller.');

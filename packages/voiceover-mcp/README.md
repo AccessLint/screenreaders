@@ -40,7 +40,7 @@ Start your test site locally, then ask either client to run a check. Replace the
 
 1. Call `voiceover_session_open` with an authorized test `url` to open a dedicated Safari window, or with an `applicationId` such as `com.apple.TextEdit` to attach to that app’s existing foreground window. The SDK starts VoiceOver if needed.
 2. Pass the returned `sessionId` and a fresh `commandId` to `voiceover_session_command`. Use `{"kind":"read"}` for current-item speech or `{"kind":"move","direction":"forward"}` to move the VoiceOver cursor. Use `{"kind":"observe"}` to get the last phrase and both cursor texts.
-3. Use `{"kind":"act","action":"vo-rotor"}` to open the rotor. Send rotor navigation and selection as separate actions, such as `right`, `down`, `return`, or `escape`. The MCP checks the SDK’s window scope before and after AppleScript actions. AppleScript also checks the bundle ID, PID, and exact window title before sending input.
+3. Use `{"kind":"act","action":"vo-rotor"}` to open the rotor. Send rotor navigation and selection as separate actions, such as `right`, `down`, `return`, or `escape`. The SDK checks the window before and after the action. Its AppleScript helper also checks the bundle ID, PID, and exact window title before sending input.
 4. Call `voiceover_session_close` when finished. If it reports `closing`, use `voiceover_session_status` until it reports the cleanup receipt. Look up a lost command reply with the session and command IDs before deciding whether to send another action.
 
 Keep the test window foreground throughout the session. The SDK begins cleanup if the window loses focus, closes browser windows it opened, and restores VoiceOver to its initial state.

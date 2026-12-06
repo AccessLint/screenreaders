@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import type { RunScript } from './voiceover-tools.ts';
+import type { RunScript } from './desktop-actions';
 
-const scripts = join(__dirname, '../scripts');
+const scripts = join(__dirname, '../native');
 const maxOutput = 256 * 1024;
 
 function runNative(executable: string, args: string[], signal?: AbortSignal): Promise<string> {

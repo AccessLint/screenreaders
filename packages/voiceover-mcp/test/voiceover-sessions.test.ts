@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import type { VoiceOverSession } from '@accesslint/voiceover';
 import { createVoiceOverSessions } from '../src/voiceover-sessions.ts';
 
-const target = { bundleId: 'com.apple.Safari', processId: 123, windowTitle: 'Fixture' };
 const turn = { sessionId: 'codex-session', turnId: 'codex-turn' };
 const action = { kind: 'act', action: 'vo-rotor' } as const;
 const read = { kind: 'read' } as const;
@@ -17,21 +16,27 @@ function fixture() {
   const sdk: VoiceOverSession = {
     url: 'https://example.com/',
     signal: controller.signal,
-    capabilities: ['read', 'move'],
+    capabilities: ['read', 'move', 'observe', 'act'],
     async window() {
-      calls.push('scope');
-
-      return target;
+      throw new Error('Window verification belongs to the SDK.');
     },
     async run({ command }) {
       calls.push(command.kind);
+      if (command.kind === 'act') {
+        return {
+          outcome: 'interrupted',
+          dispatch: 'sent',
+          reason: 'Safari window lost focus.',
+          scopeLost: true,
+        } as const;
+      }
 
       return {
         outcome: 'completed',
         dispatch: 'sent',
         source: 'current-speech',
         speech: 'Fixture',
-      };
+      } as const;
     },
     async currentSpeech() {
       throw new Error('Use the native receipt.');
@@ -51,18 +56,6 @@ function fixture() {
       return cleanup;
     },
   };
-  const actions = {
-    async observe() {
-      return { outcome: 'observed' as const };
-    },
-    async act(window: typeof target, input: typeof action, _options?: { signal?: AbortSignal }) {
-      assert.deepEqual(window, target);
-      assert.equal(input.action, 'vo-rotor');
-      calls.push('rotor');
-
-      return { outcome: 'observed' as const, actionStatus: 'sent' as const };
-    },
-  };
   const sessions = createVoiceOverSessions(async (input) => {
     calls.push('open');
     if (input instanceof URL) {
@@ -73,12 +66,12 @@ function fixture() {
     const { url, ...controls } = sdk;
 
     return { ...controls, applicationId: input.applicationId };
-  }, actions);
+  });
 
   return { calls, sdk, sessions };
 }
 
-test('native commands and rotor input reuse one SDK session and replay a receipt without input', async () => {
+test('native commands and rotor input use the same SDK session and replay its receipt', async () => {
   const { calls, sessions } = fixture();
   const opened = await sessions.open({ url: 'https://example.com/' });
   assert.equal(opened.outcome, 'opened');
@@ -91,41 +84,20 @@ test('native commands and rotor input reuse one SDK session and replay a receipt
   );
   const command = { sessionId, commandId: 'rotor', command: action };
   const receipt = await sessions.command(command);
-  assert.equal(receipt.outcome, 'observed');
+  assert.equal(receipt.outcome, 'interrupted');
   assert.equal(receipt.dispatch, 'sent');
   assert.deepEqual(await sessions.command(command), receipt);
   assert.equal((await sessions.command({ ...command, command: read })).outcome, 'blocked');
-  assert.deepEqual(calls, ['open', 'read', 'scope', 'rotor', 'scope']);
-
-  const closed = await sessions.close(sessionId);
-  assert.ok('cleanup' in closed);
-  assert.equal(closed.cleanup?.status, 'verified');
-});
-
-test('lost scope blocks further input and preserves evidence of dispatch', async () => {
-  const { calls, sdk, sessions } = fixture();
-  const getWindow = sdk.window;
-  let checks = 0;
-  sdk.window = async () => {
-    checks++;
-    if (checks > 1) {
-      throw new Error('Safari window lost focus.');
-    }
-
-    return getWindow();
-  };
-  const opened = await sessions.open({ url: 'https://example.com/' });
-  assert.ok('sessionId' in opened);
-  const sessionId = opened.sessionId;
-  const receipt = await sessions.command({ sessionId, commandId: 'rotor', command: action });
-  assert.equal(receipt.outcome, 'interrupted');
-  assert.equal(receipt.dispatch, 'sent');
   assert.equal(
     (await sessions.command({ sessionId, commandId: 'other', command: action })).outcome,
     'blocked',
   );
   await sessions.shutdown();
-  assert.deepEqual(calls, ['open', 'scope', 'rotor', 'close']);
+  assert.deepEqual(calls, ['open', 'read', 'act', 'close']);
+
+  const closed = await sessions.close(sessionId);
+  assert.ok('cleanup' in closed);
+  assert.equal(closed.cleanup?.status, 'verified');
 });
 
 test('an application session drains in-flight work before interrupt cleanup', async () => {

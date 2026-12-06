@@ -2,8 +2,8 @@
 
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
-import { test } from 'node:test';
-import { createVoiceOverActions } from '../src/voiceover-tools.ts';
+import { test } from 'bun:test';
+import { createVoiceOverActions } from '../src/desktop-actions';
 
 const target = { bundleId: 'com.apple.Safari', windowTitle: 'VoiceOver QA', processId: 123 };
 const action = { action: 'vo-next', observationMs: 100 } as const;

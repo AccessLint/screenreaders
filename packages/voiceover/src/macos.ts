@@ -2,6 +2,9 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { runScript } from './apple-script';
+
+export { voiceOverActionInput } from './desktop-actions';
 
 const run = promisify(execFile);
 const helperTimeout = 5_000;
@@ -26,6 +29,16 @@ function requireMacOS() {
   if (process.platform !== 'darwin') {
     throw new Error('Use an interactive macOS desktop.');
   }
+}
+
+export async function getVoiceOverRunning({ signal }: { signal?: AbortSignal } = {}) {
+  requireMacOS();
+  const status = await runScript('observe.applescript', ['status'], { signal });
+  if (status !== 'on' && status !== 'off') {
+    throw new Error('VoiceOver status is unavailable.');
+  }
+
+  return status === 'on';
 }
 
 export async function getVoiceOverPermissions({ signal }: { signal?: AbortSignal } = {}) {

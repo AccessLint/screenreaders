@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { VoiceOverWindow } from '@accesslint/voiceover';
-import { z } from 'zod/v4';
+import { z } from 'zod';
+import type { VoiceOverWindow } from './voiceover';
 
 const inputScript = 'send-key.applescript';
 const observationScript = 'observe.applescript';
@@ -28,7 +28,7 @@ const actionSchema = z.enum([
   'type-test-text',
 ]);
 
-export const actInput = z.strictObject({
+export const voiceOverActionInput = z.strictObject({
   action: actionSchema,
   text: z
     .string()
@@ -55,6 +55,12 @@ export const actInput = z.strictObject({
       'Case-sensitive text to wait for in a fresh VoiceOver phrase. Return early once observed.',
     ),
 });
+
+export const desktopCommandSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('observe') }),
+  voiceOverActionInput.extend({ kind: z.literal('act') }),
+]);
+export type VoiceOverDesktopCommand = z.infer<typeof desktopCommandSchema>;
 
 const sampleSchema = z.object({
   phrase: z.string(),
@@ -131,7 +137,7 @@ export function createVoiceOverActions(runScript: RunScript) {
 
     async act(
       target: VoiceOverWindow,
-      { action, text, observationMs, expectedPhrase }: z.infer<typeof actInput>,
+      { action, text, observationMs, expectedPhrase }: z.infer<typeof voiceOverActionInput>,
       options?: Options,
     ): Promise<ActResult> {
       const blocked = (message: string): ActResult => ({

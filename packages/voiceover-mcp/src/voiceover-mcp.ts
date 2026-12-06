@@ -1,20 +1,18 @@
 #!/usr/bin/env node
 import { openVoiceOver } from '@accesslint/voiceover';
-import { getVoiceOverPermissions } from '@accesslint/voiceover/macos';
+import { getVoiceOverPermissions, getVoiceOverRunning } from '@accesslint/voiceover/macos';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod/v4';
 import manifest from '../package.json' with { type: 'json' };
-import { runScript } from './voiceover-macos.ts';
 import {
   createVoiceOverSessions,
   identity,
   registerSessionTools,
   result,
 } from './voiceover-sessions.ts';
-import { createVoiceOverActions } from './voiceover-tools.ts';
 
-const sessions = createVoiceOverSessions(openVoiceOver, createVoiceOverActions(runScript));
+const sessions = createVoiceOverSessions(openVoiceOver);
 
 const stdio = serveStdio(() => {
   const server = new McpServer(
@@ -47,17 +45,15 @@ const stdio = serveStdio(() => {
         });
       }
 
-      const output = await runScript('observe.applescript', ['status'], { signal }).catch(
-        () => undefined,
-      );
-      if (output !== 'on' && output !== 'off') {
+      const voiceOverRunning = await getVoiceOverRunning({ signal }).catch(() => undefined);
+      if (voiceOverRunning === undefined) {
         return result({
           outcome: 'blocked',
           platform,
           message: 'VoiceOver status is unavailable.',
         });
       }
-      const status = { platform, voiceOverRunning: output === 'on' };
+      const status = { platform, voiceOverRunning };
       if (!checkPermissions) {
         return result(status);
       }

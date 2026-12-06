@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { openVoiceOver, VoiceOverCommandError, type VoiceOverSession, withVoiceOver } from '../src';
+import * as appleScript from '../src/apple-script';
 import * as desktopLock from '../src/desktop-lock';
 import * as desktopRunner from '../src/desktop-runner';
 import type { RunnerOperation, XCTestReply } from '../src/runner-protocol';
@@ -46,6 +47,118 @@ function stubSafariTarget() {
 
   return { create, marker, identify, confirm, verify };
 }
+
+test.each(['scope change', 'explicit close'])(
+  'desktop commands share the session guard and preserve delivery after %s',
+  async (ending) => {
+    const bundleId = 'com.apple.TextEdit';
+    const window = { bundleId, processId: 42, windowTitle: 'Test Document' };
+    const started = Promise.withResolvers<void>();
+    const finishInput = Promise.withResolvers<void>();
+    let inputSent = false;
+    let runnerSignal: AbortSignal | undefined;
+    let keypresses = 0;
+    spyOn(appleScript, 'runScript').mockImplementation(async (_script, [operation]) => {
+      if (operation === 'target') {
+        return String(window.processId);
+      }
+
+      if (operation === 'sample') {
+        return JSON.stringify({
+          phrase: inputSent ? 'Rotor' : 'Test Document',
+          voiceOverCursor: 'Document',
+          keyboardCursor: 'Document',
+        });
+      }
+
+      expect(operation).toBe('vo-rotor');
+      keypresses++;
+      started.resolve();
+      await finishInput.promise;
+      inputSent = true;
+
+      return '';
+    });
+    const { directory } = desktopFixture(async (run, { signal }) => {
+      runnerSignal = signal;
+      run.connect((request) => {
+        if (request.kind === 'ack' && request.event === 'target-matched') {
+          run.receive({ kind: 'event', event: 'voiceover-owned', initiallyEnabled: true });
+          run.receive({ kind: 'event', event: 'ready' });
+        } else if (request.kind === 'command') {
+          expect(request.operation).toBe('scope');
+          run.receive({
+            kind: 'reply',
+            reply: {
+              sequence: request.sequence,
+              dispatch: 'sent',
+              target: inputSent ? { ...window, windowTitle: 'Different Document' } : window,
+            },
+          });
+        }
+      });
+      run.receive({ kind: 'event', event: 'target-matched' });
+      while (!signal?.aborted) {
+        await delay(5);
+      }
+      run.receive({ kind: 'event', event: 'restored' });
+    });
+    const request = {
+      id: 'rotor',
+      command: { kind: 'act', action: 'vo-rotor', expectedPhrase: 'Rotor', observationMs: 100 },
+    } as const;
+
+    try {
+      const session = await openVoiceOver({ applicationId: bundleId });
+      try {
+        const observe = { id: 'observe', command: { kind: 'observe' } } as const;
+        const observation = await session.run(observe);
+        if (!('observation' in observation) || !observation.observation) {
+          throw new Error('Expected a desktop observation.');
+        }
+
+        expect(observation.observation.phrase).toBe('Test Document');
+        observation.observation.phrase = 'Mutated by caller';
+        expect(await session.run(observe)).toMatchObject({
+          outcome: 'observed',
+          observation: { phrase: 'Test Document' },
+        });
+
+        const running = session.run(request);
+        await started.promise;
+        expect(session.status().phase).toBe('busy');
+        expect(await session.run(nextMove)).toMatchObject({
+          outcome: 'blocked',
+          dispatch: 'not-sent',
+        });
+        expect(await session.run(request)).toEqual({ outcome: 'pending', dispatch: 'unknown' });
+
+        if (ending === 'explicit close') {
+          void session.close();
+          await delay(15);
+          expect(session.signal.aborted).toBe(true);
+          expect(runnerSignal?.aborted).toBe(false);
+        }
+
+        finishInput.resolve();
+        const receipt = await running;
+        expect(receipt).toMatchObject({
+          outcome: 'interrupted',
+          dispatch: 'sent',
+          scopeLost: true,
+        });
+        expect(await session.run(request)).toEqual(receipt);
+        expect(session.receipt(request.id)).toEqual(receipt);
+        expect(keypresses).toBe(1);
+      } finally {
+        finishInput.resolve();
+        expect(await session.close()).toMatchObject({ status: 'verified', voiceover: 'restored' });
+      }
+    } finally {
+      fs.rmSync(directory, { force: true, recursive: true });
+    }
+  },
+);
 
 test.each(['file:///index.html', new URL('file:///index.html')])(
   'withVoiceOver validates URL target %p before desktop startup',
