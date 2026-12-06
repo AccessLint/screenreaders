@@ -34,7 +34,7 @@
     },
     "packages/voiceover": {
       "name": "@accesslint/voiceover",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "dependencies": {
         "ws": "8.23.1",
         "zod": "4.6.7",
@@ -50,7 +50,7 @@
       "name": "@accesslint/voiceover-mcp",
       "version": "0.1.0",
       "dependencies": {
-        "@accesslint/voiceover": "1.0.0",
+        "@accesslint/voiceover": "1.1.0",
       },
       "devDependencies": {
         "@modelcontextprotocol/server": "2.4.0",
