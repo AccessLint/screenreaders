@@ -3,8 +3,13 @@ import { once } from 'node:events';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { cacheDirectory, hasErrorCode, processExists, writeDesktopRecord } from './desktop-lock';
-import type { DesktopLease, DesktopRecord } from './desktop-lock';
+import {
+  cacheDirectory,
+  createDesktopJournal,
+  errorMessage,
+  hasErrorCode,
+  type DesktopLease,
+} from './desktop-lock';
 import type {
   RunnerEvent,
   RunnerMessage,
@@ -312,83 +317,11 @@ async function runXcodeProcess(
   }
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-export interface VoiceOverCleanup {
-  status: 'verified' | 'unverified';
-  voiceover: 'restored' | 'unchanged' | 'unverified';
-  browser: 'closed' | 'playwright-owned' | 'not-launched' | 'unverified';
-  reason: string;
-  diagnostics?: string;
-}
-
 export function createDesktopRun(lease: DesktopLease) {
-  const lock = lease.directory;
-  let directory: string | undefined;
-  let record: DesktopRecord;
-
-  try {
-    directory = fs.mkdtempSync(path.join(fs.realpathSync(path.dirname(lock)), 'run-'));
-    record = {
-      version: 1,
-      runId: path.basename(directory),
-      ownerPid: process.pid,
-      xcodebuild: null,
-      browser: 'untouched',
-      voiceover: { state: 'untouched' },
-    };
-    writeDesktopRecord(lock, record);
-  } catch (error) {
-    try {
-      if (directory) fs.rmSync(directory, { recursive: true, force: true });
-      fs.rmSync(lock, { recursive: true, force: true });
-    } finally {
-      lease.release();
-    }
-    throw error;
-  }
-
-  const session = directory;
-  const file = (name: string) => path.join(session, name);
+  const { recordEvent, ...journal } = createDesktopJournal(lease);
   const events = new Set<RunnerEvent>();
   let reply: XCTestReply | undefined;
   let sender: ((message: RunnerRequest) => void) | undefined;
-
-  function persist(change: Partial<DesktopRecord>) {
-    const updated = { ...record, ...change };
-    writeDesktopRecord(lock, updated);
-    record = updated;
-  }
-
-  // Returning from receive allows the transport to acknowledge the runner.
-  function recordEvent(message: Extract<RunnerMessage, { kind: 'event' }>) {
-    switch (message.event) {
-      case 'runner-started':
-        persist({ runnerPid: message.pid });
-        break;
-      case 'target-matched':
-        if (record.browser === 'pending') persist({ browser: message.pid });
-        break;
-      case 'voiceover-owned':
-        persist({
-          voiceover: {
-            state: 'pending',
-            initiallyEnabled: message.initiallyEnabled,
-            session: message.session,
-          },
-        });
-        break;
-      case 'voiceover-settled':
-        if (record.voiceover.state !== 'pending') throw new Error('Missing VoiceOver ownership.');
-        persist({ voiceover: { ...record.voiceover, state: 'settled' } });
-        break;
-      case 'restored':
-        persist({ voiceover: { state: 'restored' } });
-        break;
-    }
-  }
 
   function receive(message: RunnerMessage) {
     switch (message.kind) {
@@ -402,60 +335,9 @@ export function createDesktopRun(lease: DesktopLease) {
     }
   }
 
-  function finish(reason: string, keepDiagnostics = false): VoiceOverCleanup {
-    try {
-      const browser =
-        record.browser === 'pending' || typeof record.browser === 'number'
-          ? 'unverified'
-          : record.browser === 'untouched'
-            ? 'not-launched'
-            : record.browser;
-      const voiceover =
-        record.voiceover.state === 'restored'
-          ? 'restored'
-          : record.voiceover.state === 'untouched'
-            ? 'unchanged'
-            : 'unverified';
-
-      const verified =
-        record.xcodebuild === null && browser !== 'unverified' && voiceover !== 'unverified';
-      const receipt: VoiceOverCleanup = {
-        status: verified ? 'verified' : 'unverified',
-        browser,
-        voiceover,
-        reason,
-      };
-
-      if (!verified || keepDiagnostics) receipt.diagnostics = session;
-      if (verified) fs.renameSync(lock, path.join(session, 'desktop-lock'));
-      if (verified && !keepDiagnostics) fs.rmSync(session, { recursive: true, force: true });
-
-      return receipt;
-    } catch (error) {
-      return {
-        status: 'unverified',
-        browser: record.browser === 'playwright-owned' ? 'playwright-owned' : 'unverified',
-        voiceover: 'unverified',
-        reason: reason + '\nCould not finalize the desktop lease: ' + errorMessage(error),
-        diagnostics: session,
-      };
-    } finally {
-      lease.release();
-    }
-  }
-
   return {
-    file,
-    recordXCTest: (xcodebuild: DesktopRecord['xcodebuild']) => persist({ xcodebuild }),
-    recordBrowser: (browser: DesktopRecord['browser']) => persist({ browser }),
-    recordBrowserClosed() {
-      if (typeof record.browser === 'number' && processExists(record.browser)) {
-        throw new Error(`WebKit PID ${record.browser} is still running.`);
-      }
-      persist({ browser: 'closed' });
-    },
+    ...journal,
     receive,
-    finish,
     hasEvent: (event: RunnerEvent) => events.has(event),
     latestReply: () => reply,
     connect(send: (message: RunnerRequest) => void) {

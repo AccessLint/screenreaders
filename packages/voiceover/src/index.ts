@@ -3,10 +3,10 @@ export {
   type CaptureVoiceOverOptions,
   type VoiceOverTranscript,
 } from './voiceover';
-export type { VoiceOverCleanup } from './desktop-runner';
 export {
   getVoiceOverLockStatus,
   recoverVoiceOverLock,
+  type VoiceOverCleanup,
   type VoiceOverLockStatus,
 } from './desktop-lock';
 export {

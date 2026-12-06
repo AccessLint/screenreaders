@@ -1,7 +1,8 @@
-import { withVoiceOver, type VoiceOverCommand, type VoiceOverSession } from './session';
+import { openSession, useVoiceOver, type VoiceOverCommand, type VoiceOverSession } from './session';
 
 export interface CaptureVoiceOverOptions {
   signal?: AbortSignal;
+  handleProcessSignals?: boolean;
 }
 
 export interface VoiceOverTranscript {
@@ -12,9 +13,14 @@ export interface VoiceOverTranscript {
 
 export async function captureVoiceOver(
   input: string | URL,
-  { signal }: CaptureVoiceOverOptions = {},
+  { signal, handleProcessSignals }: CaptureVoiceOverOptions = {},
 ): Promise<VoiceOverTranscript> {
-  return withVoiceOver(input, (session) => captureTranscript(session, signal), { signal });
+  const scope = await openSession(input, signal, handleProcessSignals);
+
+  return useVoiceOver(scope, (session) => captureTranscript(session, signal), {
+    signal,
+    reportDiagnostics: true,
+  });
 }
 
 export async function captureTranscript(
@@ -29,7 +35,9 @@ export async function captureTranscript(
     if (receipt.outcome !== 'completed') {
       throw new Error('reason' in receipt ? receipt.reason : 'VoiceOver capture was interrupted.');
     }
+
     if (receipt.speech) utterances.push(receipt.speech);
+
     return receipt.speech;
   }
 
@@ -58,5 +66,6 @@ export async function captureTranscript(
   }
 
   if (!utterances.length) throw new Error('No speech was captured from macOS VoiceOver.');
+
   return { url: session.url, utterances, voiceOverRestored: true };
 }

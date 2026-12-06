@@ -6,8 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 
 import type { VoiceOverSession, PlaywrightWebKitPage } from '../src';
-import { startSession } from '../src/session';
-import { createWebKitAttachment } from '../src/webkit-attachment';
+import { startSession, useVoiceOver } from '../src/session';
+import { createWebKitTarget } from '../src/webkit-attachment';
 
 const url = 'https://example.com/';
 const firstRead = { id: 'read', command: { kind: 'read' } } as const;
@@ -21,12 +21,8 @@ function desktopFixture() {
   return { directory, lock };
 }
 
-test('attaches to the WebKit page, reuses its command cursor, and cleans up when scope changes', async () => {
-  const { directory, lock } = desktopFixture();
+function webKitFixture() {
   const document = { title: 'Two headings' };
-  const observed: string[] = [];
-  let session: VoiceOverSession | undefined;
-
   const context = {
     pages: () => pages,
     browser: () => ({ browserType: () => ({ name: () => 'webkit' }), contexts: () => [context] }),
@@ -42,8 +38,17 @@ test('attaches to the WebKit page, reuses its command cursor, and cleans up when
   };
   const pages = [page];
 
+  return { page, pages, document };
+}
+
+test('attaches to the WebKit page, reuses its command cursor, and cleans up when scope changes', async () => {
+  const { directory, lock } = desktopFixture();
+  const { page, pages, document } = webKitFixture();
+  const observed: string[] = [];
+  let session: VoiceOverSession | undefined;
+
   try {
-    session = await startSession(
+    ({ session } = await startSession(
       url,
       { directory: lock, release() {} },
       async (run, { signal, webKitTitleMarker }) => {
@@ -72,9 +77,8 @@ test('attaches to the WebKit page, reuses its command cursor, and cleans up when
         while (!signal?.aborted) await delay(5);
         run.receive({ kind: 'event', event: 'restored' });
       },
-      undefined,
-      createWebKitAttachment(page),
-    );
+      createWebKitTarget({ page }),
+    ));
 
     expect(await session.run(firstRead)).toMatchObject({
       outcome: 'completed',
@@ -102,12 +106,106 @@ test('attaches to the WebKit page, reuses its command cursor, and cleans up when
   }
 });
 
+test('restores the borrowed page title when startup is cancelled during the title update', async () => {
+  const { directory, lock } = desktopFixture();
+  const { page, document } = webKitFixture();
+  const controller = new AbortController();
+  const marked = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  const evaluate = page.evaluate;
+  let firstEvaluation = true;
+  page.evaluate = async (fn, arg) => {
+    const waitForReply = firstEvaluation;
+    firstEvaluation = false;
+    const result = await evaluate(fn, arg);
+    if (waitForReply) {
+      marked.resolve();
+      await reply.promise;
+    }
+
+    return result;
+  };
+
+  try {
+    const opening = startSession(
+      url,
+      { directory: lock, release() {} },
+      async () => {
+        throw new Error('XCTest should not start.');
+      },
+      createWebKitTarget({ page }),
+      controller.signal,
+    );
+    await marked.promise;
+    controller.abort(new Error('Cancelled WebKit startup.'));
+    expect(document.title).toStartWith('AccessLint VoiceOver ');
+    reply.resolve();
+    await expect(opening).rejects.toMatchObject({
+      message: expect.stringContaining('Cancelled WebKit startup.'),
+      cleanup: { status: 'verified', browser: 'playwright-owned' },
+    });
+    expect(document.title).toBe('Two headings');
+    expect(fs.existsSync(lock)).toBe(false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test.each([false, true])(
+  'keeps callback failure diagnostics with reporting set to %p',
+  async (reportDiagnostics) => {
+    const { directory, lock } = desktopFixture();
+    const { page } = webKitFixture();
+    const failure = new Error('No speech was captured.');
+
+    const scope = await startSession(
+      url,
+      { directory: lock, release() {} },
+      async (run, { signal }) => {
+        fs.writeFileSync(run.file('xcodebuild.log'), 'Runner output');
+        run.connect(() => run.receive({ kind: 'event', event: 'ready' }));
+        run.receive({ kind: 'event', event: 'target-matched', pid: process.pid });
+        while (!signal?.aborted) await delay(5);
+      },
+      createWebKitTarget({ page }),
+    );
+
+    try {
+      const result = useVoiceOver(
+        scope,
+        () => {
+          throw failure;
+        },
+        { reportDiagnostics },
+      );
+      if (reportDiagnostics) {
+        await expect(result).rejects.toMatchObject({
+          cause: failure,
+          message: expect.stringContaining('Diagnostics: '),
+        });
+      } else {
+        await expect(result).rejects.toBe(failure);
+      }
+      const receipt = await scope.session.close();
+      expect(receipt.status).toBe('verified');
+      expect(
+        receipt.diagnostics &&
+          fs.readFileSync(path.join(receipt.diagnostics, 'xcodebuild.log'), 'utf8'),
+      ).toBe('Runner output');
+      expect(fs.existsSync(lock)).toBe(false);
+    } finally {
+      await scope.session.close();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 test('retains the desktop lock when an interrupted command has no native cleanup receipt', async () => {
   const { directory, lock } = desktopFixture();
   let session: VoiceOverSession | undefined;
 
   try {
-    session = await startSession(
+    ({ session } = await startSession(
       url,
       { directory: lock, release() {} },
       async (run, { signal }) => {
@@ -118,16 +216,15 @@ test('retains the desktop lock when an interrupted command has no native cleanup
 
         while (!signal?.aborted) await delay(5);
       },
-      undefined,
       {
-        marker: 'test marker',
         verify() {},
-        async identify() {},
-        async restoreTitle() {
-          return true;
+        async identify() {
+          return 'test marker';
         },
+        async confirm() {},
+        async close() {},
       },
-    );
+    ));
 
     const controller = new AbortController();
     const moving = session.run(nextMove, { signal: controller.signal });

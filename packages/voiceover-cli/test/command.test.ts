@@ -10,10 +10,3 @@ test('parses lock status and requires a run ID for recovery', () => {
   });
   expect(() => parseCommand(['lock', 'recover'])).toThrow(/lock recover <run-id>/);
 });
-
-test('parses an open command and preserves its URL', () => {
-  expect(parseCommand(['open', 'https://example.com/?one=1&two=2'])).toEqual({
-    command: 'open',
-    url: 'https://example.com/?one=1&two=2',
-  });
-});

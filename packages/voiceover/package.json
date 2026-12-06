@@ -13,8 +13,14 @@
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
   "exports": {
-    "types": "./lib/index.d.ts",
-    "default": "./lib/index.js"
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./fixture": {
+      "types": "./lib/fixture.d.ts",
+      "default": "./lib/fixture.js"
+    }
   },
   "repository": "https://github.com/AccessLint/screenreaders",
   "keywords": [
@@ -31,7 +37,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && tsc",
     "prepack": "bun run build",
     "schema:generate": "bun scripts/export-runner-schema.ts",
     "schema:check": "bun scripts/export-runner-schema.ts --check",

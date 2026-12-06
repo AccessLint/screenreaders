@@ -27,19 +27,25 @@ async function main(args: readonly string[]) {
     switch (request.command) {
       case 'help':
         console.log(usage);
+
         return;
       case 'lock-status':
         console.log(JSON.stringify(getVoiceOverLockStatus()));
+
         return;
       case 'lock-recover':
         console.log(JSON.stringify(recoverVoiceOverLock(request.runId)));
+
         return;
     }
 
     process.on('SIGINT', interrupt);
     process.on('SIGTERM', stop);
 
-    const transcript = await captureVoiceOver(request.url, { signal: cancellation.signal });
+    const transcript = await captureVoiceOver(request.url, {
+      signal: cancellation.signal,
+      handleProcessSignals: false,
+    });
     console.log(JSON.stringify(transcript));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

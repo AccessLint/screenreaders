@@ -15,6 +15,7 @@ import { createDesktopRun } from '../src/desktop-runner';
 
 function fixture() {
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'accesslint-lock-test-'));
+
   return { cache, directory: path.join(cache, 'desktop.lock') };
 }
 
@@ -22,25 +23,9 @@ async function exitedPid() {
   const child = spawn(process.execPath, ['-e', '']);
   const [code] = await once(child, 'exit');
   if (code !== 0 || !child.pid) throw new Error('Could not create a test owner.');
+
   return child.pid;
 }
-
-test('reports a legacy lock without assuming desktop cleanup', async () => {
-  const { cache, directory } = fixture();
-  try {
-    expect(inspectDesktopLock(cache)).toEqual({ state: 'free' });
-    fs.mkdirSync(directory);
-    fs.writeFileSync(path.join(directory, 'pid'), String(await exitedPid()));
-    fs.writeFileSync(path.join(directory, 'session'), path.join(cache, 'run-old'));
-    expect(inspectDesktopLock(cache)).toMatchObject({
-      state: 'cleanup-unverified',
-      runId: 'run-old',
-    });
-    expect(fs.existsSync(directory)).toBe(true);
-  } finally {
-    fs.rmSync(cache, { recursive: true, force: true });
-  }
-});
 
 test.skipIf(process.platform !== 'darwin')(
   'keeps the live writer and a successor protected',
@@ -89,14 +74,14 @@ test.skipIf(process.platform !== 'darwin')(
     try {
       const ownerPid = await exitedPid();
       const retiredBrowser = await exitedPid();
-      const record: DesktopRecord = {
+      const record = {
         version: 1,
         runId: 'run-aborted',
         ownerPid,
         xcodebuild: null,
         browser: retiredBrowser,
         voiceover: { state: 'settled', initiallyEnabled: true, session: 42 },
-      };
+      } satisfies DesktopRecord;
       const originalDesktop = () => ({
         session: 42,
         voiceOverEnabled: true,

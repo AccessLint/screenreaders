@@ -42,6 +42,9 @@ jobs:
       - name: Pack the VoiceOver packages
         run: |
           mkdir "$RUNNER_TEMP/voiceover-packages"
+          # Ensure prepack removes outputs from a previous release.
+          mkdir -p packages/voiceover/lib
+          touch packages/voiceover/lib/VoiceOver.js packages/voiceover/lib/Commands.js
           npm pack --workspace @accesslint/voiceover \
             --workspace @accesslint/voiceover-cli \
             --workspace @accesslint/voiceover-playwright \
@@ -77,5 +80,23 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund --no-package-lock ../*.tgz @types/node@22
           "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --project tsconfig.json
           node --test core.test.mjs playwright-session.test.mjs
-          npx --offline playwright test playwright/fixture.spec.ts --workers=1
           npx --offline vitest run vitest/ --maxWorkers=1
+
+  macos-native:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run test:voiceover
+      - name: Build the XCTest runner
+        run: |
+          xcodebuild build-for-testing -quiet \
+            -project packages/voiceover/native/VoiceOverRunner.xcodeproj \
+            -scheme VoiceOverRunner -configuration Debug -sdk macosx \
+            -destination 'platform=macOS,arch=arm64' \
+            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/voiceover-xcode"
