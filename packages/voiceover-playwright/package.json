@@ -1,7 +1,7 @@
 {
   "name": "@accesslint/voiceover-playwright",
   "version": "1.0.0",
-  "description": "Playwright Test fixture for capturing speech from macOS VoiceOver",
+  "description": "Playwright Test fixture for macOS VoiceOver sessions in Safari",
   "license": "MIT",
   "repository": "https://github.com/AccessLint/screenreaders",
   "files": ["lib"],

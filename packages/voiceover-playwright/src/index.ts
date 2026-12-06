@@ -1,11 +1,9 @@
-import { type captureVoiceOver, withVoiceOver, type VoiceOverSession } from '@accesslint/voiceover';
-import { useVoiceOverCapture } from '@accesslint/voiceover/fixture';
+import { withVoiceOver, type VoiceOverSession } from '@accesslint/voiceover';
 import { test as base } from '@playwright/test';
 
 export { expect } from '@playwright/test';
 
 type VoiceOverFixtures = {
-  captureVoiceOver: typeof captureVoiceOver;
   voiceover: VoiceOverSession;
   voiceoverURL?: string;
 };
@@ -42,11 +40,5 @@ export const test = base.extend<VoiceOverFixtures>({
   voiceover: [
     async ({ baseURL, voiceoverURL }, use) => withVoiceOver(targetURL(baseURL, voiceoverURL), use),
     { timeout: 165_000 },
-  ],
-
-  captureVoiceOver: [
-    // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object pattern for fixture dependencies.
-    async ({}, use) => useVoiceOverCapture(use),
-    { timeout: 45_000 },
   ],
 });

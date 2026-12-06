@@ -1,7 +1,7 @@
 {
   "name": "@accesslint/voiceover-vitest",
   "version": "1.0.0",
-  "description": "Vitest fixture for capturing speech from macOS VoiceOver",
+  "description": "Vitest fixture for macOS VoiceOver sessions in Safari",
   "license": "MIT",
   "repository": "https://github.com/AccessLint/screenreaders",
   "type": "module",

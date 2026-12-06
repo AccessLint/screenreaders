@@ -9,8 +9,6 @@ const lifetimeMs = 300_000;
 const startupMs = 120_000;
 const commandMs = 20_000;
 const commandLimit = 256;
-const captureMoveLimit = 8;
-const stalledMovesBeforeProbe = 2;
 const focusLostReason = 'The Safari automation window lost focus.';
 const directions = ['forward', 'backward', 'in', 'out'] as const;
 
@@ -56,18 +54,6 @@ export interface VoiceOverSession {
   close(): Promise<VoiceOverCleanup>;
 }
 
-export interface CaptureVoiceOverOptions {
-  signal?: AbortSignal;
-  endMarker?: string;
-}
-
-export interface VoiceOverTranscript {
-  url: string;
-  utterances: string[];
-  voiceOverRestored: true;
-  stopReason: 'marker-reached' | 'end-of-content' | 'move-limit';
-}
-
 export class VoiceOverCommandError extends Error {
   constructor(readonly receipt: Exclude<VoiceOverCommandReceipt, { outcome: 'completed' }>) {
     super(receipt.reason);
@@ -93,74 +79,6 @@ export async function openVoiceOver(
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<VoiceOverSession> {
   return (await openSession(input, signal)).session;
-}
-
-export async function withVoiceOver<T>(
-  input: string | URL,
-  use: (session: VoiceOverSession) => Promise<T> | T,
-  { signal }: { signal?: AbortSignal } = {},
-): Promise<T> {
-  const scope = await openSession(input, signal);
-
-  return useSession(scope, use, { signal });
-}
-
-export async function captureVoiceOver(
-  input: string | URL,
-  { signal, endMarker }: CaptureVoiceOverOptions = {},
-): Promise<VoiceOverTranscript> {
-  const scope = await openSession(input, signal);
-  const { completedCommand } = scope;
-
-  return useSession<VoiceOverTranscript>(
-    scope,
-    async (session) => {
-      const marker = endMarker?.trim();
-      const utterances: string[] = [];
-      let speech = await session.currentSpeech({ signal });
-      if (speech) {
-        utterances.push(speech);
-      }
-
-      let stalledMoves = 0;
-      let stopReason: VoiceOverTranscript['stopReason'] = 'move-limit';
-      const markerReached = () => Boolean(marker && speech?.includes(marker));
-
-      for (let moveCount = 0; moveCount < captureMoveLimit && !markerReached(); moveCount++) {
-        const probe = stalledMoves >= stalledMovesBeforeProbe;
-        const move = await completedCommand(
-          { kind: 'move', direction: probe ? 'backward' : 'forward' },
-          signal,
-        );
-        if (probe) {
-          if (move.cursorProgress === 'changed') {
-            stopReason = 'end-of-content';
-            break;
-          }
-          stalledMoves = 0;
-          continue;
-        }
-
-        stalledMoves = move.cursorProgress === 'unchanged' ? stalledMoves + 1 : 0;
-        speech = move.speech ?? (await session.currentSpeech({ signal }));
-        if (speech) {
-          utterances.push(speech);
-        }
-      }
-
-      if (!utterances.length) {
-        throw new Error('No speech was captured from macOS VoiceOver.');
-      }
-
-      return {
-        url: session.url,
-        utterances,
-        stopReason: markerReached() ? 'marker-reached' : stopReason,
-        voiceOverRestored: true,
-      };
-    },
-    { signal, reportDiagnostics: true },
-  );
 }
 
 function operation(command: VoiceOverCommand): RunnerOperation {
@@ -508,14 +426,16 @@ async function openSession(input: string | URL, openingSignal?: AbortSignal) {
     },
   };
 
-  return { session, completedCommand, close, lostFocus: () => focusLoss !== undefined };
+  return { session, close, lostFocus: () => focusLoss !== undefined };
 }
 
-async function useSession<T>(
-  { session, close, lostFocus }: Awaited<ReturnType<typeof openSession>>,
+export async function withVoiceOver<T>(
+  input: string | URL,
   use: (session: VoiceOverSession) => Promise<T> | T,
-  { signal, reportDiagnostics = false }: { signal?: AbortSignal; reportDiagnostics?: boolean } = {},
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<T> {
+  const { session, close, lostFocus } = await openSession(input, signal);
+
   const cancel = () => {
     void close(errorMessage(signal?.reason), true);
   };
@@ -539,9 +459,6 @@ async function useSession<T>(
         );
       }
 
-      if (reportDiagnostics && diagnostics) {
-        throw new Error(errorMessage(error) + diagnostics, { cause: error });
-      }
       throw error;
     }
 

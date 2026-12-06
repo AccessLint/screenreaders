@@ -1,8 +1,13 @@
-import type { VoiceOverTranscript } from '@accesslint/voiceover';
 import { expect, test } from '@accesslint/voiceover-vitest';
 
-test('exposes the VoiceOver capture fixture', async ({ captureVoiceOver }) => {
-  const result: Promise<VoiceOverTranscript> = captureVoiceOver('relative-url');
+test('the withVoiceOver fixture validates the URL before running the callback', async ({
+  withVoiceOver,
+}) => {
+  const callback = () => {
+    throw new Error('Unexpected VoiceOver session');
+  };
 
-  await expect(result).rejects.toThrow(/Provide an absolute HTTP or HTTPS URL/);
+  await expect(withVoiceOver('relative-url', callback)).rejects.toThrow(
+    /Provide an absolute HTTP or HTTPS URL/,
+  );
 });

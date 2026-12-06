@@ -2,7 +2,7 @@
   "name": "@accesslint/voiceover",
   "author": "Cameron Cundiff",
   "version": "1.0.0",
-  "description": "Capture VoiceOver speech from Safari on macOS",
+  "description": "Navigate Safari and read macOS VoiceOver speech",
   "files": [
     "lib/*.js",
     "lib/*.d.ts",
@@ -17,10 +17,6 @@
     ".": {
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
-    },
-    "./fixture": {
-      "types": "./lib/fixture.d.ts",
-      "default": "./lib/fixture.js"
     }
   },
   "repository": "https://github.com/AccessLint/screenreaders",

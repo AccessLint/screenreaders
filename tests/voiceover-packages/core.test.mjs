@@ -1,5 +1,4 @@
 import {
-  captureVoiceOver,
   getVoiceOverLockStatus,
   openVoiceOver,
   recoverVoiceOverLock,
@@ -13,7 +12,7 @@ import { test } from 'node:test';
 const require = createRequire(import.meta.url);
 
 test('the packed library supports both Node module loaders and includes its XCTest project', async () => {
-  assert.equal(require('@accesslint/voiceover').captureVoiceOver, captureVoiceOver);
+  assert.equal('captureVoiceOver' in require('@accesslint/voiceover'), false);
   assert.equal(require('@accesslint/voiceover').getVoiceOverLockStatus, getVoiceOverLockStatus);
   assert.equal(require('@accesslint/voiceover').openVoiceOver, openVoiceOver);
   assert.equal(require('@accesslint/voiceover').recoverVoiceOverLock, recoverVoiceOverLock);
@@ -25,6 +24,7 @@ test('the packed library supports both Node module loaders and includes its XCTe
   assert.ok(!files.includes('webkit-attachment.js'));
   assert.ok(!files.includes('VoiceOver.js'));
   assert.ok(!files.includes('Commands.js'));
+  assert.ok(!files.includes('fixture.js'));
   const project = new URL('../native/VoiceOverRunner.xcodeproj/', entry);
   await access(new URL('project.pbxproj', project));
   await access(new URL('xcshareddata/xcschemes/VoiceOverRunner.xcscheme', project));

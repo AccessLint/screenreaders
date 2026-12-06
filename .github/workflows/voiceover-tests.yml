@@ -42,6 +42,7 @@ jobs:
         run: |
           node_modules/.bin/tsc --noEmit --project packages/voiceover/test/tsconfig.json
           node_modules/.bin/tsc --noEmit --project packages/voiceover/scripts/tsconfig.json
+          bun run --filter @accesslint/voiceover-mcp check
       - run: bun run test:voiceover
       - name: Pack the VoiceOver packages
         run: |
@@ -50,6 +51,7 @@ jobs:
           mkdir -p packages/voiceover/lib
           touch packages/voiceover/lib/VoiceOver.js packages/voiceover/lib/Commands.js
           npm pack --workspace @accesslint/voiceover \
+            --workspace @accesslint/voiceover-mcp \
             --workspace @accesslint/voiceover-playwright \
             --workspace @accesslint/voiceover-vitest \
             --pack-destination "$RUNNER_TEMP/voiceover-packages"
@@ -64,6 +66,10 @@ jobs:
           "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --project tsconfig.json
           node --test core.test.mjs playwright-session.test.mjs
           npx --offline vitest run vitest/ --maxWorkers=1
+          ACCESSLINT_VOICEOVER_TEST_EXECUTABLE="$PWD/node_modules/.bin/accesslint-voiceover-mcp" \
+            "$GITHUB_WORKSPACE/packages/voiceover-mcp/node_modules/.bin/tsx" --test \
+            --test-name-pattern 'stdio MCP supports|installed SDK handles URL validation' \
+            "$GITHUB_WORKSPACE/packages/voiceover-mcp/test/voiceover-mcp.test.ts"
 
   macos-native:
     runs-on: xcode-27

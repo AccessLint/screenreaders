@@ -4,14 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import {
-  captureVoiceOver,
-  openVoiceOver,
-  VoiceOverCommandError,
-  type VoiceOverCursorProgress,
-  type VoiceOverSession,
-  withVoiceOver,
-} from '../src';
+import { openVoiceOver, VoiceOverCommandError, type VoiceOverSession, withVoiceOver } from '../src';
 import * as desktopLock from '../src/desktop-lock';
 import * as desktopRunner from '../src/desktop-runner';
 import type { RunnerOperation, XCTestReply } from '../src/runner-protocol';
@@ -256,112 +249,6 @@ test('retains the desktop lock when an interrupted command has no native cleanup
     expect(fs.existsSync(lock)).toBe(true);
   } finally {
     await session?.close();
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-function captureFixture(
-  speech: (string | null)[],
-  cursorProgress: Partial<Record<number, VoiceOverCursorProgress>> = {},
-) {
-  stubSafariTarget();
-  const commands: RunnerOperation[] = [];
-  const desktop = desktopFixture(async (run, { signal }) => {
-    fs.writeFileSync(run.file('xcodebuild.log'), 'Runner output');
-    run.connect((message) => {
-      if (message.kind === 'ack') {
-        run.receive({ kind: 'event', event: 'voiceover-owned', initiallyEnabled: false });
-        run.receive({ kind: 'event', event: 'ready' });
-      } else if (message.kind === 'command') {
-        const index = commands.length;
-        commands.push(message.operation);
-        run.receive({
-          kind: 'reply',
-          reply: {
-            sequence: message.sequence,
-            dispatch: 'sent',
-            speech: speech[index] ?? undefined,
-            cursorProgress: cursorProgress[index],
-          },
-        });
-      }
-    });
-    run.receive({ kind: 'event', event: 'target-matched' });
-    while (!signal?.aborted) {
-      await delay(5);
-    }
-    run.receive({ kind: 'event', event: 'restored' });
-  });
-
-  return { ...desktop, commands };
-}
-
-test.each(['unchanged', 'unknown'] as const)(
-  'resumes after a backward probe reports %s and samples speech after a silent move',
-  async (probeProgress) => {
-    const endMarker = 'Cobalt Meridian fixture complete';
-    const { directory, lock, commands } = captureFixture(
-      ['Window', 'Heading', 'Heading', 'Heading', 'Heading', null, 'Second heading', endMarker],
-      { 1: 'changed', 2: 'unchanged', 3: 'unchanged', 4: probeProgress },
-    );
-
-    try {
-      expect(await captureVoiceOver(url, { endMarker })).toEqual({
-        url,
-        utterances: ['Window', 'Heading', 'Heading', 'Heading', 'Second heading', endMarker],
-        stopReason: 'marker-reached',
-        voiceOverRestored: true,
-      });
-      expect(commands).toEqual([
-        'read',
-        'forward',
-        'forward',
-        'forward',
-        'backward',
-        'forward',
-        'read',
-        'forward',
-      ]);
-      expect(fs.existsSync(lock)).toBe(false);
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
-  },
-);
-
-test('stops at the end of content when the backward probe reports a changed cursor', async () => {
-  const { directory, commands } = captureFixture(
-    ['Previous heading', 'Final heading', 'Final heading', 'Final heading', 'Previous heading'],
-    { 1: 'changed', 2: 'unchanged', 3: 'unchanged', 4: 'changed' },
-  );
-
-  try {
-    expect(await captureVoiceOver(url)).toEqual({
-      url,
-      utterances: ['Previous heading', 'Final heading', 'Final heading', 'Final heading'],
-      stopReason: 'end-of-content',
-      voiceOverRestored: true,
-    });
-    expect(commands).toEqual(['read', 'forward', 'forward', 'forward', 'backward']);
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test('captureVoiceOver reports diagnostics when no speech was captured', async () => {
-  const { directory, lock } = captureFixture([]);
-
-  try {
-    await expect(captureVoiceOver(url)).rejects.toMatchObject({
-      cause: expect.objectContaining({ message: 'No speech was captured from macOS VoiceOver.' }),
-      message: expect.stringContaining('Diagnostics: '),
-    });
-    const [run] = fs.readdirSync(directory);
-    expect(run && fs.readFileSync(path.join(directory, run, 'xcodebuild.log'), 'utf8')).toBe(
-      'Runner output',
-    );
-    expect(fs.existsSync(lock)).toBe(false);
-  } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });

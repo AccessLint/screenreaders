@@ -1,0 +1,35 @@
+{
+  "name": "@accesslint/voiceover-mcp",
+  "version": "0.1.0",
+  "description": "Local MCP server for testing with macOS VoiceOver",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AccessLint/screenreaders.git",
+    "directory": "packages/voiceover-mcp"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "accesslint-voiceover-mcp": "lib/voiceover-mcp.cjs"
+  },
+  "files": ["lib/voiceover-mcp.cjs", "scripts/*.applescript", "THIRD-PARTY-NOTICES.txt"],
+  "scripts": {
+    "build": "esbuild src/voiceover-mcp.ts --bundle --platform=node --target=node22 --format=cjs --minify --line-limit=120 --outfile=lib/voiceover-mcp.cjs",
+    "check": "tsc --noEmit",
+    "prepack": "bun run build",
+    "test": "bun run build && tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@accesslint/voiceover": "1.0.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "@types/node": "^22",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
+  }
+}

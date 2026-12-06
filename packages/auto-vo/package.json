@@ -1,6 +1,6 @@
 {
   "name": "@accesslint/auto-vo",
-  "description": "Automated VoiceOver macOS screen reader runner.",
+  "description": "Deprecated. Use @accesslint/voiceover directly.",
   "files": [
     "bin/*.js",
     "lib/*.js",
