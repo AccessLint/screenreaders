@@ -12,6 +12,27 @@
 
 ## Interactive sessions
 
+### Use the macOS companion development build
+
+From this repository, run `bash packages/voiceover/companion/build.sh` on the test Mac. The script
+builds a local `AccessLint VoiceOver.app` under `tmp/voiceover-companion` using the selected Xcode and
+your installed Node. Set `ACCESSLINT_VOICEOVER_NODE` to an absolute Node executable path to choose a
+different installation. Open the generated app and choose **Copy SDK Access** from the
+**VoiceOver SDK** menu bar item. Paste the copied `export` into the shell that launches your tests.
+
+The grant works for 30 minutes. **Stop Session** closes the current session and returns VoiceOver
+to its starting state. **Revoke SDK Access** ends the grant and stops active automation. Keep the
+copied grant private, and use a fresh one after restarting the app. The SDK, Playwright, Vitest, and
+MCP use the companion when `ACCESSLINT_VOICEOVER_COMPANION` is set. Unset that variable to use the
+direct runner again.
+
+The development app uses the requirements above, including Xcode and Safari WebDriver. Additional
+keyboard actions and phrase observations use the macOS Accessibility and Automation permissions of
+the executing processes. Check the desktop lock with `getVoiceOverLockStatus()` if the menu reports
+unverified cleanup.
+
+### Open a session
+
 Pass an absolute HTTP or HTTPS URL as a string or `URL` object, with credentials omitted. `withVoiceOver()` opens a dedicated Safari automation window, runs your callback, and closes the window when the callback finishes or throws. It returns the callback's result after verified cleanup.
 
 ```ts

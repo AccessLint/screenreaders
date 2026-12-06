@@ -1,0 +1,357 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { once } from 'node:events';
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  accessSchema,
+  clientMessage,
+  type CompanionMessage,
+  type CompanionRequest,
+  protocolVersion,
+  readCompanionMessages,
+  sendCompanionMessage,
+  type targetSchema,
+} from './companion-protocol';
+import { errorMessage, getVoiceOverLockStatus } from './desktop-lock';
+import { checkVoiceOverPermissions, checkVoiceOverRunning } from './macos';
+import { openLocalSession, VoiceOverCommandError, VoiceOverStartupError } from './voiceover';
+
+type LocalSession = Awaited<ReturnType<typeof openLocalSession>>;
+type Target = typeof targetSchema._output;
+type Connection = {
+  socket: Socket;
+  token?: string;
+  handle?: LocalSession;
+  commandKeys: Map<string, string>;
+};
+type Run = {
+  owner: Connection;
+  abort: AbortController;
+  startup: Promise<LocalSession>;
+};
+type Report = (event: { status: string; target?: string; active: boolean }) => void;
+
+const accessLifetimeMs = 30 * 60_000;
+const maximumConnections = 16;
+const maximumCalls = 32;
+
+export async function startCompanion(report: Report) {
+  const initialLock = getVoiceOverLockStatus();
+  const directory = await mkdtemp(join(tmpdir(), 'al-vo-'));
+  const path = join(directory, 'host.sock');
+  const connections = new Set<Connection>();
+  let grant: string | undefined;
+  let expiry: NodeJS.Timeout | undefined;
+  let current: Run | undefined;
+  let closing = false;
+
+  function send(owner: Connection, message: CompanionMessage) {
+    sendCompanionMessage(owner.socket, message);
+  }
+
+  function snapshot(owner: Connection) {
+    const handle = owner.handle;
+    if (!handle) {
+      return;
+    }
+
+    const { signal } = handle.session;
+    send(owner, {
+      snapshot: {
+        status: handle.session.status(),
+        reason: signal.aborted ? errorMessage(signal.reason) : undefined,
+        focusLost: handle.lostFocus(),
+      },
+    });
+  }
+
+  async function stop(reason: string) {
+    const run = current;
+    if (run) {
+      run.abort.abort(new Error(reason));
+      const handle = await run.startup.catch(() => undefined);
+      await handle?.close(reason);
+    }
+  }
+
+  async function open(owner: Connection, target: Target, signal: AbortSignal) {
+    if (current || closing) {
+      throw new Error('The VoiceOver companion is busy. Stop or close the active session.');
+    }
+
+    if (owner.handle) {
+      throw new Error('Open a new connection for another VoiceOver session.');
+    }
+
+    const abort = new AbortController();
+    const starting = AbortSignal.any([signal, abort.signal]);
+    const startup = Promise.resolve().then(() =>
+      openLocalSession('url' in target ? new URL(target.url) : target, starting),
+    );
+    const run = { owner, abort, startup };
+    current = run;
+    // Test URLs can include sensitive paths or query parameters.
+    const label = 'url' in target ? 'Safari' : target.applicationId;
+    report({ status: 'Starting VoiceOver', target: label, active: true });
+    try {
+      const handle = await startup;
+      owner.handle = handle;
+      snapshot(owner);
+      handle.session.signal.addEventListener(
+        'abort',
+        () => {
+          snapshot(owner);
+          report({ status: 'Restoring VoiceOver', target: label, active: true });
+        },
+        { once: true },
+      );
+      void handle.finished.then(
+        (cleanup) => {
+          snapshot(owner);
+          if (current === run) {
+            current = undefined;
+            report({
+              status: cleanup.status === 'verified' ? 'Cleanup verified' : 'Cleanup unverified',
+              active: false,
+            });
+          }
+        },
+        () => {
+          current = undefined;
+          report({ status: 'Cleanup unverified', active: false });
+        },
+      );
+
+      if (starting.aborted) {
+        const reason = errorMessage(starting.reason);
+        throw new VoiceOverStartupError(new Error(reason), await handle.close(reason));
+      }
+
+      report({ status: 'Testing with VoiceOver', target: label, active: true });
+
+      return handle.session.capabilities;
+    } catch (error) {
+      if (current === run) {
+        current = undefined;
+        report({
+          status:
+            error instanceof VoiceOverStartupError && error.cleanup.status === 'unverified'
+              ? 'Cleanup unverified'
+              : 'Session could not start',
+          active: false,
+        });
+      }
+
+      throw error;
+    }
+  }
+
+  async function call(owner: Connection, request: CompanionRequest, signal: AbortSignal) {
+    if (request.op === 'hello') {
+      if (request.version !== protocolVersion) {
+        throw new Error(
+          'The VoiceOver companion and SDK protocol versions differ. Update the app or SDK.',
+        );
+      }
+
+      if (!grant || !timingSafeEqual(Buffer.from(request.token), Buffer.from(grant))) {
+        throw new Error(
+          'VoiceOver companion access expired or was revoked. Copy fresh SDK access.',
+        );
+      }
+
+      owner.token = grant;
+
+      return null;
+    }
+
+    // The owner can still collect its terminal receipt after the app revokes access.
+    if ((!grant || owner.token !== grant) && !(request.op === 'close' && owner.handle)) {
+      throw new Error('VoiceOver companion access expired or was revoked. Copy fresh SDK access.');
+    }
+
+    switch (request.op) {
+      case 'open':
+        return await open(owner, request.target, signal);
+      case 'permissions':
+        return checkVoiceOverPermissions({ signal });
+      case 'running':
+        return checkVoiceOverRunning({ signal });
+    }
+
+    const handle = owner.handle;
+    if (!handle) {
+      throw new Error('Open a VoiceOver session on this connection first.');
+    }
+
+    const { session } = handle;
+    if (request.op === 'close') {
+      return handle.close(request.reason, request.retainDiagnostics);
+    }
+
+    if (request.op === 'run') {
+      const commandSignal =
+        request.initiallyAborted === undefined
+          ? signal
+          : AbortSignal.abort(new Error(request.initiallyAborted));
+      const run = session.run(request, { signal: commandSignal });
+      const updateReceipt = () => {
+        const receipt = session.receipt(request.id);
+        if (receipt) {
+          const key = owner.commandKeys.get(request.id) ?? JSON.stringify(request.command);
+          owner.commandKeys.set(request.id, key);
+          send(owner, { command: { id: request.id, key, receipt } });
+        }
+      };
+      updateReceipt();
+      snapshot(owner);
+      try {
+        return await run;
+      } finally {
+        updateReceipt();
+      }
+    }
+
+    const result =
+      request.op === 'window'
+        ? session.window({ signal })
+        : request.op === 'read'
+          ? session.currentSpeech({ signal })
+          : session.move(request.direction, { signal });
+    snapshot(owner);
+
+    return result;
+  }
+
+  const server = createServer((socket) => {
+    socket.on('error', () => {});
+    if (closing || connections.size >= maximumConnections) {
+      socket.destroy();
+
+      return;
+    }
+
+    const owner: Connection = { socket, commandKeys: new Map() };
+    const calls = new Map<number, AbortController>();
+    connections.add(owner);
+    const handshake = setTimeout(() => {
+      if (!owner.token) {
+        socket.destroy();
+      }
+    }, 5000);
+
+    socket.once('close', () => {
+      clearTimeout(handshake);
+      connections.delete(owner);
+      if (current?.owner === owner) {
+        void stop('The SDK disconnected.').catch(() => {});
+      }
+
+      for (const controller of calls.values()) {
+        controller.abort(new Error('The SDK disconnected.'));
+      }
+    });
+
+    readCompanionMessages(socket, (data) => {
+      const { success, data: message } = clientMessage.safeParse(data);
+      if (!success) {
+        socket.destroy(new Error('Invalid VoiceOver companion request.'));
+
+        return;
+      }
+
+      if ('cancel' in message) {
+        calls.get(message.cancel)?.abort(new Error(message.reason));
+
+        return;
+      }
+
+      const { id, request } = message;
+      if (calls.has(id) || calls.size >= maximumCalls) {
+        socket.destroy(new Error('Too many concurrent VoiceOver companion requests.'));
+
+        return;
+      }
+
+      const abort = new AbortController();
+      calls.set(id, abort);
+      void call(owner, request, abort.signal)
+        .then(
+          (result) => {
+            snapshot(owner);
+            send(owner, { id, result });
+          },
+          (error: unknown) => {
+            snapshot(owner);
+            send(owner, {
+              id,
+              error:
+                error instanceof VoiceOverStartupError
+                  ? errorMessage(error.cause)
+                  : errorMessage(error),
+              ...(error instanceof VoiceOverStartupError && { cleanup: error.cleanup }),
+              ...(error instanceof VoiceOverCommandError && { receipt: error.receipt }),
+            });
+          },
+        )
+        .finally(() => calls.delete(id));
+    });
+  });
+
+  try {
+    accessSchema.shape.socket.parse(path);
+    server.listen(path);
+    await once(server, 'listening');
+    await chmod(path, 0o600);
+  } catch (error) {
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+
+  report({
+    status:
+      initialLock.state === 'free'
+        ? 'Ready for SDK connection'
+        : (initialLock.detail ?? `Desktop lock: ${initialLock.state}`),
+    active: false,
+  });
+
+  function revoke() {
+    grant = undefined;
+    clearTimeout(expiry);
+
+    return stop('VoiceOver companion access was revoked.');
+  }
+
+  return {
+    authorize() {
+      if (!grant) {
+        grant = randomBytes(32).toString('hex');
+        expiry = setTimeout(() => void revoke().catch(() => {}), accessLifetimeMs);
+        expiry.unref();
+      }
+
+      return Buffer.from(JSON.stringify({ socket: path, token: grant })).toString('base64url');
+    },
+    revoke,
+    stop: () => stop('Stopped from the VoiceOver companion.'),
+    async shutdown() {
+      closing = true;
+      clearTimeout(expiry);
+      try {
+        await stop('The VoiceOver companion is quitting.');
+      } finally {
+        for (const { socket } of connections) {
+          socket.end(() => socket.destroy());
+        }
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  };
+}

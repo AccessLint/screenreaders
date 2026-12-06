@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { runScript } from './apple-script';
+import { companionAccess, companionDiagnostic } from './companion-client';
 
 export { voiceOverActionInput } from './desktop-actions';
 
@@ -31,7 +32,7 @@ function requireMacOS() {
   }
 }
 
-export async function getVoiceOverRunning({ signal }: { signal?: AbortSignal } = {}) {
+export async function checkVoiceOverRunning({ signal }: { signal?: AbortSignal } = {}) {
   requireMacOS();
   const status = await runScript('observe.applescript', ['status'], { signal });
   if (status !== 'on' && status !== 'off') {
@@ -41,7 +42,7 @@ export async function getVoiceOverRunning({ signal }: { signal?: AbortSignal } =
   return status === 'on';
 }
 
-export async function getVoiceOverPermissions({ signal }: { signal?: AbortSignal } = {}) {
+export async function checkVoiceOverPermissions({ signal }: { signal?: AbortSignal } = {}) {
   requireMacOS();
   const helper = join(__dirname, '..', 'native', 'CheckPermissions.js');
   const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', helper], {
@@ -59,4 +60,20 @@ export async function getVoiceOverPermissions({ signal }: { signal?: AbortSignal
   };
 }
 
-export type VoiceOverPermissions = Awaited<ReturnType<typeof getVoiceOverPermissions>>;
+export type VoiceOverPermissions = Awaited<ReturnType<typeof checkVoiceOverPermissions>>;
+
+export async function getVoiceOverRunning({ signal }: { signal?: AbortSignal } = {}) {
+  const access = companionAccess();
+
+  return access
+    ? companionDiagnostic<boolean>(access, 'running', signal)
+    : checkVoiceOverRunning({ signal });
+}
+
+export async function getVoiceOverPermissions({ signal }: { signal?: AbortSignal } = {}) {
+  const access = companionAccess();
+
+  return access
+    ? companionDiagnostic<VoiceOverPermissions>(access, 'permissions', signal)
+    : checkVoiceOverPermissions({ signal });
+}

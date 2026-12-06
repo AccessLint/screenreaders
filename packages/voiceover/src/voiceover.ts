@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { runScript } from './apple-script';
+import { companionAccess, openCompanionSession } from './companion-client';
+import { directions } from './companion-protocol';
 import {
   type ActResult,
   createVoiceOverActions,
@@ -23,7 +25,6 @@ const lifetimeMs = 300_000;
 const startupMs = 120_000;
 const commandMs = 20_000;
 const commandLimit = 256;
-const directions = ['forward', 'backward', 'in', 'out'] as const;
 
 export type VoiceOverDirection = (typeof directions)[number];
 export type VoiceOverCommand = { kind: 'read' } | { kind: 'move'; direction: VoiceOverDirection };
@@ -36,7 +37,7 @@ type RejectedReceipt = {
   dispatch: 'not-sent' | 'sent' | 'unknown';
   reason: string;
 };
-type PendingReceipt = { outcome: 'pending'; dispatch: 'unknown' };
+export type PendingReceipt = { outcome: 'pending'; dispatch: 'unknown' };
 
 export type VoiceOverCommandReceipt =
   | {
@@ -55,8 +56,8 @@ export type VoiceOverDesktopCommandReceipt = (ObserveResult | ActResult | Reject
   scopeLost?: true;
 };
 
-type SessionCommand = VoiceOverCommand | VoiceOverDesktopCommand;
-type SessionReceipt = VoiceOverCommandReceipt | VoiceOverDesktopCommandReceipt;
+export type SessionCommand = VoiceOverCommand | VoiceOverDesktopCommand;
+export type SessionReceipt = VoiceOverCommandReceipt | VoiceOverDesktopCommandReceipt;
 type RunnerReceipt = VoiceOverCommandReceipt & { target?: VoiceOverWindow };
 
 export interface VoiceOverSessionStatus {
@@ -173,7 +174,15 @@ function parseTarget(input: VoiceOverTarget): { url: string } | { applicationId:
   return { applicationId: input.applicationId };
 }
 
-async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) {
+async function openSession(input: VoiceOverTarget, signal?: AbortSignal) {
+  const access = companionAccess();
+
+  return access
+    ? openCompanionSession(access, parseTarget(input), signal)
+    : openLocalSession(input, signal);
+}
+
+export async function openLocalSession(input: VoiceOverTarget, openingSignal?: AbortSignal) {
   const target = parseTarget(input);
   const focusLostReason =
     'url' in target
@@ -634,7 +643,7 @@ async function openSession(input: VoiceOverTarget, openingSignal?: AbortSignal) 
     },
   };
 
-  return { session, close, lostFocus: () => focusLoss && focusLostReason };
+  return { session, close, finished, lostFocus: () => focusLoss && focusLostReason };
 }
 
 export async function withVoiceOver<T, TInput extends VoiceOverTarget = VoiceOverTarget>(

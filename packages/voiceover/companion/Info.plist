@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>AccessLint VoiceOver</string>
+    <key>CFBundleExecutable</key>
+    <string>VoiceOverCompanion</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.accesslint.voiceover.companion</string>
+    <key>CFBundleName</key>
+    <string>AccessLint VoiceOver</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>27.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>AccessLint uses VoiceOver and System Events to run keyboard and screen reader tests you start.</string>
+</dict>
+</plist>
