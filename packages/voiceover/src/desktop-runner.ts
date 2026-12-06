@@ -1,5 +1,4 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -14,10 +13,22 @@ import type {
   XCTestReply,
 } from './runner-protocol';
 import { listenForRunner } from './runner-socket';
+import {
+  configuration,
+  destination,
+  ensureXCTestProducts,
+  scheme,
+  xcodeBuildKey,
+} from './xcode-build';
 
 const xcodebuild = '/usr/bin/xcodebuild';
-const scheme = 'VoiceOverRunner';
-const destination = 'platform=macOS,arch=arm64';
+const xcrun = '/usr/bin/xcrun';
+
+interface XCTestBuild {
+  project: string;
+  derivedData: string;
+  env: NodeJS.ProcessEnv;
+}
 
 export function parseURL(value: string | URL): string {
   try {
@@ -44,22 +55,21 @@ export function prepareXCTest(): XCTestRunner {
     throw new Error('@accesslint/voiceover requires macOS 27 or later.');
   }
 
-  let developerDir: string;
+  let env: NodeJS.ProcessEnv;
   let version: string;
 
   try {
-    developerDir =
+    const developerDir =
       process.env.DEVELOPER_DIR ||
       execFileSync('/usr/bin/xcode-select', ['-p'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       }).trim();
 
-    version = execFileSync(xcodebuild, ['-version'], {
-      env: { ...process.env, DEVELOPER_DIR: developerDir },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    env = { ...process.env, DEVELOPER_DIR: fs.realpathSync(developerDir) };
+    delete env.XCODE_XCCONFIG_FILE;
+    delete env.TEST_RUNNER_ACCESSLINT_VOICEOVER_BOOTSTRAP;
+    version = commandOutput(xcodebuild, ['-version'], env);
   } catch {
     throw new Error(
       '@accesslint/voiceover requires a full Xcode installation. Select it with xcode-select or set DEVELOPER_DIR.',
@@ -71,39 +81,45 @@ export function prepareXCTest(): XCTestRunner {
   }
 
   const native = fs.realpathSync(path.join(__dirname, '..', 'native'));
-  const key = xcodeBuildKey(native, { developerDir, version, macOS });
-  const build = {
+  const xcodeTool = (...args: string[]) => commandOutput(xcrun, ['--sdk', 'macosx', ...args], env);
+  let key: string;
+  try {
+    const toolchain = [env.TOOLCHAINS ?? ''];
+    for (const compiler of ['swiftc', 'clang']) {
+      const executable = fs.realpathSync(xcodeTool('--find', compiler));
+      toolchain.push(executable, commandOutput(executable, ['--version'], env));
+    }
+    const sdk = [
+      fs.realpathSync(xcodeTool('--show-sdk-path')),
+      xcodeTool('--show-sdk-build-version'),
+    ];
+    key = xcodeBuildKey(native, {
+      developerDir: env.DEVELOPER_DIR ?? '',
+      version,
+      macOS,
+      toolchain,
+      sdk,
+      destination,
+    });
+  } catch (cause) {
+    throw new Error('Could not identify the selected Xcode toolchain and macOS SDK.', { cause });
+  }
+
+  const build: XCTestBuild = {
     project: path.join(native, 'VoiceOverRunner.xcodeproj'),
     derivedData: path.join(cacheDirectory(), 'xcode', key),
-    developerDir,
+    env,
   };
 
   return (run, options) => runXCTest(build, run, options);
 }
 
-export function xcodeBuildKey(
-  native: string,
-  { developerDir, version, macOS }: { developerDir: string; version: string; macOS: string },
-): string {
-  const hash = createHash('sha256');
-  hash.update(JSON.stringify([native, developerDir, version, macOS, scheme, destination]));
-
-  const inputs = fs
-    .readdirSync(native, { recursive: true, encoding: 'utf8' })
-    .filter(
-      (file) =>
-        /\.(swift|pbxproj|xcscheme)$/.test(file) && !file.split(path.sep).includes('xcuserdata'),
-    )
-    .sort();
-
-  for (const file of inputs) {
-    const digest = createHash('sha256')
-      .update(fs.readFileSync(path.join(native, file)))
-      .digest('hex');
-    hash.update(JSON.stringify([file, digest]));
-  }
-
-  return hash.digest('hex');
+function commandOutput(executable: string, args: string[], env: NodeJS.ProcessEnv): string {
+  return execFileSync(executable, args, {
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
 }
 
 interface XCTestOptions {
@@ -118,80 +134,118 @@ export type XCTestRunner = (
 ) => Promise<void>;
 
 async function runXCTest(
-  build: { project: string; derivedData: string; developerDir: string },
+  build: XCTestBuild,
   run: ReturnType<typeof createDesktopRun>,
   options: XCTestOptions,
 ) {
   options.signal?.throwIfAborted();
-  const transport = await listenForRunner({ connected: run.connect, receive: run.receive });
-
-  try {
-    await launchXCTest(build, run, options, transport);
-  } finally {
-    transport.close();
-    fs.rmSync(run.file('session.json'), { force: true });
-  }
-}
-
-async function launchXCTest(
-  build: { project: string; derivedData: string; developerDir: string },
-  run: ReturnType<typeof createDesktopRun>,
-  { signal, sessionDeadline, webKitTitleMarker }: XCTestOptions,
-  transport: Awaited<ReturnType<typeof listenForRunner>>,
-) {
-  signal?.throwIfAborted();
-  fs.mkdirSync(build.derivedData, { mode: 0o700, recursive: true });
-
-  const bootstrapPath = run.file('session.json');
-  const bootstrap: XCTestBootstrap = {
-    version: 4,
-    endpoint: transport.endpoint,
-    credential: transport.credential,
-    webKitTitleMarker,
-  };
-
-  fs.writeFileSync(bootstrapPath, JSON.stringify(bootstrap), { mode: 0o600 });
-
-  const log = fs.openSync(run.file('xcodebuild.log'), 'w', 0o600);
-  let child: ChildProcess;
-
-  try {
-    run.recordXCTest('starting');
-    child = spawn(
-      xcodebuild,
+  const timeoutOptions = [
+    '-test-timeouts-enabled',
+    'YES',
+    '-default-test-execution-time-allowance',
+    '360',
+    '-maximum-test-execution-time-allowance',
+    '360',
+  ];
+  const xctestrun = await ensureXCTestProducts(build.derivedData, async () => {
+    const [code, exitSignal] = await runXcodeProcess(
+      run,
+      'xcodebuild-build.log',
+      build.env,
+      options,
       [
-        'test',
+        'build-for-testing',
         '-quiet',
         '-project',
         build.project,
         '-scheme',
         scheme,
-        '-only-testing:VoiceOverRunnerUITests/VoiceOverRunnerUITests/testWebKitVoiceOver',
+        '-configuration',
+        configuration,
+        '-sdk',
+        'macosx',
         '-destination',
         destination,
         '-parallel-testing-enabled',
         'NO',
         '-derivedDataPath',
         build.derivedData,
+        ...timeoutOptions,
+      ],
+    );
+    if (code !== 0)
+      throw new Error(
+        `Xcode could not build the VoiceOver runner (${exitSignal ?? `exit ${code}`}).`,
+      );
+  });
+
+  options.signal?.throwIfAborted();
+  const transport = await listenForRunner({ connected: run.connect, receive: run.receive });
+  const bootstrapPath = run.file('session.json');
+
+  try {
+    const bootstrap: XCTestBootstrap = {
+      version: 4,
+      endpoint: transport.endpoint,
+      credential: transport.credential,
+      webKitTitleMarker: options.webKitTitleMarker,
+    };
+    fs.writeFileSync(bootstrapPath, JSON.stringify(bootstrap), { mode: 0o600 });
+
+    const [code, exitSignal] = await runXcodeProcess(
+      run,
+      'xcodebuild.log',
+      { ...build.env, TEST_RUNNER_ACCESSLINT_VOICEOVER_BOOTSTRAP: bootstrapPath },
+      options,
+      [
+        'test-without-building',
+        '-quiet',
+        '-xctestrun',
+        xctestrun,
+        '-only-testing:VoiceOverRunnerUITests/VoiceOverRunnerUITests/testWebKitVoiceOver',
+        '-destination',
+        destination,
+        '-parallel-testing-enabled',
+        'NO',
         '-resultBundlePath',
         run.file('VoiceOver.xcresult'),
-        '-test-timeouts-enabled',
-        'YES',
-        '-default-test-execution-time-allowance',
-        '360',
-        '-maximum-test-execution-time-allowance',
-        '360',
+        ...timeoutOptions,
       ],
-      {
-        detached: true,
-        env: {
-          ...process.env,
-          DEVELOPER_DIR: build.developerDir,
-          TEST_RUNNER_ACCESSLINT_VOICEOVER_BOOTSTRAP: bootstrapPath,
-        },
-        stdio: ['ignore', log, log],
-      },
+      transport.cancel,
     );
+
+    const transportError = transport.error();
+    if (transportError) throw transportError;
+
+    if (code !== 0) {
+      if (run.hasEvent('enable-failed')) {
+        throw new Error(
+          'LaunchServices could not start macOS VoiceOver in this graphical session.',
+        );
+      }
+      throw new Error(`XCTest failed (${exitSignal ?? `exit ${code}`}).`);
+    }
+  } finally {
+    transport.close();
+    fs.rmSync(bootstrapPath, { force: true });
+  }
+}
+
+async function runXcodeProcess(
+  run: ReturnType<typeof createDesktopRun>,
+  logName: string,
+  env: NodeJS.ProcessEnv,
+  { signal, sessionDeadline }: XCTestOptions,
+  args: string[],
+  cancelRunner?: () => void,
+) {
+  signal?.throwIfAborted();
+  const log = fs.openSync(run.file(logName), 'w', 0o600);
+  let child: ChildProcess;
+
+  try {
+    run.recordXCTest('starting');
+    child = spawn(xcodebuild, args, { detached: true, env, stdio: ['ignore', log, log] });
   } finally {
     fs.closeSync(log);
   }
@@ -220,13 +274,13 @@ async function launchXCTest(
     cancellation = error;
 
     try {
-      transport.cancel();
+      cancelRunner?.();
     } catch (cause) {
       cancellation.message += '\nCould not notify XCTest of cancellation: ' + errorMessage(cause);
     }
 
-    terminate = setTimeout(() => signalGroup('SIGTERM'), 30_000);
-    kill = setTimeout(() => signalGroup('SIGKILL'), 35_000);
+    terminate = setTimeout(() => signalGroup('SIGTERM'), cancelRunner ? 30_000 : 0);
+    kill = setTimeout(() => signalGroup('SIGKILL'), cancelRunner ? 35_000 : 5_000);
   }
 
   const abort = () => cancel(new Error(errorMessage(signal?.reason), { cause: signal?.reason }));
@@ -244,20 +298,12 @@ async function launchXCTest(
     } catch (error) {
       cancel(new Error('Could not record the XCTest process.', { cause: error }));
     }
-    const [code, exitSignal] = await exited;
+    const result = await exited;
     run.recordXCTest(null);
 
     if (cancellation) throw cancellation;
-    const transportError = transport.error();
-    if (transportError) throw transportError;
-    if (code !== 0) {
-      if (run.hasEvent('enable-failed')) {
-        throw new Error(
-          'LaunchServices could not start macOS VoiceOver in this graphical session.',
-        );
-      }
-      throw new Error('XCTest failed (' + (exitSignal || 'exit ' + code) + ').');
-    }
+
+    return result;
   } finally {
     clearTimeout(timeout);
     clearTimeout(terminate);

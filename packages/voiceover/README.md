@@ -15,7 +15,7 @@ Capture rejects when speech is absent or restoration cannot be verified. Errors 
 
 The SDK opens the system VoiceOver app in the background when VoiceOver starts off. XCTest reads speech and navigates the verified target window, and the SDK restores VoiceOver to its initial enabled state during cleanup.
 
-Xcode builds and ad-hoc signs the XCTest runner locally. The package reuses Xcode’s incremental build products under `~/Library/Caches/com.accesslint.voiceover/xcode` for the same installed runner, native source, and Xcode toolchain. Each run gets separate control files, logs, and an Xcode result bundle.
+Xcode builds and ad-hoc signs the XCTest runner locally on the first run for a given set of native sources, Xcode installation, toolchain, SDK, and destination. The SDK stores the completed runner and `.xctestrun` under `~/Library/Caches/com.accesslint.voiceover/xcode` and runs later sessions with `xcodebuild test-without-building`. An incomplete or changed cache entry is rebuilt. Each session still gets its own control files, logs, and Xcode result bundle.
 
 Install `@accesslint/voiceover-cli` for the `voiceover` executable.
 
