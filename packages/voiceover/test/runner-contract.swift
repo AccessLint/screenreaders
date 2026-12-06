@@ -13,6 +13,11 @@ struct RunnerContractTest {
         let json: String
     }
 
+    struct Frames: Encodable {
+        let replies: [String: RunnerResponse]
+        let ownership: RunnerEvent
+    }
+
     static func main() throws {
         let fixtureFile = URL(fileURLWithPath: CommandLine.arguments[1])
         let decoder = JSONDecoder()
@@ -47,6 +52,9 @@ struct RunnerContractTest {
                 sequence: 5, dispatch: .notSent, reason: "Target closed"),
         ]
 
-        print(String(decoding: try encoder.encode(replies), as: UTF8.self))
+        let frames = Frames(
+            replies: replies.mapValues { RunnerResponse(reply: $0) },
+            ownership: RunnerEvent(event: "voiceover-owned", initiallyEnabled: false, session: 3))
+        print(String(decoding: try encoder.encode(frames), as: UTF8.self))
     }
 }

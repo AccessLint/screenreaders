@@ -63,7 +63,9 @@ The SDK temporarily marks the page title, brings the single WebKit app to the fo
 
 The SDK starts a per-run WebSocket on an ephemeral IPv4 loopback port. Its versioned `session.json` provides the endpoint and a one-time upgrade credential to the signed XCTest runner. Only the SDK writes files in the session directory. It records launch intent and cleanup evidence in the desktop lock before acknowledging the runner's ownership changes. A persistent advisory guard serializes acquisition, release, and recovery.
 
-`src/runner-socket.ts` and `native/RunnerSocket.swift` implement the transport. The TypeScript and Swift protocol files define the wire messages, and `src/webkit-attachment.ts` owns the title handshake and Playwright page checks.
+`src/runner-socket.ts` and `native/RunnerSocket.swift` implement the transport. The Zod definitions in `src/runner-protocol.ts` validate incoming messages and generate [the wire schema](schema/runner.schema.json). Use `#/$defs/hostToRunner` or `#/$defs/runnerToHost` for one socket direction and `#/$defs/bootstrap` for the startup file. Swift uses its Foundation codecs, and the contract tests check both implementations against the shared fixtures. After changing the protocol, regenerate the schema with `bun run --filter @accesslint/voiceover schema:generate`. Use JSON Schema-compatible constraints and keep the shared fixtures focused on startup, ownership, and the command and reply path.
+
+`src/webkit-attachment.ts` owns the title handshake and Playwright page checks.
 
 Run these commands from the repository root with Bun 1.4.5.
 

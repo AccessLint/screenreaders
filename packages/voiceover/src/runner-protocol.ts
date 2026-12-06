@@ -1,92 +1,76 @@
-import { isPid } from './desktop-lock';
+import * as z from 'zod';
 
-export interface XCTestBootstrap {
-  version: 4;
-  endpoint: string;
-  credential: string;
-  webKitTitleMarker: string;
-}
+const sequence = z.int().positive();
+const operation = z.enum(['read', 'forward', 'backward', 'in', 'out']);
 
-export type XCTestReply =
-  | { sequence: number; dispatch: 'sent'; speech?: string; reason?: never }
-  | { sequence: number; dispatch: 'sent' | 'not-sent' | 'unknown'; reason: string; speech?: never };
+const pidEvent = z.enum(['runner-started', 'target-matched']);
+const ownershipEvent = z.literal('voiceover-owned');
+const statusEvent = z.enum(['voiceover-settled', 'enable-failed', 'restored', 'ready']);
+const runnerEvent = z.union([pidEvent, ownershipEvent, statusEvent]);
 
-export const runnerEvents = [
-  'runner-started',
-  'target-matched',
-  'voiceover-owned',
-  'voiceover-settled',
-  'enable-failed',
-  'restored',
-  'ready',
-] as const;
+export const bootstrapSchema = z.object({
+  version: z.literal(4),
+  endpoint: z.string().regex(/^ws:\/\/127\.0\.0\.1:[0-9]+\/$/),
+  credential: z.string(),
+  webKitTitleMarker: z.string().min(1),
+});
 
-export type RunnerEvent = (typeof runnerEvents)[number];
-export type RunnerOperation = 'read' | 'forward' | 'backward' | 'in' | 'out';
-type PIDEvent = 'runner-started' | 'target-matched';
-type OwnershipEvent = 'voiceover-owned';
-export type RunnerMessage =
-  | { kind: 'event'; event: PIDEvent; pid: number }
-  | { kind: 'event'; event: OwnershipEvent; initiallyEnabled: boolean; session?: number }
-  | { kind: 'event'; event: Exclude<RunnerEvent, PIDEvent | OwnershipEvent> }
-  | { kind: 'reply'; reply: XCTestReply };
+export const hostToRunnerSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('ack'), event: runnerEvent }),
+  z.object({ kind: z.literal('command'), sequence, operation }),
+  z.object({ kind: z.enum(['heartbeat', 'cancel']) }),
+]);
 
-export type RunnerRequest =
-  | { kind: 'ack'; event: RunnerEvent }
-  | { kind: 'command'; sequence: number; operation: RunnerOperation }
-  | { kind: 'heartbeat' | 'cancel' };
+const replySchema = z.xor([
+  z.object({
+    sequence,
+    dispatch: z.literal('sent'),
+    speech: z.string().optional(),
+    reason: z.never().optional(),
+  }),
+  z.object({
+    sequence,
+    dispatch: z.enum(['sent', 'not-sent', 'unknown']),
+    reason: z.string(),
+    speech: z.never().optional(),
+  }),
+]);
+
+const eventMessage = z.object({ kind: z.literal('event') });
+
+export const runnerToHostSchema = z.discriminatedUnion('kind', [
+  z.discriminatedUnion('event', [
+    eventMessage.extend({ event: pidEvent, pid: z.int32().positive() }),
+    eventMessage.extend({
+      event: ownershipEvent,
+      initiallyEnabled: z.boolean(),
+      session: z.int().optional(),
+    }),
+    eventMessage.extend({ event: statusEvent }),
+  ]),
+  z.object({ kind: z.literal('reply'), reply: replySchema }),
+]);
+
+export type XCTestBootstrap = z.infer<typeof bootstrapSchema>;
+export type XCTestReply = z.infer<typeof replySchema>;
+export type RunnerEvent = z.infer<typeof runnerEvent>;
+export type RunnerOperation = z.infer<typeof operation>;
+export type RunnerMessage = z.infer<typeof runnerToHostSchema>;
+export type RunnerRequest = z.infer<typeof hostToRunnerSchema>;
 
 export function decodeRunnerMessage(json: string): RunnerMessage {
   const value: unknown = JSON.parse(json);
-  if (value && typeof value === 'object' && 'kind' in value) {
-    if (value.kind === 'event' && 'event' in value) {
-      const event = value.event as RunnerEvent;
-      if (event === 'runner-started' || event === 'target-matched') {
-        if ('pid' in value && isPid(value.pid)) return { kind: 'event', event, pid: value.pid };
-      } else if (event === 'voiceover-owned') {
-        const session = 'session' in value ? value.session : undefined;
-        if (
-          'initiallyEnabled' in value &&
-          typeof value.initiallyEnabled === 'boolean' &&
-          (session === undefined || (typeof session === 'number' && Number.isSafeInteger(session)))
-        ) {
-          return { kind: 'event', event, initiallyEnabled: value.initiallyEnabled, session };
-        }
-      } else if (runnerEvents.includes(event)) {
-        return { kind: 'event', event };
-      }
-    }
-    if (value.kind === 'reply' && 'reply' in value) {
-      return { kind: 'reply', reply: validateReply(value.reply) };
-    }
+  const result = runnerToHostSchema.safeParse(value);
+  if (result.success) return result.data;
+
+  if (
+    value &&
+    typeof value === 'object' &&
+    'kind' in value &&
+    value.kind === 'reply' &&
+    'reply' in value
+  ) {
+    throw new Error('XCTest returned a malformed VoiceOver reply.');
   }
   throw new Error('XCTest returned a malformed VoiceOver runner message.');
-}
-
-function validateReply(value: unknown): XCTestReply {
-  if (value && typeof value === 'object' && 'sequence' in value && 'dispatch' in value) {
-    const { sequence, dispatch } = value;
-    const speech = 'speech' in value ? value.speech : undefined;
-    const reason = 'reason' in value ? value.reason : undefined;
-
-    if (typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence > 0) {
-      if (
-        reason === undefined &&
-        dispatch === 'sent' &&
-        (speech === undefined || typeof speech === 'string')
-      ) {
-        return { sequence, dispatch, speech };
-      }
-
-      if (
-        typeof reason === 'string' &&
-        speech === undefined &&
-        (dispatch === 'sent' || dispatch === 'not-sent' || dispatch === 'unknown')
-      ) {
-        return { sequence, dispatch, reason };
-      }
-    }
-  }
-
-  throw new Error('XCTest returned a malformed VoiceOver reply.');
 }

@@ -3,7 +3,7 @@
   {"kind": "bootstrap", "label": "WebKit attachment", "valid": true, "json": "{\"version\":4,\"endpoint\":\"ws://127.0.0.1:41234/\",\"credential\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"webKitTitleMarker\":\"test marker\"}"},
   {"kind": "bootstrap", "label": "empty page marker", "valid": false, "json": "{\"version\":4,\"endpoint\":\"ws://127.0.0.1:41234/\",\"credential\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"webKitTitleMarker\":\"\"}"},
   {"kind": "bootstrap", "label": "unknown version", "valid": false, "json": "{\"version\":3,\"endpoint\":\"ws://127.0.0.1:41234/\",\"credential\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"webKitTitleMarker\":\"test marker\"}"},
-  {"kind": "command", "label": "read", "valid": true, "json": "{\"sequence\":1,\"operation\":\"read\"}"},
+  {"kind": "command", "label": "read with an extra field", "valid": true, "json": "{\"sequence\":1,\"operation\":\"read\",\"future\":true}"},
   {"kind": "command", "label": "unsupported operation", "valid": false, "json": "{\"sequence\":1,\"operation\":\"future\"}"},
   {"kind": "reply", "label": "speech", "valid": true, "json": "{\"sequence\":1,\"dispatch\":\"sent\",\"speech\":\"Heading\"}"},
   {"kind": "reply", "label": "silence", "valid": true, "json": "{\"sequence\":2,\"dispatch\":\"sent\"}"},
