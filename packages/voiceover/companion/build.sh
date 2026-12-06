@@ -41,10 +41,13 @@ fi
 
 (
     cd "$repo"
-    npm pack --silent --workspace @accesslint/voiceover --workspace @accesslint/voiceover-mcp \
-        --pack-destination "$staging" > /dev/null
+    npm pack --silent --workspace @accesslint/voiceover --pack-destination "$staging" > /dev/null
+    bun run --filter @accesslint/voiceover-mcp build >&2
 )
 npm install --prefix "$contents/Resources" --ignore-scripts --no-audit --no-fund "$staging"/*.tgz > /dev/null
+cp "$repo/packages/voiceover-mcp/lib/voiceover-mcp.cjs" "$contents/Resources/"
+cp "$repo/packages/voiceover-mcp/LICENSE" "$contents/Resources/voiceover-mcp.LICENSE"
+cp "$repo/packages/voiceover-mcp/THIRD-PARTY-NOTICES.txt" "$contents/Resources/"
 /usr/bin/codesign --force --sign - "$contents/MacOS/voiceover-mcp"
 /usr/bin/codesign --force --sign - "$bundle"
 /usr/bin/ditto "$bundle" "$output"

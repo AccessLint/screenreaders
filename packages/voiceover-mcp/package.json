@@ -1,7 +1,8 @@
 {
   "name": "@accesslint/voiceover-mcp",
   "version": "0.1.0",
-  "description": "Local MCP server for testing with macOS VoiceOver",
+  "private": true,
+  "description": "MCP server bundled with VoiceOver Companion",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -12,14 +13,9 @@
   "engines": {
     "node": ">=22"
   },
-  "bin": {
-    "accesslint-voiceover-mcp": "lib/voiceover-mcp.cjs"
-  },
-  "files": ["lib/voiceover-mcp.cjs", "THIRD-PARTY-NOTICES.txt"],
   "scripts": {
     "build": "esbuild src/voiceover-mcp.ts --bundle --platform=node --target=node22 --format=cjs --external:@accesslint/voiceover --minify --line-limit=120 --outfile=lib/voiceover-mcp.cjs",
     "check": "tsc --noEmit",
-    "prepack": "bun run build",
     "test": "bun run build && tsx --test test/*.test.ts"
   },
   "dependencies": {

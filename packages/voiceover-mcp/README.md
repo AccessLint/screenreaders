@@ -1,36 +1,12 @@
-# AccessLint VoiceOver MCP
+# VoiceOver Companion MCP
 
-`@accesslint/voiceover-mcp` runs the VoiceOver SDK over standard input and output. Use Node.js 22 or later on a logged-in Apple silicon Mac with macOS 27 and Xcode 27 or later. URL targets also require Safari WebDriver. [SDK requirements](../voiceover/README.md#requirements)
+VoiceOver Companion provides MCP tools over standard input and output. Sessions require the app running on a logged-in Apple silicon Mac with macOS 27 or later. Use Node.js 22 or later and Xcode 27 or later. URL targets also require Safari WebDriver. [SDK requirements](../voiceover/README.md#requirements)
 
-## Build from a checkout
+## Connect to VoiceOver Companion
 
-Run these commands from the root of a `screenreaders` checkout with the repository’s version of Bun.
+In the app, choose **Settings… → Copy Codex Setup** and run the copied command on the test Mac. For another stdio MCP client, use the app's `Contents/MacOS/voiceover-mcp` executable as the server command.
 
-```sh
-bun install --frozen-lockfile --ignore-scripts
-bun run --filter @accesslint/voiceover build
-bun run --filter @accesslint/voiceover-mcp build
-```
-
-Run the registration command for your client from that same directory. The command saves absolute paths so you can use the server from other projects.
-
-### Claude Code
-
-```sh
-claude mcp add --transport stdio --scope user voiceover -- \
-  "$(command -v node)" "$PWD/packages/voiceover-mcp/lib/voiceover-mcp.cjs"
-```
-
-Open Claude Code in the project you want to test. Run `/mcp` to check that `voiceover` is connected. The user scope makes the server available across your projects. [Claude Code MCP setup](https://code.claude.com/docs/en/mcp#option-3-add-a-local-stdio-server)
-
-### Codex
-
-```sh
-codex mcp add voiceover -- \
-  "$(command -v node)" "$PWD/packages/voiceover-mcp/lib/voiceover-mcp.cjs"
-```
-
-Run `codex mcp list` to confirm registration, then open a new local Codex session and use `/mcp` to check the connection. Codex desktop and the IDE extension share the configuration on the same host. If the first session times out while Xcode builds the runner, set `tool_timeout_sec = 180` under `[mcp_servers.voiceover]` in `~/.codex/config.toml` and retry. [Codex MCP setup](https://developers.openai.com/codex/mcp)
+When the client first opens a session, choose **Allow MCP Access** in the menu bar. [Bundled MCP setup](../voiceover/README.md#connect-the-bundled-mcp-server)
 
 ## Run a VoiceOver session
 
@@ -49,17 +25,16 @@ Safari WebDriver can intercept desktop input sent to its automation windows. For
 
 ## Permissions
 
-Native reads and moves use XCTest. The AppleScript actions and observations use the MCP host’s Accessibility and Automation grants. Call `voiceover_status` with `checkPermissions: true` for a read-only check. If macOS permits Automation but phrase or cursor sampling fails, check **VoiceOver Utility → General → Allow VoiceOver to be controlled with AppleScript**. [macOS Accessibility access](https://support.apple.com/guide/mac-help/mh43185/mac) · [Automation access](https://support.apple.com/guide/mac-help/mchl108e1718/mac) · [VoiceOver scripting settings](https://support.apple.com/guide/voiceover/cpvougen/mac)
+Native reads and moves use XCTest. The companion’s AppleScript actions and observations require macOS Accessibility and Automation grants. Call `voiceover_status` with `checkPermissions: true` for a read-only check. If macOS permits Automation but phrase or cursor sampling fails, check **VoiceOver Utility → General → Allow VoiceOver to be controlled with AppleScript**. [macOS Accessibility access](https://support.apple.com/guide/mac-help/mh43185/mac) · [Automation access](https://support.apple.com/guide/mac-help/mchl108e1718/mac) · [VoiceOver scripting settings](https://support.apple.com/guide/voiceover/cpvougen/mac)
 
-## Develop and package
+## Develop and build
 
 Run from the repository root after installing dependencies.
 
 ```sh
 bun run test:voiceover
 bun run --filter @accesslint/voiceover-mcp check
+bash packages/voiceover/companion/build.sh
 ```
 
-`npm pack --workspace @accesslint/voiceover --workspace @accesslint/voiceover-mcp` builds the npm tarballs for both packages.
-
-Set `ACCESSLINT_VOICEOVER_TEST_EXECUTABLE` to the installed executable path to test the packaged server over stdio.
+With the app closed, set `ACCESSLINT_VOICEOVER_TEST_EXECUTABLE` to its `Contents/MacOS/voiceover-mcp` path to run the stdio smoke test through the launcher.

@@ -19,7 +19,10 @@ async function connect(t: TestContext) {
   const command = installedExecutable ?? process.execPath;
   const args = installedExecutable
     ? []
-    : [fileURLToPath(new URL('../lib/voiceover-mcp.cjs', import.meta.url))];
+    : [
+        fileURLToPath(new URL('../lib/voiceover-mcp.cjs', import.meta.url)),
+        fileURLToPath(new URL('./VoiceOver Companion.app', import.meta.url)),
+      ];
   const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
   const lines = createInterface({ input: child.stdout });
   const pending = new Map<number, ReturnType<typeof Promise.withResolvers<RpcResponse>>>();
@@ -134,22 +137,9 @@ test('stdio MCP supports initialization, tool discovery, and a read-only status 
   assert.deepEqual(interrupt.content, []);
 
   const result = await request('tools/call', { name: 'voiceover_status', arguments: {} });
-  assert.ok(result.structuredContent && typeof result.structuredContent === 'object');
-  assert.ok('platform' in result.structuredContent);
-  assert.equal(result.structuredContent.platform, process.platform);
-  if (process.platform === 'darwin') {
-    assert.ok('voiceOverRunning' in result.structuredContent);
-    assert.equal(typeof result.structuredContent.voiceOverRunning, 'boolean');
-
-    const reply = await request('tools/call', {
-      name: 'voiceover_status',
-      arguments: { checkPermissions: true },
-    });
-    const status = reply.structuredContent as Record<string, unknown>;
-    assert.equal(status.voiceOverRunning, result.structuredContent.voiceOverRunning);
-    assert.equal(status.permissionCheckError, undefined);
-    assert.ok(status.permissions && typeof status.permissions === 'object');
-    assert.ok('accessibilityTrusted' in status.permissions);
-    assert.equal(typeof status.permissions.accessibilityTrusted, 'boolean');
-  }
+  const status = result.structuredContent;
+  assert.ok(status && typeof status === 'object');
+  assert.ok('platform' in status && 'outcome' in status);
+  assert.equal(status.platform, process.platform);
+  assert.equal(status.outcome, 'blocked');
 });

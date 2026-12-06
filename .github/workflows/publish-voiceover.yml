@@ -1,16 +1,6 @@
-name: Publish VoiceOver
+name: Publish VoiceOver SDK
 
-on:
-  workflow_dispatch:
-    inputs:
-      package:
-        description: Package to publish
-        type: choice
-        required: true
-        default: sdk
-        options:
-          - sdk
-          - mcp
+on: workflow_dispatch
 
 permissions:
   contents: read
@@ -33,20 +23,11 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
-      - name: Verify the MCP's SDK dependency is published
-        if: inputs.package == 'mcp'
-        run: |
-          sdk_version=$(node -p 'require("./packages/voiceover-mcp/package.json").dependencies["@accesslint/voiceover"]')
-          npm view "@accesslint/voiceover@$sdk_version" version
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run lint:ts
       - run: bun run --filter @accesslint/voiceover schema:check
       - run: bun run test:voiceover
       - run: bun run --filter @accesslint/voiceover-mcp check
       - name: Stage SDK on npm with provenance
-        if: inputs.package == 'sdk'
         working-directory: packages/voiceover
         run: npm stage publish . --access public --provenance
-      - name: Publish MCP to npm with provenance
-        if: inputs.package == 'mcp'
-        run: npm publish --workspace @accesslint/voiceover-mcp --access public --provenance

@@ -49,9 +49,6 @@
     "packages/voiceover-mcp": {
       "name": "@accesslint/voiceover-mcp",
       "version": "0.1.0",
-      "bin": {
-        "accesslint-voiceover-mcp": "lib/voiceover-mcp.cjs",
-      },
       "dependencies": {
         "@accesslint/voiceover": "1.0.0",
       },

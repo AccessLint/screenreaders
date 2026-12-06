@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+import { isAbsolute } from 'node:path';
 import { openVoiceOver } from '@accesslint/voiceover';
 import {
   getVoiceOverPermissions,
@@ -16,16 +16,15 @@ import {
   result,
 } from './voiceover-sessions.ts';
 
-const bundleArgument = process.argv.indexOf('--companion', 2);
-const bundled = bundleArgument !== -1;
+const appBundle = process.argv[2];
+if (!appBundle || !isAbsolute(appBundle)) {
+  console.error('Start the MCP using the launcher inside VoiceOver Companion.');
+  process.exit(1);
+}
+
 let pairing: Awaited<ReturnType<typeof pairVoiceOverCompanion>> | undefined;
 const sessions = createVoiceOverSessions(async (target, options) => {
-  if (bundled && (!pairing || pairing.signal.aborted)) {
-    const appBundle = process.argv[bundleArgument + 1];
-    if (!appBundle) {
-      throw new Error('Start the bundled MCP using the launcher inside the VoiceOver companion.');
-    }
-
+  if (!pairing || pairing.signal.aborted) {
     pairing = await pairVoiceOverCompanion(appBundle, options);
     process.env.ACCESSLINT_VOICEOVER_COMPANION = pairing.configuration;
   }
@@ -36,8 +35,8 @@ const sessions = createVoiceOverSessions(async (target, options) => {
 const stdio = serveStdio(() => {
   const server = new McpServer(
     {
-      name: bundled ? 'voiceover_companion' : 'voiceover-testing',
-      ...(bundled && { title: 'VoiceOver Companion' }),
+      name: 'voiceover_companion',
+      title: 'VoiceOver Companion',
       version: manifest.version,
     },
     {
@@ -60,15 +59,7 @@ const stdio = serveStdio(() => {
     },
     async ({ checkPermissions }, { mcpReq: { signal } }) => {
       const platform = process.platform;
-      if (platform !== 'darwin') {
-        return result({
-          outcome: 'blocked',
-          platform,
-          message: 'Use an interactive macOS desktop.',
-        });
-      }
-
-      if (bundled && (!pairing || pairing.signal.aborted)) {
+      if (!pairing || pairing.signal.aborted) {
         return result({
           outcome: 'blocked',
           platform,

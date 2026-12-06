@@ -23,12 +23,11 @@ else {
     fail("VoiceOver Companion could not find its configured Node runtime.")
 }
 
-let server = resources.appending(
-    path: "node_modules/@accesslint/voiceover-mcp/lib/voiceover-mcp.cjs")
+let server = resources.appending(path: "voiceover-mcp.cjs")
 guard FileManager.default.isReadableFile(atPath: server.path) else {
     fail("VoiceOver Companion is missing its bundled MCP server.")
 }
 
-var arguments = [node, server.path, "--companion", bundleURL.path].map { strdup($0) } + [nil]
+var arguments = [node, server.path, bundleURL.path].map { strdup($0) } + [nil]
 execv(node, &arguments)
 fail("VoiceOver Companion could not launch its MCP server.")
