@@ -1,6 +1,25 @@
-import { Given, When, Then, World, setWorldConstructor, IWorldOptions, BeforeAll, Before, After, AfterAll, setDefaultTimeout } from "@cucumber/cucumber";
-import { BrowserContext, expect, Page, PlaywrightTestOptions, webkit, WebKitBrowser } from '@playwright/test';
-import { startInteracting, VoiceOver } from "@accesslint/voiceover";
+import {
+  Given,
+  When,
+  Then,
+  World,
+  setWorldConstructor,
+  type IWorldOptions,
+  BeforeAll,
+  Before,
+  After,
+  AfterAll,
+  setDefaultTimeout,
+} from '@cucumber/cucumber';
+import {
+  type BrowserContext,
+  expect,
+  type Page,
+  type PlaywrightTestOptions,
+  webkit,
+  type WebKitBrowser,
+} from '@playwright/test';
+import { startInteracting, VoiceOver } from '@accesslint/voiceover';
 
 interface ICustomWorld extends World {
   page?: Page;
@@ -32,20 +51,22 @@ Before(async function (this: ICustomWorld) {
   await this.page.waitForTimeout(1000);
   await voiceOver.rotor({ menu: 'Window Spots', find: 'content' });
   await voiceOver.execute(startInteracting);
-})
+});
 
 After(async function (this: ICustomWorld) {
-  await this.page?.close()
-  await this.context?.close()
+  await this.page?.close();
+  await this.context?.close();
   await voiceOver.quit();
-})
+});
 
 AfterAll(async function (this: ICustomWorld) {
-  await browser.close(); 
-})
+  await browser.close();
+});
 
 Given('I visit TodoMVC examples', async function (this: ICustomWorld) {
-  await this.page!.goto("https://demo.playwright.dev/todomvc");
+  if (!this.page) throw new Error('The TodoMVC scenario has no Playwright page.');
+
+  await this.page.goto('https://demo.playwright.dev/todomvc');
 });
 
 When('I fill in {string} with {string}', async (field: string, text: string) => {
@@ -53,10 +74,9 @@ When('I fill in {string} with {string}', async (field: string, text: string) => 
   await voiceOver.keyStrokes({ text, submit: true });
 });
 
-When("I submit a todo item {string}", async (text: string) => {
-});
+When('I submit a todo item {string}', async (_text: string) => {});
 
-Then("I see the todo item {string}", async (text: string) => {
+Then('I see the todo item {string}', async (text: string) => {
   const todo = await voiceOver.advance({ target: { text }, steps: 10 });
   expect(todo).toMatch(text);
 });

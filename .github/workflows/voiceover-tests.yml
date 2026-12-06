@@ -57,9 +57,11 @@ jobs:
           export npm_config_cache="$RUNNER_TEMP/voiceover-npm-cache"
           core=$(find . -maxdepth 1 -name 'accesslint-voiceover-[0-9]*.tgz')
           cli=$(find . -maxdepth 1 -name 'accesslint-voiceover-cli-[0-9]*.tgz')
-          usage=$(npx --offline --yes --package "$core" --package "$cli" -- voiceover --help)
-          test "$usage" = 'Usage: voiceover open <url>'
-          if npx --offline --yes --package "$core" --package "$cli" -- voiceover open example.com 2> error.log; then
+          usage=$(npx --yes --package "$core" --package "$cli" -- voiceover --help)
+          test "$usage" = 'Usage: voiceover open <url>
+                 voiceover lock status
+                 voiceover lock recover <run-id>'
+          if npx --yes --package "$core" --package "$cli" -- voiceover open example.com 2> error.log; then
             echo "voiceover accepted a relative URL."
             exit 1
           fi
@@ -71,8 +73,8 @@ jobs:
           cp -R "$GITHUB_WORKSPACE/tests/voiceover-packages/." consumer/
           cd consumer
           printf '{"private":true,"type":"module"}\n' > package.json
-          npm install --ignore-scripts --no-audit --no-fund --no-package-lock ../*.tgz
+          npm install --ignore-scripts --no-audit --no-fund --no-package-lock ../*.tgz @types/node@22
           "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --project tsconfig.json
-          node --test core.test.mjs
-          npx --offline playwright test playwright/ --workers=1
+          node --test core.test.mjs playwright-session.test.mjs
+          npx --offline playwright test playwright/fixture.spec.ts --workers=1
           npx --offline vitest run vitest/ --maxWorkers=1

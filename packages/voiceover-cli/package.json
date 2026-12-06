@@ -1,7 +1,7 @@
 {
   "name": "@accesslint/voiceover-cli",
   "version": "1.0.0",
-  "description": "Command-line tool for capturing VoiceOver speech from Safari",
+  "description": "Command-line tool for capturing VoiceOver speech from headed WebKit",
   "license": "MIT",
   "repository": "https://github.com/AccessLint/screenreaders",
   "files": ["lib/voiceover.js"],

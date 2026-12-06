@@ -11,4 +11,4 @@ test('announces the page heading', { timeout: 300_000 }, async ({ captureVoiceOv
 });
 ```
 
-Run VoiceOver tests serially on a logged-in Mac with `vitest run --maxWorkers=1`. The fixture opens its own Safari session and needs Safari closed before it starts. The native capture requirements are documented in the [VoiceOver package](https://github.com/AccessLint/screenreaders/tree/main/packages/voiceover).
+Run VoiceOver tests serially on a logged-in Mac with `vitest run --maxWorkers=1`. The fixture opens and closes its own headed Playwright WebKit window. The native capture requirements are documented in the [VoiceOver package](https://github.com/AccessLint/screenreaders/tree/main/packages/voiceover).

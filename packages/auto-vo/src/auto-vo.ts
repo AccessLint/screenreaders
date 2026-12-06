@@ -9,12 +9,7 @@ export interface Options {
   target?: string;
 }
 
-export async function run({
-  url,
-  quiet,
-  limit = 10,
-  until,
-}: Options): Promise<void> {
+export async function run({ url, quiet, limit = 10, until }: Options): Promise<void> {
   const voiceOver = new VoiceOver({ log: !quiet, stepDelayMs: 1000 });
   await voiceOver.launch();
   const browser = await webkit.launch({ headless: false });
@@ -22,9 +17,9 @@ export async function run({
   try {
     const page = await browser.newPage();
 
-    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(1000);
-    await voiceOver.rotor({ menu: "Window Spots", find: "content" });
+    await voiceOver.rotor({ menu: 'Window Spots', find: 'content' });
     await voiceOver.execute(startInteracting);
     await voiceOver.advance({
       target: { text: until },
@@ -36,4 +31,4 @@ export async function run({
     await voiceOver.quit();
     await browser.close();
   }
-};
+}

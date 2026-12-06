@@ -14,9 +14,14 @@ export const test = base.extend<{ captureVoiceOver: typeof captureVoiceOver }>({
         const capture = captureVoiceOver(url, {
           signal: signal ? AbortSignal.any([testSignal, signal]) : testSignal,
         });
+
         pending.add(capture);
-        const settled = () => { pending.delete(capture); };
+
+        const settled = () => {
+          pending.delete(capture);
+        };
         void capture.then(settled, settled);
+
         return capture;
       });
     } finally {

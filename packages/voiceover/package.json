@@ -2,7 +2,7 @@
   "name": "@accesslint/voiceover",
   "author": "Cameron Cundiff",
   "version": "1.0.0",
-  "description": "Capture VoiceOver speech from Safari on macOS",
+  "description": "Capture VoiceOver speech from headed WebKit on macOS",
   "files": [
     "lib/*.js",
     "lib/*.d.ts",
@@ -36,6 +36,11 @@
     "test": "bun test"
   },
   "devDependencies": {
-    "@types/node": "^22"
+    "@types/node": "^22",
+    "@types/ws": "8.18.2"
+  },
+  "dependencies": {
+    "playwright": "1.65.2",
+    "ws": "8.23.1"
   }
 }

@@ -1,0 +1,24 @@
+import AppKit
+import Security
+
+struct DesktopSnapshot: Encodable {
+    let session: SecuritySessionId
+    let voiceOverEnabled: Bool
+    let voiceOverRunning: Bool
+}
+
+var session: SecuritySessionId = 0
+var attributes: SessionAttributeBits = []
+guard SessionGetInfo(callerSecuritySession, &session, &attributes) == errSecSuccess,
+    (attributes.rawValue & 0x10) != 0
+else {
+    fputs("A logged-in graphical session is required to check macOS VoiceOver.\n", stderr)
+    exit(1)
+}
+
+let snapshot = DesktopSnapshot(
+    session: session, voiceOverEnabled: NSWorkspace.shared.isVoiceOverEnabled,
+    voiceOverRunning: !NSRunningApplication.runningApplications(
+        withBundleIdentifier: "com.apple.VoiceOver"
+    ).isEmpty)
+print(String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self))
