@@ -221,7 +221,7 @@ private final class DesktopTarget {
 
         let browser = XCUIApplication(url: bundleURL)
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
-            _ = app.activate(options: [.activateAllWindows])
+            _ = app.activate()
             let activationDeadline = ContinuousClock.now + .seconds(5)
             while NSWorkspace.shared.frontmostApplication?.processIdentifier
                 != app.processIdentifier
@@ -235,32 +235,43 @@ private final class DesktopTarget {
             }
         }
 
-        XCTAssertTrue(
-            browser.webViews.firstMatch.waitForExistence(timeout: 25),
-            "Safari did not expose a web view.")
-
-        let target = try DesktopTarget(
-            running: app, bundleIdentifier: bundleIdentifier, application: browser,
-            requiresWebView: true)
-        let window = target.window
-        let matchDeadline = ContinuousClock.now + .seconds(10)
+        let window = browser.windows.firstMatch
         let webView = window.webViews.firstMatch
+        let pid = app.processIdentifier
+        let matchDeadline = ContinuousClock.now + .seconds(25)
 
-        while true {
-            try target.check(socket: socket)
-            if window.title.contains(titleMarker) || window.label.contains(titleMarker)
-                || webView.title.contains(titleMarker)
-                || webView.label.contains(titleMarker)
-            {
-                try target.check(socket: socket)
-                return target
+        // Match the WebDriver marker inside the foreground window while Safari settles.
+        // An app-wide WebView query can wait on an unrelated Safari window before this check.
+        while ContinuousClock.now < matchDeadline {
+            try socket.checkSession()
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                throw RunnerError.focusLost()
             }
-            guard ContinuousClock.now < matchDeadline else {
-                throw RunnerError.timeout(
-                    "The foreground Safari window did not expose the marked page title.")
+
+            if let windowID = targetWindowID(for: pid), window.exists {
+                try socket.checkSession()
+                let matched =
+                    window.title.contains(titleMarker) || window.label.contains(titleMarker)
+                    || (webView.exists
+                        && (webView.title.contains(titleMarker)
+                            || webView.label.contains(titleMarker)))
+                try socket.checkSession()
+
+                if matched, window.webViews.count == 1, targetWindowID(for: pid) == windowID {
+                    let target = DesktopTarget(
+                        pid: pid, bundleIdentifier: bundleIdentifier, app: browser,
+                        windowID: windowID, window: window, requiresWebView: true)
+                    try socket.checkSession()
+                    try target.checkFocus()
+                    return target
+                }
             }
+
             try await Task.sleep(for: .milliseconds(100))
         }
+
+        throw RunnerError.timeout(
+            "Safari did not expose the marked page in a foreground window with one web view.")
     }
 
     func check(socket: RunnerSocket) throws {
