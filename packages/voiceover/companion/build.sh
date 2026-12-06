@@ -27,6 +27,7 @@ bundle="$staging/$app_name"
 contents="$bundle/Contents"
 mkdir -p "$contents/Resources" "$contents/MacOS"
 cp "$source_dir/Info.plist" "$contents/Info.plist"
+cp "$source_dir/AccessLintMenuBar.svg" "$contents/Resources/"
 /usr/bin/plutil -insert AccessLintNode -string "$node_path" "$contents/Info.plist"
 swift_flags=(-target arm64-apple-macos27 -framework AppKit)
 if [[ "${ACCESSLINT_VOICEOVER_SMOKE_BUILD:-}" == 1 ]]; then

@@ -17,8 +17,8 @@
 From this repository, run `bash packages/voiceover/companion/build.sh` on the test Mac. The script
 builds a local `VoiceOver Companion.app` under `tmp/voiceover-companion` using the selected Xcode and
 your installed Node. Set `ACCESSLINT_VOICEOVER_NODE` to an absolute Node executable path to choose a
-different installation. Open the generated app and choose **Copy SDK Access** from the
-**VoiceOver Companion** menu bar item. Paste the copied `export` into the shell that launches your tests.
+different installation. Open the generated app, click the AccessLint logo in the menu bar, and
+choose **Copy SDK Access**. Paste the copied `export` into the shell that launches your tests.
 
 The grant works for 30 minutes. **Stop Session** closes the current session and returns VoiceOver
 to its starting state. **Revoke Local Access** ends the grants and stops active automation. Keep the
@@ -33,8 +33,8 @@ unverified cleanup.
 
 ### Connect the bundled MCP server
 
-Open the companion app and choose **Copy Codex MCP Setup Command** from the **VoiceOver Companion**
-menu. Run the copied command on the test Mac. For another stdio MCP client, use the app's
+Open the companion app, click the AccessLint logo in the menu bar, and choose **Copy Codex MCP
+Setup Command**. Run the copied command on the test Mac. For another stdio MCP client, use the app's
 `Contents/MacOS/voiceover-mcp` executable as the server command.
 
 When the client first calls `voiceover_session_open`, choose **Allow MCP Connection** in the app

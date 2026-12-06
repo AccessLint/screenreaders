@@ -32,8 +32,15 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem.button?.title = displayName
-        statusItem.button?.setAccessibilityLabel(displayName)
+        if let url = Bundle.main.url(forResource: "AccessLintMenuBar", withExtension: "svg"),
+            let logo = NSImage(contentsOf: url)
+        {
+            logo.isTemplate = true
+            statusItem.button?.image = logo
+            statusItem.button?.imagePosition = .imageLeading
+        }
+        updateMenuBarButton()
+
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
@@ -112,6 +119,19 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func updateMenuBarButton() {
+        guard let button = statusItem.button else { return }
+        let pending = approval != nil
+        let label = pending ? "\(displayName), MCP approval requested" : displayName
+        if button.image == nil {
+            button.title = pending ? "\(displayName) • MCP request" : displayName
+        } else {
+            button.title = pending ? "MCP request" : ""
+        }
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+    }
+
     private func update(_ event: WorkerEvent) {
         if let text = event.status {
             status.title = text
@@ -125,12 +145,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             approval = request.isEmpty ? nil : request
             allow.isHidden = approval == nil
             decline.isHidden = approval == nil
-            statusItem.button?.title =
-                approval == nil ? displayName : "\(displayName) • MCP request"
-            statusItem.button?.setAccessibilityLabel(
-                approval == nil
-                    ? displayName
-                    : "\(displayName), MCP approval requested")
+            updateMenuBarButton()
         }
 
         if let active = event.accessActive {
@@ -187,6 +202,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func workerExited() {
         updates.fileHandleForReading.readabilityHandler = nil
+        approval = nil
+        updateMenuBarButton()
         access.isEnabled = false
         allow.isHidden = true
         decline.isHidden = true
