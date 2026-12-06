@@ -21,7 +21,12 @@ final class VoiceOverRunnerUITests: XCTestCase {
             .targetMatched(pid: target.pid), onCancellation: .stopWaiting)
 
         try target.check(socket: socket)
-        let voiceOver = VoiceOverSession()
+        let identifierResource = try XCTUnwrap(
+            Bundle(for: Self.self).url(
+                forResource: "VoiceOverBundleIdentifier", withExtension: "plist"))
+        let voiceOverBundleIdentifier = try PropertyListDecoder().decode(
+            String.self, from: Data(contentsOf: identifierResource))
+        let voiceOver = VoiceOverSession(bundleIdentifier: voiceOverBundleIdentifier)
         try await socket.sendAwaitingAcknowledgement(
             voiceOver.ownershipEvent, onCancellation: .stopWaiting)
         // XCTest runs teardown blocks in reverse order, so the socket is open during restoration.
@@ -32,7 +37,10 @@ final class VoiceOverRunnerUITests: XCTestCase {
         try await voiceOver.start(in: target, socket: socket)
         try target.check(socket: socket)
         try await socket.send(RunnerEvent.ready)
-        try await runCommands(in: target, voiceOver: voiceOver.service, socket: socket)
+        let cursor = VoiceOverCursor(
+            browserPID: target.pid, voiceOverBundleIdentifier: voiceOverBundleIdentifier)
+        try await runCommands(
+            in: target, voiceOver: voiceOver.service, cursor: cursor, socket: socket)
     }
 
     private func loadBootstrap() throws -> RunnerBootstrap {
@@ -44,7 +52,8 @@ final class VoiceOverRunnerUITests: XCTestCase {
 
     @MainActor
     private func runCommands(
-        in target: WebKitTarget, voiceOver: XCUIVoiceOverService, socket: RunnerSocket
+        in target: WebKitTarget, voiceOver: XCUIVoiceOverService, cursor: VoiceOverCursor?,
+        socket: RunnerSocket
     ) async throws {
         var nextSequence = 1
 
@@ -68,12 +77,15 @@ final class VoiceOverRunnerUITests: XCTestCase {
                 }
             var dispatch: RunnerReply.Dispatch = .notSent
             let text: String?
+            let cursorProgress: RunnerReply.CursorProgress?
 
             do {
                 try target.check(socket: socket)
                 dispatch = .unknown
                 text = try speech(from: operation)
                 dispatch = .sent
+                let observation = cursor?.observe(in: target.cursorWindowBounds(), speech: text)
+                cursorProgress = command.operation == .read ? nil : (observation ?? .unknown)
                 try target.check(socket: socket)
             } catch {
                 let reply = RunnerReply(
@@ -84,7 +96,9 @@ final class VoiceOverRunnerUITests: XCTestCase {
             }
 
             try await socket.send(
-                RunnerResponse(reply: RunnerReply(sequence: nextSequence, speech: text)))
+                RunnerResponse(
+                    reply: RunnerReply(
+                        sequence: nextSequence, speech: text, cursorProgress: cursorProgress)))
             nextSequence += 1
         }
     }
@@ -190,6 +204,18 @@ private struct WebKitTarget {
         }
     }
 
+    func cursorWindowBounds() -> CGRect? {
+        guard isForeground,
+            let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID)
+                as? [[String: Any]],
+            let window = windows.first,
+            window[kCGWindowOwnerPID as String] as? pid_t == pid,
+            let bounds = window[kCGWindowBounds as String] as? NSDictionary
+        else { return nil }
+
+        return CGRect(dictionaryRepresentation: bounds)
+    }
+
     func activate(socket: RunnerSocket) throws {
         try check(socket: socket)
         browser.activate()
@@ -235,13 +261,15 @@ private final class VoiceOverSession {
 
     private let workspace = NSWorkspace.shared
     let service = XCUIDevice.shared.voiceOverService
+    private let bundleIdentifier: String
     private let initiallyEnabled: Bool
     private let existingProcesses: Set<pid_t>
     private var launch = Launch.notRequested
 
-    init() {
+    init(bundleIdentifier: String) {
+        self.bundleIdentifier = bundleIdentifier
         initiallyEnabled = workspace.isVoiceOverEnabled
-        existingProcesses = Self.runningVoiceOverProcesses()
+        existingProcesses = Self.runningVoiceOverProcesses(bundleIdentifier: bundleIdentifier)
     }
 
     var ownershipEvent: RunnerEvent {
@@ -287,7 +315,7 @@ private final class VoiceOverSession {
         if launch.wasRequested {
             // Give the attached window focus in VoiceOver after startup.
             try target.activate(socket: socket)
-            try await waitForWelcomeAnnouncementToClear(in: target, socket: socket)
+            try await waitForStartupSpeech(in: target, socket: socket)
         }
     }
 
@@ -309,7 +337,8 @@ private final class VoiceOverSession {
                 disableRequested = true
             } else if workspaceEnabled == initiallyEnabled, serviceEnabled == initiallyEnabled,
                 !launch.wasRequested
-                    || Self.runningVoiceOverProcesses().isSubset(of: existingProcesses)
+                    || Self.runningVoiceOverProcesses(bundleIdentifier: bundleIdentifier).isSubset(
+                        of: existingProcesses)
             {
                 if case .pending = launch {
                     throw RunnerError.timeout("The macOS VoiceOver launch request did not settle.")
@@ -359,26 +388,20 @@ private final class VoiceOverSession {
         }
     }
 
-    private func waitForWelcomeAnnouncementToClear(
-        in target: WebKitTarget, socket: RunnerSocket
-    ) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+    private func waitForStartupSpeech(in target: WebKitTarget, socket: RunnerSocket) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(3)
 
-        while ContinuousClock.now < deadline {
-            try target.check(socket: socket)
-            let text = try? service.currentSpeech().utterance
-            try target.check(socket: socket)
-            if let text, !text.hasPrefix("Welcome to macOS") { return }
-
-            try await Task.sleep(for: .milliseconds(250))
+        while clock.now < deadline {
+            try socket.checkSession()
+            try target.checkForeground()
+            try await clock.sleep(until: min(deadline, clock.now + .milliseconds(100)))
         }
     }
 
-    private static func runningVoiceOverProcesses() -> Set<pid_t> {
+    private static func runningVoiceOverProcesses(bundleIdentifier: String) -> Set<pid_t> {
         Set(
-            NSRunningApplication.runningApplications(
-                withBundleIdentifier: "com.apple.VoiceOver"
-            )
-            .map(\.processIdentifier))
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+                .map(\.processIdentifier))
     }
 }

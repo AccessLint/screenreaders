@@ -16,9 +16,14 @@ else {
     exit(1)
 }
 
+let identifierResource = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().appendingPathComponent("VoiceOverBundleIdentifier.plist")
+let voiceOverBundleIdentifier = try PropertyListDecoder().decode(
+    String.self, from: Data(contentsOf: identifierResource))
+
 let snapshot = DesktopSnapshot(
     session: session, voiceOverEnabled: NSWorkspace.shared.isVoiceOverEnabled,
     voiceOverRunning: !NSRunningApplication.runningApplications(
-        withBundleIdentifier: "com.apple.VoiceOver"
+        withBundleIdentifier: voiceOverBundleIdentifier
     ).isEmpty)
 print(String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self))

@@ -10,12 +10,13 @@ import {
   hasErrorCode,
   type DesktopLease,
 } from './desktop-lock';
-import type {
-  RunnerEvent,
-  RunnerMessage,
-  RunnerRequest,
-  XCTestBootstrap,
-  XCTestReply,
+import {
+  bootstrapVersion,
+  type RunnerEvent,
+  type RunnerMessage,
+  type RunnerRequest,
+  type XCTestBootstrap,
+  type XCTestReply,
 } from './runner-protocol';
 import { listenForRunner } from './runner-socket';
 import {
@@ -190,7 +191,7 @@ async function runXCTest(
 
   try {
     const bootstrap: XCTestBootstrap = {
-      version: 4,
+      version: bootstrapVersion,
       endpoint: transport.endpoint,
       credential: transport.credential,
       webKitTitleMarker: options.webKitTitleMarker,
@@ -207,7 +208,6 @@ async function runXCTest(
         '-quiet',
         '-xctestrun',
         xctestrun,
-        '-only-testing:VoiceOverRunnerUITests/VoiceOverRunnerUITests/testWebKitVoiceOver',
         '-destination',
         destination,
         '-parallel-testing-enabled',

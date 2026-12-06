@@ -116,7 +116,6 @@ function attachSession(page: PlaywrightWebKitPage, signal?: AbortSignal) {
   return startSession(url, acquireDesktopLock(), launch, createWebKitTarget({ page }), signal);
 }
 
-// The runner boundary also lets tests exercise the session protocol without a graphical session.
 export async function startSession(
   url: string,
   lock: DesktopLease,

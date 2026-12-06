@@ -3,14 +3,14 @@
   <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
     <BuildActionEntries>
       <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="YES">
-        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A00000000000000000000011" BuildableName="VoiceOverRunnerUITests.xctest" BlueprintName="VoiceOverRunnerUITests" ReferencedContainer="container:VoiceOverRunner.xcodeproj"/>
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A00000000000000000000011" BuildableName="AccessLint Test Runner.xctest" BlueprintName="AccessLint Test Runner" ReferencedContainer="container:VoiceOverRunner.xcodeproj"/>
       </BuildActionEntry>
     </BuildActionEntries>
   </BuildAction>
   <TestAction buildConfiguration="Debug">
     <Testables>
       <TestableReference skipped="NO">
-        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A00000000000000000000011" BuildableName="VoiceOverRunnerUITests.xctest" BlueprintName="VoiceOverRunnerUITests" ReferencedContainer="container:VoiceOverRunner.xcodeproj"/>
+        <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A00000000000000000000011" BuildableName="AccessLint Test Runner.xctest" BlueprintName="AccessLint Test Runner" ReferencedContainer="container:VoiceOverRunner.xcodeproj"/>
       </TestableReference>
     </Testables>
   </TestAction>

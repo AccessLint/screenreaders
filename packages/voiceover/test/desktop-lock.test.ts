@@ -27,6 +27,28 @@ async function exitedPid() {
   return child.pid;
 }
 
+test.each([
+  ['missing', undefined],
+  ['malformed', '{'],
+  ['incomplete', '{"version":1}'],
+])('reports cleanup-unverified when the desktop record is %s', (_description, contents) => {
+  const { cache, directory } = fixture();
+
+  try {
+    fs.mkdirSync(directory);
+    fs.writeFileSync(path.join(directory, 'pid'), String(process.pid));
+    fs.writeFileSync(path.join(directory, 'session'), path.join(cache, 'run-old'));
+    if (contents !== undefined) fs.writeFileSync(path.join(directory, 'state.json'), contents);
+
+    expect(inspectDesktopLock(cache)).toEqual({
+      state: 'cleanup-unverified',
+      detail: 'The lock has no complete cleanup record.',
+    });
+  } finally {
+    fs.rmSync(cache, { recursive: true, force: true });
+  }
+});
+
 test.skipIf(process.platform !== 'darwin')(
   'keeps the live writer and a successor protected',
   async () => {

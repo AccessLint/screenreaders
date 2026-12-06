@@ -3,13 +3,8 @@ import type { VoiceOverCommand, VoiceOverSession } from '../src';
 import { captureTranscript } from '../src/voiceover';
 
 test('captures a transcript by entering the WebKit window and web area', async () => {
-  const utterances = [
-    'Fixture window',
-    'web area',
-    'First heading',
-    'Second heading',
-    'end of main',
-  ];
+  const endMarker = 'Cobalt Meridian fixture complete';
+  const utterances = ['Fixture window', 'web area', 'First heading', 'Second heading', endMarker];
   const commands: VoiceOverCommand[] = [];
   const session: Pick<VoiceOverSession, 'url' | 'run'> = {
     url: 'https://example.com/',
@@ -25,10 +20,10 @@ test('captures a transcript by entering the WebKit window and web area', async (
     },
   };
 
-  expect(await captureTranscript(session)).toEqual({
+  expect(await captureTranscript(session, { endMarker })).toEqual({
     url: session.url,
     utterances,
-    voiceOverRestored: true,
+    stopReason: 'marker-reached',
   });
   expect(commands).toEqual([
     { kind: 'read' },

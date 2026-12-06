@@ -6,17 +6,19 @@ export const scheme = 'VoiceOverRunner';
 export const configuration = 'Debug';
 export const destination = 'platform=macOS,arch=arm64';
 
-const testTarget = 'VoiceOverRunnerUITests';
-const runner = `${testTarget}-Runner`;
+const testProduct = 'AccessLint Test';
+const testBundle = 'AccessLint Test Runner.xctest';
+const runner = `${testProduct}-Runner`;
 const runnerContents = `Build/Products/${configuration}/${runner}.app/Contents`;
-const testContents = `${runnerContents}/PlugIns/${testTarget}.xctest/Contents`;
+const testContents = `${runnerContents}/PlugIns/${testBundle}/Contents`;
 const completeFile = 'complete.json';
 const productFiles = [
   `${runnerContents}/Info.plist`,
   `${runnerContents}/MacOS/${runner}`,
   `${runnerContents}/_CodeSignature/CodeResources`,
   `${testContents}/Info.plist`,
-  `${testContents}/MacOS/${testTarget}`,
+  `${testContents}/MacOS/${testProduct}`,
+  `${testContents}/Resources/VoiceOverBundleIdentifier.plist`,
   `${testContents}/_CodeSignature/CodeResources`,
 ];
 
@@ -59,9 +61,10 @@ function artifacts(derivedData: string) {
   const manifests = fs
     .readdirSync(productDirectory)
     .filter((file) => file.startsWith(`${scheme}_`) && path.extname(file) === '.xctestrun');
-  if (manifests.length !== 1) return;
+  const [manifest] = manifests;
+  if (manifest === undefined || manifests.length !== 1) return;
 
-  const xctestrun = path.join('Build', 'Products', manifests[0]);
+  const xctestrun = path.join('Build', 'Products', manifest);
   const fingerprint = createHash('sha256');
 
   for (const file of [xctestrun, ...productFiles]) {

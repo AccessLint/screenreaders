@@ -4,6 +4,7 @@
     "module": "NodeNext",
     "types": ["node"],
     "strict": true,
+    "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "declaration": true
   }

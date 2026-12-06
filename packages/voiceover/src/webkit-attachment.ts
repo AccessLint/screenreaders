@@ -158,7 +158,13 @@ function createWebKitAttachment(page: PlaywrightWebKitPage) {
 
       marking = page.evaluate(({ marker, key }) => {
         const property = Symbol.for(key);
-        if (Reflect.get(document, property)?.marker === document.title) {
+        const saved: unknown = Reflect.get(document, property);
+        if (
+          saved &&
+          typeof saved === 'object' &&
+          'marker' in saved &&
+          saved.marker === document.title
+        ) {
           throw new Error('A previous VoiceOver attachment still has a temporary page title.');
         }
         Object.defineProperty(document, property, {
@@ -179,10 +185,23 @@ function createWebKitAttachment(page: PlaywrightWebKitPage) {
         .then(() =>
           page.evaluate(({ marker, key }) => {
             const property = Symbol.for(key);
-            const saved = Reflect.get(document, property);
-            if (saved?.marker !== marker) return false;
+            const saved: unknown = Reflect.get(document, property);
+            if (
+              !saved ||
+              typeof saved !== 'object' ||
+              !('marker' in saved) ||
+              saved.marker !== marker
+            ) {
+              return false;
+            }
             Reflect.deleteProperty(document, property);
-            if (document.title !== marker) return false;
+            if (
+              document.title !== marker ||
+              !('originalTitle' in saved) ||
+              typeof saved.originalTitle !== 'string'
+            ) {
+              return false;
+            }
 
             document.title = saved.originalTitle;
 

@@ -2,21 +2,39 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as z from 'zod';
+
 import type { RunnerMessage } from './runner-protocol';
 
-type VoiceOverState =
-  | { state: 'untouched' | 'restored' }
-  | { state: 'pending' | 'settled'; initiallyEnabled: boolean; session?: number };
+const desktopLockName = 'desktop.lock';
+const desktopRecordName = 'state.json';
+const pidSchema = z.int32().positive();
 
-export interface DesktopRecord {
-  version: 1;
-  runId: string;
-  ownerPid: number;
-  xcodebuild: 'starting' | number | null;
-  runnerPid?: number;
-  browser: 'untouched' | 'playwright-owned' | 'pending' | 'closed' | number;
-  voiceover: VoiceOverState;
-}
+const voiceOverStateSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.enum(['untouched', 'restored']) }),
+  z.object({
+    state: z.enum(['pending', 'settled']),
+    initiallyEnabled: z.boolean(),
+    session: z.int().optional(),
+  }),
+]);
+const desktopRecordSchema = z.object({
+  version: z.literal(1),
+  runId: z.string().regex(/^run-[A-Za-z0-9]+$/),
+  ownerPid: pidSchema,
+  xcodebuild: z.union([z.literal('starting'), pidSchema]).nullable(),
+  runnerPid: pidSchema.optional(),
+  browser: z.union([z.enum(['untouched', 'playwright-owned', 'pending', 'closed']), pidSchema]),
+  voiceover: voiceOverStateSchema,
+});
+const desktopSnapshotSchema = z.object({
+  session: z.int(),
+  voiceOverEnabled: z.boolean(),
+  voiceOverRunning: z.boolean(),
+});
+
+export type DesktopRecord = z.infer<typeof desktopRecordSchema>;
+type DesktopSnapshot = z.infer<typeof desktopSnapshotSchema>;
 
 export interface DesktopLease {
   directory: string;
@@ -31,24 +49,12 @@ export interface VoiceOverLockStatus {
   detail?: string;
 }
 
-interface DesktopSnapshot {
-  session: number;
-  voiceOverEnabled: boolean;
-  voiceOverRunning: boolean;
-}
-
-const runIdPattern = /^run-[A-Za-z0-9]+$/;
-
 export function cacheDirectory() {
   return path.join(os.homedir(), 'Library', 'Caches', 'com.accesslint.voiceover');
 }
 
 export function hasErrorCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
-}
-
-export function isPid(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 0x7fff_ffff;
 }
 
 export function processExists(pid: number): boolean {
@@ -82,7 +88,7 @@ function lockGuard(cache: string): () => void {
       stdio: ['ignore', 'ignore', 'pipe', fd],
       timeout: 5_000,
     });
-    if (locked.status === 75) throw busy(path.join(cache, 'desktop.lock'));
+    if (locked.status === 75) throw busy(path.join(cache, desktopLockName));
 
     if (locked.status !== 0) {
       throw new Error('Could not acquire the VoiceOver desktop guard.', { cause: locked.error });
@@ -97,7 +103,7 @@ function lockGuard(cache: string): () => void {
 
 export function acquireDesktopLock(cache = cacheDirectory()): DesktopLease {
   const release = lockGuard(cache);
-  const directory = path.join(cache, 'desktop.lock');
+  const directory = path.join(cache, desktopLockName);
 
   try {
     fs.mkdirSync(directory, { mode: 0o700 });
@@ -120,7 +126,7 @@ export function writeDesktopRecord(directory: string, record: DesktopRecord) {
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(temporary, path.join(directory, 'state.json'));
+    fs.renameSync(temporary, path.join(directory, desktopRecordName));
   } catch (error) {
     fs.rmSync(temporary, { force: true });
     throw error;
@@ -129,48 +135,14 @@ export function writeDesktopRecord(directory: string, record: DesktopRecord) {
 
 function readDesktopRecord(directory: string): DesktopRecord | undefined {
   try {
-    const record = JSON.parse(fs.readFileSync(path.join(directory, 'state.json'), 'utf8'));
-    const voiceover = record?.voiceover;
-    if (
-      record?.version === 1 &&
-      typeof record.runId === 'string' &&
-      runIdPattern.test(record.runId) &&
-      isPid(record.ownerPid) &&
-      (record.xcodebuild === null ||
-        record.xcodebuild === 'starting' ||
-        isPid(record.xcodebuild)) &&
-      (record.runnerPid === undefined || isPid(record.runnerPid)) &&
-      (['untouched', 'playwright-owned', 'pending', 'closed'].includes(record.browser) ||
-        isPid(record.browser)) &&
-      (voiceover?.state === 'untouched' ||
-        voiceover?.state === 'restored' ||
-        ((voiceover?.state === 'pending' || voiceover?.state === 'settled') &&
-          typeof voiceover.initiallyEnabled === 'boolean' &&
-          (voiceover.session === undefined || Number.isSafeInteger(voiceover.session))))
-    ) {
-      return record;
-    }
+    const json = fs.readFileSync(path.join(directory, desktopRecordName), 'utf8');
+    const value: unknown = JSON.parse(json);
+    const record = desktopRecordSchema.safeParse(value);
+
+    return record.success ? record.data : undefined;
   } catch (error) {
     if (!hasErrorCode(error, 'ENOENT') && !(error instanceof SyntaxError)) throw error;
   }
-}
-
-function readLegacyRecord(directory: string, cache: string) {
-  const read = (name: string) => {
-    try {
-      return fs.readFileSync(path.join(directory, name), 'utf8').trim();
-    } catch (error) {
-      if (!hasErrorCode(error, 'ENOENT')) throw error;
-    }
-  };
-  const pid = Number(read('pid'));
-  const session = read('session');
-  const runId = session && path.basename(session);
-
-  return {
-    ownerPid: isPid(pid) ? pid : undefined,
-    ...(runId && runIdPattern.test(runId) && { runId, diagnostics: path.join(cache, runId) }),
-  };
 }
 
 function cleanupIssue(record: DesktopRecord): string | undefined {
@@ -203,7 +175,7 @@ export function getVoiceOverLockStatus(): VoiceOverLockStatus {
 }
 
 export function inspectDesktopLock(cache: string): VoiceOverLockStatus {
-  const directory = path.join(cache, 'desktop.lock');
+  const directory = path.join(cache, desktopLockName);
   const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
   if (!entry) return { state: 'free' };
 
@@ -213,11 +185,7 @@ export function inspectDesktopLock(cache: string): VoiceOverLockStatus {
 
   const record = readDesktopRecord(directory);
   if (!record) {
-    const legacy = readLegacyRecord(directory, cache);
-    if (legacy.ownerPid && processExists(legacy.ownerPid)) return { ...legacy, state: 'active' };
-
     return {
-      ...legacy,
       state: 'cleanup-unverified',
       detail: 'The lock has no complete cleanup record.',
     };
@@ -245,7 +213,7 @@ export function inspectDesktopLock(cache: string): VoiceOverLockStatus {
 }
 
 function readDesktopSnapshot(): DesktopSnapshot {
-  const result = execFileSync(
+  const stdout = execFileSync(
     '/usr/bin/xcrun',
     ['swift', path.join(__dirname, '..', 'native', 'CheckDesktop.swift')],
     {
@@ -254,16 +222,13 @@ function readDesktopSnapshot(): DesktopSnapshot {
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
-  const snapshot = JSON.parse(result);
-  if (
-    !Number.isSafeInteger(snapshot?.session) ||
-    typeof snapshot.voiceOverEnabled !== 'boolean' ||
-    typeof snapshot.voiceOverRunning !== 'boolean'
-  ) {
+  const value: unknown = JSON.parse(stdout);
+  const snapshot = desktopSnapshotSchema.safeParse(value);
+  if (!snapshot.success) {
     throw new Error('Could not verify the current VoiceOver desktop state.');
   }
 
-  return snapshot;
+  return snapshot.data;
 }
 
 export function recoverVoiceOverLock(runId: string) {
@@ -275,7 +240,7 @@ export function recoverDesktopLock(
   runId: string,
   snapshot = readDesktopSnapshot,
 ): { state: 'recovered'; runId: string; archive: string } {
-  const directory = path.join(cache, 'desktop.lock');
+  const directory = path.join(cache, desktopLockName);
   const release = lockGuard(cache);
 
   try {

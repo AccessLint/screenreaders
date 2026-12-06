@@ -38,6 +38,10 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run --filter @accesslint/voiceover schema:check
+      - name: Type-check VoiceOver tests and scripts
+        run: |
+          node_modules/.bin/tsc --noEmit --project packages/voiceover/test/tsconfig.json
+          node_modules/.bin/tsc --noEmit --project packages/voiceover/scripts/tsconfig.json
       - run: bun run test:voiceover
       - name: Pack the VoiceOver packages
         run: |

@@ -1,6 +1,8 @@
 import Foundation
 
 struct RunnerBootstrap: Decodable {
+    private static let supportedVersion = 4
+
     private enum CodingKeys: String, CodingKey {
         case version, endpoint, credential, webKitTitleMarker
     }
@@ -11,7 +13,7 @@ struct RunnerBootstrap: Decodable {
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        guard try values.decode(Int.self, forKey: .version) == 4 else {
+        guard try values.decode(Int.self, forKey: .version) == Self.supportedVersion else {
             throw DecodingError.dataCorruptedError(
                 forKey: .version, in: values,
                 debugDescription: "Unsupported runner protocol version.")
@@ -55,16 +57,23 @@ struct RunnerReply: Encodable {
         case unknown
     }
 
+    // Evidence from successive samples. A repeated observation can still hide movement within a container.
+    enum CursorProgress: String, Encodable {
+        case changed, unchanged, unknown
+    }
+
     let sequence: Int
     let dispatch: Dispatch
     let speech: String?
     let reason: String?
+    let cursorProgress: CursorProgress?
 
-    init(sequence: Int, speech: String?) {
+    init(sequence: Int, speech: String?, cursorProgress: CursorProgress? = nil) {
         self.sequence = sequence
         dispatch = .sent
         self.speech = speech
         reason = nil
+        self.cursorProgress = cursorProgress
     }
 
     init(sequence: Int, dispatch: Dispatch, reason: String) {
@@ -72,6 +81,7 @@ struct RunnerReply: Encodable {
         self.dispatch = dispatch
         speech = nil
         self.reason = reason
+        cursorProgress = nil
     }
 }
 

@@ -11,6 +11,8 @@ console.log(utterances);
 
 `captureVoiceOver(url, { signal })` accepts an absolute HTTP or HTTPS string or `URL` without embedded credentials. The optional `AbortSignal` requests a stop and allows XCTest to finish cleanup. The function resolves to a `VoiceOverTranscript` with the normalized request URL, utterances, and `voiceOverRestored: true`. The SDK launches and closes WebKit for this capture. The transcript can include browser chrome and startup announcements. Automatic container navigation recognizes English VoiceOver announcements.
 
+Capture takes up to eight navigation steps and reports `stopReason: 'move-limit'` when it uses that budget. On a controlled page, give an accessible element a distinctive label and pass `{ endMarker: 'Your distinctive label' }`. Capture stops with `stopReason: 'marker-reached'` when an utterance contains that literal text, and includes the matching utterance in the transcript.
+
 Callers that handle SIGINT and SIGTERM can pass `handleProcessSignals: false` with their abort signal so Playwright leaves shutdown to the caller. The VoiceOver CLI uses this option to wait for desktop cleanup before exiting.
 
 Capture rejects when speech is absent or restoration cannot be verified. Errors from a started run include its diagnostic directory, which holds the Xcode log and any result bundle XCTest produced. Use `voiceover lock status` to inspect a retained lock, then `voiceover lock recover <run-id>` to verify cleanup and archive it. If Command Line Tools is selected, set `DEVELOPER_DIR` to the full Xcode installation's `Contents/Developer` directory.

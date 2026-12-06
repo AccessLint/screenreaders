@@ -3,30 +3,40 @@ import { openSession, useVoiceOver, type VoiceOverCommand, type VoiceOverSession
 export interface CaptureVoiceOverOptions {
   signal?: AbortSignal;
   handleProcessSignals?: boolean;
+  endMarker?: string;
 }
+
+const captureMoveLimit = 8;
 
 export interface VoiceOverTranscript {
   url: string;
   utterances: string[];
   voiceOverRestored: true;
+  stopReason: 'marker-reached' | 'move-limit';
 }
 
 export async function captureVoiceOver(
   input: string | URL,
-  { signal, handleProcessSignals }: CaptureVoiceOverOptions = {},
+  { signal, handleProcessSignals, endMarker }: CaptureVoiceOverOptions = {},
 ): Promise<VoiceOverTranscript> {
   const scope = await openSession(input, signal, handleProcessSignals);
+  const transcript = await useVoiceOver(
+    scope,
+    (session) => captureTranscript(session, { signal, endMarker }),
+    {
+      signal,
+      reportDiagnostics: true,
+    },
+  );
 
-  return useVoiceOver(scope, (session) => captureTranscript(session, signal), {
-    signal,
-    reportDiagnostics: true,
-  });
+  return { ...transcript, voiceOverRestored: true };
 }
 
 export async function captureTranscript(
   session: Pick<VoiceOverSession, 'run' | 'url'>,
-  signal?: AbortSignal,
-): Promise<VoiceOverTranscript> {
+  { signal, endMarker }: Pick<CaptureVoiceOverOptions, 'signal' | 'endMarker'> = {},
+): Promise<Omit<VoiceOverTranscript, 'voiceOverRestored'>> {
+  const marker = endMarker?.trim();
   const utterances: string[] = [];
   let commandId = 0;
 
@@ -45,18 +55,15 @@ export async function captureTranscript(
   let enteredWindow = false;
   let enteredWebContent = false;
 
-  for (let i = 0; i < 8; i++) {
-    const context = speech?.toLowerCase() ?? '';
-    if (context.includes('end of main') || context.includes('end of web content')) break;
+  const markerReached = () => Boolean(marker && speech?.includes(marker));
 
+  for (let move = 0; move < captureMoveLimit && !markerReached(); move++) {
+    const container = containerFromSpeech(speech);
     let direction: 'in' | 'forward' = 'forward';
-    if (!enteredWindow && context.includes(' window')) {
+    if (!enteredWindow && container === 'window') {
       enteredWindow = true;
       direction = 'in';
-    } else if (
-      !enteredWebContent &&
-      (context.includes('web content') || context.includes('web area'))
-    ) {
+    } else if (!enteredWebContent && container === 'web-content') {
       enteredWebContent = true;
       direction = 'in';
     }
@@ -67,5 +74,19 @@ export async function captureTranscript(
 
   if (!utterances.length) throw new Error('No speech was captured from macOS VoiceOver.');
 
-  return { url: session.url, utterances, voiceOverRestored: true };
+  return {
+    url: session.url,
+    utterances,
+    stopReason: markerReached() ? 'marker-reached' : 'move-limit',
+  };
+}
+
+function containerFromSpeech(speech: string | null): 'window' | 'web-content' | undefined {
+  const context = (speech ?? '').toLowerCase();
+  const lastSeparator = context.lastIndexOf(',');
+  const role = context.slice(lastSeparator + 1).trim();
+
+  if (/(^| )window$/.test(role)) return 'window';
+
+  if (/(^| )web (area|content)$/.test(role)) return 'web-content';
 }

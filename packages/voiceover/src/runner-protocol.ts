@@ -8,8 +8,10 @@ const ownershipEvent = z.literal('voiceover-owned');
 const statusEvent = z.enum(['voiceover-settled', 'enable-failed', 'restored', 'ready']);
 const runnerEvent = z.union([pidEvent, ownershipEvent, statusEvent]);
 
+export const bootstrapVersion = 4;
+
 export const bootstrapSchema = z.object({
-  version: z.literal(4),
+  version: z.literal(bootstrapVersion),
   endpoint: z.string().regex(/^ws:\/\/127\.0\.0\.1:[0-9]+\/$/),
   credential: z.string(),
   webKitTitleMarker: z.string().min(1),
