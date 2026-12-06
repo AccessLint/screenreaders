@@ -10,7 +10,7 @@ struct DesktopSnapshot: Encodable {
 var session: SecuritySessionId = 0
 var attributes: SessionAttributeBits = []
 guard SessionGetInfo(callerSecuritySession, &session, &attributes) == errSecSuccess,
-    (attributes.rawValue & 0x10) != 0
+    attributes.contains(.sessionHasGraphicAccess)
 else {
     fputs("A logged-in graphical session is required to check macOS VoiceOver.\n", stderr)
     exit(1)

@@ -30,7 +30,7 @@ struct RunnerContractTest {
 
             switch fixture.kind {
             case .bootstrap:
-                accepted = (try? RunnerBootstrap.decode(data)) != nil
+                accepted = (try? decoder.decode(RunnerBootstrap.self, from: data)) != nil
             case .command:
                 accepted = (try? decoder.decode(RunnerCommand.self, from: data)) != nil
             case .reply:
@@ -54,7 +54,7 @@ struct RunnerContractTest {
 
         let frames = Frames(
             replies: replies.mapValues { RunnerResponse(reply: $0) },
-            ownership: RunnerEvent(event: "voiceover-owned", initiallyEnabled: false, session: 3))
+            ownership: .voiceOverOwned(initiallyEnabled: false, session: 3))
         print(String(decoding: try encoder.encode(frames), as: UTF8.self))
     }
 }

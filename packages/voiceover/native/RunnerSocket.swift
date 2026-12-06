@@ -2,7 +2,33 @@ import Foundation
 import Network
 import Synchronization
 
+enum RunnerError: LocalizedError {
+    case cancelled
+    case connectionClosed
+    case missingHeartbeat
+    case timeout(String)
+    case invalidMessage(String)
+    case targetUnavailable(String)
+    case voiceOverUnavailable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .cancelled: "The VoiceOver session was cancelled."
+        case .connectionClosed: "The VoiceOver runner connection closed."
+        case .missingHeartbeat: "The VoiceOver host stopped sending heartbeats."
+        case .timeout(let message), .invalidMessage(let message),
+            .targetUnavailable(let message), .voiceOverUnavailable(let message):
+            message
+        }
+    }
+}
+
 final class RunnerSocket: Sendable {
+    enum CancellationPolicy {
+        case stopWaiting
+        case keepWaiting
+    }
+
     private struct Request: Decodable {
         enum Kind: String, Decodable {
             case ack, cancel, command, heartbeat
@@ -45,7 +71,7 @@ final class RunnerSocket: Sendable {
             case .failed(let failure), .waiting(let failure):
                 fail(failure)
             case .cancelled:
-                fail(error("The VoiceOver runner connection closed."))
+                fail(RunnerError.connectionClosed)
             default:
                 break
             }
@@ -53,14 +79,25 @@ final class RunnerSocket: Sendable {
         connection.start(queue: DispatchQueue(label: "com.accesslint.voiceover.socket"))
     }
 
-    var shouldStop: Bool {
-        state.withLock {
-            $0.cancelled || $0.failure != nil || ContinuousClock.now - $0.heartbeat >= .seconds(6)
+    var shouldStop: Bool { stopReason != nil }
+
+    private var stopReason: (any Error)? {
+        state.withLock { state in
+            if let failure = state.failure { return failure }
+            if state.cancelled { return RunnerError.cancelled }
+            if ContinuousClock.now - state.heartbeat >= .seconds(6) {
+                return RunnerError.missingHeartbeat
+            }
+            return nil
         }
     }
 
+    func checkSession() throws {
+        if let stopReason { throw stopReason }
+    }
+
     func waitUntilReady() async throws {
-        try await wait("The VoiceOver WebSocket did not connect.") { $0.ready }
+        try await wait(timeoutMessage: "The VoiceOver WebSocket did not connect.") { $0.ready }
     }
 
     func close() {
@@ -75,17 +112,15 @@ final class RunnerSocket: Sendable {
         }
     }
 
-    func report(
-        _ event: String, pid: pid_t? = nil, initiallyEnabled: Bool? = nil,
-        session: UInt32? = nil, waitForAcknowledgement: Bool = false, stopOnCancel: Bool = false
+    func sendAwaitingAcknowledgement(
+        _ event: RunnerEvent, onCancellation: CancellationPolicy
     ) async throws {
-        try await send(
-            RunnerEvent(
-                event: event, pid: pid, initiallyEnabled: initiallyEnabled, session: session))
-        if waitForAcknowledgement {
-            try await wait("The host did not acknowledge \(event).", stopOnCancel: stopOnCancel) {
-                $0.acknowledgements.remove(event) != nil
-            }
+        try await send(event)
+        try await wait(
+            timeoutMessage: "The host did not acknowledge \(event.name).",
+            onCancellation: onCancellation
+        ) {
+            $0.acknowledgements.remove(event.name) != nil
         }
     }
 
@@ -111,22 +146,23 @@ final class RunnerSocket: Sendable {
     }
 
     private func wait(
-        _ timeout: String, stopOnCancel: Bool = false, until: (inout State) -> Bool
+        timeoutMessage: String, onCancellation: CancellationPolicy = .keepWaiting,
+        until: (inout State) -> Bool
     ) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             let done = try state.withLock {
                 if let failure = $0.failure { throw failure }
                 if until(&$0) { return true }
-                if stopOnCancel && $0.cancelled {
-                    throw error("The VoiceOver session was cancelled.")
+                if onCancellation == .stopWaiting && $0.cancelled {
+                    throw RunnerError.cancelled
                 }
                 return false
             }
             if done { return }
             try await Task.sleep(for: .milliseconds(25))
         }
-        throw error(timeout)
+        throw RunnerError.timeout(timeoutMessage)
     }
 
     private func receive() {
@@ -140,7 +176,8 @@ final class RunnerSocket: Sendable {
                         as? NWProtocolWebSocket.Metadata,
                     metadata.opcode == .text
                 else {
-                    throw error("Expected a WebSocket text message from the VoiceOver host.")
+                    throw RunnerError.invalidMessage(
+                        "Expected a WebSocket text message from the VoiceOver host.")
                 }
 
                 let decoder = JSONDecoder()
@@ -149,14 +186,16 @@ final class RunnerSocket: Sendable {
                     switch request.kind {
                     case .ack:
                         guard let event = request.event else {
-                            throw error("Missing event in VoiceOver runner acknowledgement.")
+                            throw RunnerError.invalidMessage(
+                                "Missing event in VoiceOver runner acknowledgement.")
                         }
                         $0.acknowledgements.insert(event)
                     case .cancel:
                         $0.cancelled = true
                     case .command:
                         guard $0.command == nil else {
-                            throw error("Overlapping commands from the VoiceOver host.")
+                            throw RunnerError.invalidMessage(
+                                "Overlapping commands from the VoiceOver host.")
                         }
                         $0.command = try decoder.decode(RunnerCommand.self, from: data)
                     case .heartbeat:
@@ -174,8 +213,4 @@ final class RunnerSocket: Sendable {
     private func fail(_ failure: any Error) {
         state.withLock { $0.failure = $0.failure ?? failure }
     }
-}
-
-private func error(_ message: String) -> CocoaError {
-    CocoaError(.userCancelled, userInfo: [NSLocalizedDescriptionKey: message])
 }

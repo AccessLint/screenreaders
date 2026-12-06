@@ -4,11 +4,202 @@ import Security
 import XCTest
 
 final class VoiceOverRunnerUITests: XCTestCase {
-    private func testError(_ message: String) -> CocoaError {
-        CocoaError(.userCancelled, userInfo: [NSLocalizedDescriptionKey: message])
+    @MainActor
+    func testWebKitVoiceOver() async throws {
+        let bootstrap = try loadBootstrap()
+        let socket = RunnerSocket(bootstrap: bootstrap)
+        addTeardownBlock { socket.close() }
+        try await socket.waitUntilReady()
+        try await socket.sendAwaitingAcknowledgement(
+            .runnerStarted(pid: ProcessInfo.processInfo.processIdentifier),
+            onCancellation: .stopWaiting)
+
+        continueAfterFailure = false
+        let target = try await WebKitTarget.attach(
+            titleMarker: bootstrap.webKitTitleMarker, socket: socket)
+        try await socket.sendAwaitingAcknowledgement(
+            .targetMatched(pid: target.pid), onCancellation: .stopWaiting)
+
+        try target.check(socket: socket)
+        let voiceOver = VoiceOverSession()
+        try await socket.sendAwaitingAcknowledgement(
+            voiceOver.ownershipEvent, onCancellation: .stopWaiting)
+        // XCTest runs teardown blocks in reverse order, so the socket is open during restoration.
+        addTeardownBlock { @MainActor in
+            try await voiceOver.restore(socket: socket)
+        }
+
+        try await voiceOver.start(in: target, socket: socket)
+        try target.check(socket: socket)
+        try await socket.send(RunnerEvent.ready)
+        try await runCommands(in: target, voiceOver: voiceOver.service, socket: socket)
     }
 
-    private func soleWindowID(for pid: pid_t) -> CGWindowID? {
+    private func loadBootstrap() throws -> RunnerBootstrap {
+        let path = try XCTUnwrap(
+            ProcessInfo.processInfo.environment["ACCESSLINT_VOICEOVER_BOOTSTRAP"])
+        return try JSONDecoder().decode(
+            RunnerBootstrap.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+    }
+
+    @MainActor
+    private func runCommands(
+        in target: WebKitTarget, voiceOver: XCUIVoiceOverService, socket: RunnerSocket
+    ) async throws {
+        var nextSequence = 1
+
+        while !socket.shouldStop {
+            try target.checkForeground()
+            guard let command = socket.takeCommand() else {
+                try await Task.sleep(for: .milliseconds(50))
+                continue
+            }
+            guard command.sequence == nextSequence else {
+                throw RunnerError.invalidMessage("The VoiceOver command sequence was out of order.")
+            }
+
+            let operation: @MainActor () throws -> XCUIVoiceOverService.Output =
+                switch command.operation {
+                case .read: voiceOver.currentSpeech
+                case .forward: voiceOver.moveForward
+                case .backward: voiceOver.moveBackward
+                case .in: voiceOver.moveIn
+                case .out: voiceOver.moveOut
+                }
+            var dispatch: RunnerReply.Dispatch = .notSent
+            let text: String?
+
+            do {
+                try target.check(socket: socket)
+                dispatch = .unknown
+                text = try speech(from: operation)
+                dispatch = .sent
+                try target.check(socket: socket)
+            } catch {
+                let reply = RunnerReply(
+                    sequence: nextSequence, dispatch: dispatch,
+                    reason: error.localizedDescription)
+                try await socket.send(RunnerResponse(reply: reply))
+                throw error
+            }
+
+            try await socket.send(
+                RunnerResponse(reply: RunnerReply(sequence: nextSequence, speech: text)))
+            nextSequence += 1
+        }
+    }
+
+    @MainActor
+    private func speech(
+        from operation: @MainActor () throws -> XCUIVoiceOverService.Output
+    ) throws -> String? {
+        let utterance: String
+
+        do {
+            utterance = try operation().utterance
+        } catch let error as XCUIVoiceOverService.Error where error.code == .noSpeech {
+            return nil
+        }
+
+        let text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+}
+
+@MainActor
+private struct WebKitTarget {
+    let pid: pid_t
+    private let browser: XCUIApplication
+    private let windowID: CGWindowID
+    private let window: XCUIElement
+
+    static func attach(titleMarker: String, socket: RunnerSocket) async throws -> Self {
+        try socket.checkSession()
+
+        let applications = NSRunningApplication.runningApplications(
+            withBundleIdentifier: "org.webkit.Playwright")
+        guard applications.count == 1, let app = applications.first, let bundleURL = app.bundleURL
+        else {
+            throw RunnerError.targetUnavailable(
+                "Expected exactly one running headed Playwright WebKit app.")
+        }
+
+        let browser = XCUIApplication(url: bundleURL)
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
+            _ = app.activate(options: [.activateAllWindows])
+            let activationDeadline = ContinuousClock.now + .seconds(5)
+            while NSWorkspace.shared.frontmostApplication?.processIdentifier
+                != app.processIdentifier
+            {
+                try socket.checkSession()
+                guard ContinuousClock.now < activationDeadline else {
+                    throw RunnerError.timeout(
+                        "The Playwright WebKit app did not come to the foreground.")
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+
+        XCTAssertTrue(
+            browser.webViews.firstMatch.waitForExistence(timeout: 25),
+            "Playwright WebKit did not expose a web view.")
+
+        let windowID = try XCTUnwrap(
+            soleWindowID(for: app.processIdentifier),
+            "Expected a single visible Playwright WebKit window.")
+        let window = browser.windows.firstMatch
+        let target = Self(
+            pid: app.processIdentifier, browser: browser, windowID: windowID, window: window)
+        let matchDeadline = ContinuousClock.now + .seconds(10)
+        let webView = window.webViews.firstMatch
+
+        while true {
+            try target.check(socket: socket)
+            if window.title.contains(titleMarker) || window.label.contains(titleMarker)
+                || webView.title.contains(titleMarker)
+                || webView.label.contains(titleMarker)
+            {
+                try target.check(socket: socket)
+                return target
+            }
+            guard ContinuousClock.now < matchDeadline else {
+                throw RunnerError.timeout(
+                    "The foreground WebKit window did not expose the Playwright page title.")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    func check(socket: RunnerSocket) throws {
+        guard browser.windows.count == 1, window.webViews.count == 1 else {
+            throw RunnerError.targetUnavailable(
+                "Playwright WebKit no longer has a single window and web view.")
+        }
+
+        // Check the fast native identity after the XCTest queries, immediately before dispatch.
+        try socket.checkSession()
+        guard isForeground, Self.soleWindowID(for: pid) == windowID else {
+            throw RunnerError.targetUnavailable("The Playwright WebKit window left the foreground.")
+        }
+    }
+
+    func checkForeground() throws {
+        guard isForeground else {
+            throw RunnerError.targetUnavailable(
+                "The Playwright WebKit process left the foreground.")
+        }
+    }
+
+    func activate(socket: RunnerSocket) throws {
+        try check(socket: socket)
+        browser.activate()
+    }
+
+    private var isForeground: Bool {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
+    private static func soleWindowID(for pid: pid_t) -> CGWindowID? {
         let windows =
             CGWindowListCopyWindowInfo(
                 [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
@@ -23,304 +214,171 @@ final class VoiceOverRunnerUITests: XCTestCase {
 
             return window[kCGWindowNumber as String] as? CGWindowID
         }
-
         guard windowIDs?.count == 1 else { return nil }
 
         return windowIDs?.first
     }
+}
 
-    private func loadBootstrap() throws -> RunnerBootstrap {
-        let path = try XCTUnwrap(
-            ProcessInfo.processInfo.environment["ACCESSLINT_VOICEOVER_BOOTSTRAP"])
-        return try RunnerBootstrap.decode(Data(contentsOf: URL(fileURLWithPath: path)))
+@MainActor
+private final class VoiceOverSession {
+    private enum Launch {
+        case notRequested
+        case pending(until: ContinuousClock.Instant)
+        case finished(Result<Void, any Error>)
+
+        var wasRequested: Bool {
+            if case .notRequested = self { return false }
+            return true
+        }
     }
 
-    @MainActor
-    func testWebKitVoiceOver() async throws {
-        let bootstrap = try loadBootstrap()
-        let socket = RunnerSocket(bootstrap: bootstrap)
-        addTeardownBlock { socket.close() }
-        try await socket.waitUntilReady()
-        try await socket.report(
-            "runner-started", pid: ProcessInfo.processInfo.processIdentifier,
-            waitForAcknowledgement: true, stopOnCancel: true)
+    private let workspace = NSWorkspace.shared
+    let service = XCUIDevice.shared.voiceOverService
+    private let initiallyEnabled: Bool
+    private let existingProcesses: Set<pid_t>
+    private var launch = Launch.notRequested
 
-        let attachmentMarker = bootstrap.webKitTitleMarker
+    init() {
+        initiallyEnabled = workspace.isVoiceOverEnabled
+        existingProcesses = Self.runningVoiceOverProcesses()
+    }
 
-        continueAfterFailure = false
-
-        func checkCancellation() throws {
-            if socket.shouldStop {
-                throw testError("The VoiceOver session ended or lost its owner.")
-            }
-        }
-
-        try checkCancellation()
-
-        let applications = NSRunningApplication.runningApplications(
-            withBundleIdentifier: "org.webkit.Playwright")
-        guard applications.count == 1, let app = applications.first, let bundleURL = app.bundleURL
-        else {
-            throw testError("Expected exactly one running headed Playwright WebKit app.")
-        }
-
-        let browser = XCUIApplication(url: bundleURL)
-        if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
-            _ = app.activate(options: [.activateAllWindows])
-            let activationDeadline = ContinuousClock.now + .seconds(5)
-            while NSWorkspace.shared.frontmostApplication?.processIdentifier
-                != app.processIdentifier
-            {
-                try checkCancellation()
-                guard ContinuousClock.now < activationDeadline else {
-                    throw testError("The Playwright WebKit app did not come to the foreground.")
-                }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-        }
-
-        XCTAssertTrue(
-            browser.webViews.firstMatch.waitForExistence(timeout: 25),
-            "Playwright WebKit did not expose a web view.")
-
-        let windowID = try XCTUnwrap(
-            soleWindowID(for: app.processIdentifier),
-            "Expected a single visible Playwright WebKit window.")
-        let window = browser.windows.firstMatch
-
-        func checkTarget() throws {
-            if browser.windows.count != 1 || window.webViews.count != 1 {
-                throw testError("Playwright WebKit no longer has a single window and web view.")
-            }
-
-            // Check the fast native identity after the XCTest queries, immediately before dispatch.
-            try checkCancellation()
-            guard
-                NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
-                soleWindowID(for: app.processIdentifier) == windowID
-            else {
-                throw testError("The Playwright WebKit window left the foreground.")
-            }
-        }
-
-        let matchDeadline = ContinuousClock.now + .seconds(10)
-        let webView = window.webViews.firstMatch
-        while true {
-            try checkTarget()
-            if window.title.contains(attachmentMarker) || window.label.contains(attachmentMarker)
-                || webView.title.contains(attachmentMarker)
-                || webView.label.contains(attachmentMarker)
-            {
-                try checkTarget()
-                break
-            }
-            guard ContinuousClock.now < matchDeadline else {
-                throw testError(
-                    "The foreground WebKit window did not expose the Playwright page title.")
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        try await socket.report(
-            "target-matched", pid: app.processIdentifier, waitForAcknowledgement: true,
-            stopOnCancel: true)
-
-        try checkTarget()
-        let workspace = NSWorkspace.shared
-        let voiceover = XCUIDevice.shared.voiceOverService
-        let wasEnabled = workspace.isVoiceOverEnabled
-
-        func voiceOverProcesses() -> Set<pid_t> {
-            Set(
-                NSRunningApplication.runningApplications(
-                    withBundleIdentifier: "com.apple.VoiceOver"
-                )
-                .map(\.processIdentifier))
-        }
-
-        let existingVoiceOverProcesses = voiceOverProcesses()
-        var launchDeadline: ContinuousClock.Instant?
-        var launchResult: Result<NSRunningApplication, any Error>?
-
+    var ownershipEvent: RunnerEvent {
         var sessionID: SecuritySessionId = 0
         var attributes: SessionAttributeBits = []
         let hasGraphicalSession =
             SessionGetInfo(callerSecuritySession, &sessionID, &attributes) == errSecSuccess
-            && (attributes.rawValue & 0x10) != 0
-        try await socket.report(
-            "voiceover-owned", initiallyEnabled: wasEnabled,
-            session: hasGraphicalSession ? sessionID : nil,
-            waitForAcknowledgement: true, stopOnCancel: true)
+            && attributes.contains(.sessionHasGraphicAccess)
 
-        addTeardownBlock { @MainActor in
-            // A LaunchServices request can still complete after the SDK cancels startup.
-            if let launchDeadline {
-                while launchResult == nil, ContinuousClock.now < launchDeadline {
-                    try await Task.sleep(for: .milliseconds(100))
-                }
-            }
+        return .voiceOverOwned(
+            initiallyEnabled: initiallyEnabled, session: hasGraphicalSession ? sessionID : nil)
+    }
 
-            let deadline = ContinuousClock.now + .seconds(5)
-            var disabling = false
+    func start(in target: WebKitTarget, socket: RunnerSocket) async throws {
+        try target.check(socket: socket)
 
-            while true {
-                let workspaceEnabled = workspace.isVoiceOverEnabled
-                let serviceEnabled = voiceover.isEnabled
-
-                if launchDeadline != nil, !disabling, workspaceEnabled || serviceEnabled {
-                    try voiceover.disable()
-                    disabling = true
-                } else if workspaceEnabled == wasEnabled, serviceEnabled == wasEnabled,
-                    launchDeadline == nil
-                        || voiceOverProcesses().isSubset(of: existingVoiceOverProcesses)
-                {
-                    guard launchDeadline == nil || launchResult != nil else {
-                        throw self.testError("The macOS VoiceOver launch request did not settle.")
-                    }
-
-                    try await socket.report("restored", waitForAcknowledgement: true)
-                    break
-                }
-
-                guard ContinuousClock.now < deadline else {
-                    throw self.testError("macOS VoiceOver did not return to its initial state.")
-                }
-
-                try await Task.sleep(for: .milliseconds(100))
-            }
-        }
-
-        try checkTarget()
-
-        if !wasEnabled {
-            guard !workspace.isVoiceOverEnabled, !voiceover.isEnabled else {
-                throw testError("macOS VoiceOver changed state before startup.")
-            }
-
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = false
-            configuration.addsToRecentItems = false
-            let url = URL(
-                fileURLWithPath: "/System/Library/CoreServices/VoiceOver.app", isDirectory: true)
-            let deadline = ContinuousClock.now + .seconds(22)
-            launchDeadline = deadline
-
-            Task { @MainActor in
-                do {
-                    launchResult = .success(
-                        try await workspace.openApplication(at: url, configuration: configuration))
-                } catch {
-                    launchResult = .failure(error)
-                }
+        if !initiallyEnabled {
+            guard !workspace.isVoiceOverEnabled, !service.isEnabled else {
+                throw RunnerError.voiceOverUnavailable(
+                    "macOS VoiceOver changed state before startup.")
             }
 
             do {
-                while true {
-                    try checkCancellation()
-                    if let launchResult {
-                        _ = try launchResult.get()
-                        if workspace.isVoiceOverEnabled, voiceover.isEnabled { break }
-                    }
-
-                    guard ContinuousClock.now < deadline else {
-                        throw testError("Timed out waiting for macOS VoiceOver to start.")
-                    }
-
-                    try await Task.sleep(for: .milliseconds(100))
-                }
+                try await launchVoiceOver(socket: socket)
             } catch {
                 if !socket.shouldStop {
-                    try? await socket.report("enable-failed", waitForAcknowledgement: true)
+                    try? await socket.sendAwaitingAcknowledgement(
+                        .enableFailed, onCancellation: .keepWaiting)
                 }
                 throw error
             }
         }
 
-        try checkTarget()
-        guard workspace.isVoiceOverEnabled, voiceover.isEnabled else {
-            throw testError("macOS VoiceOver became disabled before XCTest could attach.")
+        try target.check(socket: socket)
+        guard workspace.isVoiceOverEnabled, service.isEnabled else {
+            throw RunnerError.voiceOverUnavailable(
+                "macOS VoiceOver became disabled before XCTest could attach.")
+        }
+        try service.enable()
+        try await socket.sendAwaitingAcknowledgement(
+            .voiceOverSettled, onCancellation: .keepWaiting)
+
+        if launch.wasRequested {
+            // Give the attached window focus in VoiceOver after startup.
+            try target.activate(socket: socket)
+            try await waitForWelcomeAnnouncementToClear(in: target, socket: socket)
+        }
+    }
+
+    func restore(socket: RunnerSocket) async throws {
+        // A LaunchServices request can still complete after the SDK cancels startup.
+        while case .pending(let deadline) = launch, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
         }
 
-        try voiceover.enable()
-        try await socket.report("voiceover-settled", waitForAcknowledgement: true)
+        let deadline = ContinuousClock.now + .seconds(5)
+        var disableRequested = false
 
-        if launchDeadline != nil {
-            // Give the attached window focus in VoiceOver after its startup announcement.
-            try checkTarget()
-            browser.activate()
-            let deadline = ContinuousClock.now + .seconds(3)
+        while true {
+            let workspaceEnabled = workspace.isVoiceOverEnabled
+            let serviceEnabled = service.isEnabled
 
-            while ContinuousClock.now < deadline {
-                try checkTarget()
-                let text = try? voiceover.currentSpeech().utterance
-                try checkTarget()
-                if let text, !text.hasPrefix("Welcome to macOS") { break }
-
-                try await Task.sleep(for: .milliseconds(250))
-            }
-        }
-
-        func speech(_ operation: () throws -> XCUIVoiceOverService.Output) throws -> String? {
-            let utterance: String
-
-            do {
-                utterance = try operation().utterance
-            } catch let error as XCUIVoiceOverService.Error where error.code == .noSpeech {
-                return nil
-            }
-
-            let text = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : text
-        }
-
-        try checkTarget()
-        try await socket.report("ready")
-
-        var nextSequence = 1
-
-        while !socket.shouldStop {
-            guard
-                NSWorkspace.shared.frontmostApplication?.processIdentifier
-                    == app.processIdentifier
-            else {
-                throw testError("The Playwright WebKit process left the foreground.")
-            }
-
-            guard let command = socket.takeCommand() else {
-                try await Task.sleep(for: .milliseconds(50))
-                continue
-            }
-            guard command.sequence == nextSequence else {
-                throw testError("The VoiceOver command sequence was out of order.")
-            }
-
-            let operation: () throws -> XCUIVoiceOverService.Output =
-                switch command.operation {
-                case .read: voiceover.currentSpeech
-                case .forward: voiceover.moveForward
-                case .backward: voiceover.moveBackward
-                case .in: voiceover.moveIn
-                case .out: voiceover.moveOut
+            if launch.wasRequested, !disableRequested, workspaceEnabled || serviceEnabled {
+                try service.disable()
+                disableRequested = true
+            } else if workspaceEnabled == initiallyEnabled, serviceEnabled == initiallyEnabled,
+                !launch.wasRequested
+                    || Self.runningVoiceOverProcesses().isSubset(of: existingProcesses)
+            {
+                if case .pending = launch {
+                    throw RunnerError.timeout("The macOS VoiceOver launch request did not settle.")
                 }
-            var dispatch: RunnerReply.Dispatch = .notSent
-            let text: String?
 
+                try await socket.sendAwaitingAcknowledgement(
+                    .restored, onCancellation: .keepWaiting)
+                return
+            }
+
+            guard ContinuousClock.now < deadline else {
+                throw RunnerError.timeout("macOS VoiceOver did not return to its initial state.")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func launchVoiceOver(socket: RunnerSocket) async throws {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        let url = URL(
+            fileURLWithPath: "/System/Library/CoreServices/VoiceOver.app", isDirectory: true)
+        let deadline = ContinuousClock.now + .seconds(22)
+        launch = .pending(until: deadline)
+
+        Task { @MainActor in
             do {
-                try checkTarget()
-                dispatch = .unknown
-                text = try speech(operation)
-                dispatch = .sent
-                try checkTarget()
+                _ = try await workspace.openApplication(at: url, configuration: configuration)
+                launch = .finished(.success(()))
             } catch {
-                let reply = RunnerReply(
-                    sequence: nextSequence, dispatch: dispatch,
-                    reason: error.localizedDescription)
-                try await socket.send(RunnerResponse(reply: reply))
-                throw error
+                launch = .finished(.failure(error))
+            }
+        }
+
+        while true {
+            try socket.checkSession()
+            if case .finished(let result) = launch {
+                try result.get()
+                if workspace.isVoiceOverEnabled, service.isEnabled { return }
             }
 
-            try await socket.send(
-                RunnerResponse(reply: RunnerReply(sequence: nextSequence, speech: text)))
-            nextSequence += 1
+            guard ContinuousClock.now < deadline else {
+                throw RunnerError.timeout("Timed out waiting for macOS VoiceOver to start.")
+            }
+            try await Task.sleep(for: .milliseconds(100))
         }
+    }
+
+    private func waitForWelcomeAnnouncementToClear(
+        in target: WebKitTarget, socket: RunnerSocket
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+
+        while ContinuousClock.now < deadline {
+            try target.check(socket: socket)
+            let text = try? service.currentSpeech().utterance
+            try target.check(socket: socket)
+            if let text, !text.hasPrefix("Welcome to macOS") { return }
+
+            try await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    private static func runningVoiceOverProcesses() -> Set<pid_t> {
+        Set(
+            NSRunningApplication.runningApplications(
+                withBundleIdentifier: "com.apple.VoiceOver"
+            )
+            .map(\.processIdentifier))
     }
 }

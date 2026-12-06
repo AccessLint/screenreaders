@@ -1,22 +1,41 @@
 import Foundation
 
 struct RunnerBootstrap: Decodable {
-    let version: Int
+    private enum CodingKeys: String, CodingKey {
+        case version, endpoint, credential, webKitTitleMarker
+    }
+
     let endpoint: URL
     let credential: String
     let webKitTitleMarker: String
 
-    static func decode(_ data: Data) throws -> Self {
-        let bootstrap = try JSONDecoder().decode(Self.self, from: data)
-        guard bootstrap.version == 4,
-            bootstrap.endpoint.scheme == "ws", bootstrap.endpoint.host == "127.0.0.1",
-            !bootstrap.webKitTitleMarker.isEmpty
-        else {
-            throw DecodingError.dataCorrupted(
-                .init(codingPath: [], debugDescription: "Invalid VoiceOver runner bootstrap."))
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        guard try values.decode(Int.self, forKey: .version) == 4 else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .version, in: values,
+                debugDescription: "Unsupported runner protocol version.")
         }
 
-        return bootstrap
+        let address = try values.decode(String.self, forKey: .endpoint)
+        guard address.wholeMatch(of: /ws:\/\/127\.0\.0\.1:[0-9]+\//) != nil,
+            let endpoint = URL(string: address)
+        else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .endpoint, in: values,
+                debugDescription: "Expected an IPv4 loopback WebSocket URL with a port.")
+        }
+
+        let marker = try values.decode(String.self, forKey: .webKitTitleMarker)
+        guard !marker.isEmpty else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .webKitTitleMarker, in: values,
+                debugDescription: "Missing WebKit title marker.")
+        }
+
+        self.endpoint = endpoint
+        credential = try values.decode(String.self, forKey: .credential)
+        webKitTitleMarker = marker
     }
 }
 
@@ -57,11 +76,48 @@ struct RunnerReply: Encodable {
 }
 
 struct RunnerEvent: Encodable {
+    private enum Name: String, Encodable {
+        case runnerStarted = "runner-started"
+        case targetMatched = "target-matched"
+        case voiceOverOwned = "voiceover-owned"
+        case voiceOverSettled = "voiceover-settled"
+        case enableFailed = "enable-failed"
+        case restored, ready
+    }
+
     let kind = "event"
-    let event: String
-    var pid: pid_t? = nil
-    var initiallyEnabled: Bool? = nil
-    var session: UInt32? = nil
+    private let event: Name
+    private let pid: pid_t?
+    private let initiallyEnabled: Bool?
+    private let session: UInt32?
+
+    var name: String { event.rawValue }
+
+    static func runnerStarted(pid: pid_t) -> Self {
+        Self(.runnerStarted, pid: pid)
+    }
+
+    static func targetMatched(pid: pid_t) -> Self {
+        Self(.targetMatched, pid: pid)
+    }
+
+    static func voiceOverOwned(initiallyEnabled: Bool, session: UInt32?) -> Self {
+        Self(.voiceOverOwned, initiallyEnabled: initiallyEnabled, session: session)
+    }
+
+    static let voiceOverSettled = Self(.voiceOverSettled)
+    static let enableFailed = Self(.enableFailed)
+    static let restored = Self(.restored)
+    static let ready = Self(.ready)
+
+    private init(
+        _ event: Name, pid: pid_t? = nil, initiallyEnabled: Bool? = nil, session: UInt32? = nil
+    ) {
+        self.event = event
+        self.pid = pid
+        self.initiallyEnabled = initiallyEnabled
+        self.session = session
+    }
 }
 
 struct RunnerResponse: Encodable {
