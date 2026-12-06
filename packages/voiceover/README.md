@@ -28,9 +28,19 @@ console.log(speech);
 
 `currentSpeech()` samples the current item. `move(direction)` moves the cursor `forward`, `backward`, `in`, or `out` and samples the response. Both return a string or `null` if the command completes without speech. Speech can include browser controls and startup announcements. Both methods accept `{ signal }` for command cancellation and throw a `VoiceOverCommandError` with a `receipt` when a command is blocked or interrupted.
 
-Use `openVoiceOver(url, { signal })` when a session needs to span multiple calls, such as in an MCP server. Its signal cancels startup. Once the session opens, call `session.close()` in a `finally` block and check the returned cleanup receipt.
-
 For test runner integrations, see the [Playwright](../voiceover-playwright/README.md) and [Vitest](../voiceover-vitest/README.md) fixtures. For agent-driven testing in Codex or Claude Code, see the [VoiceOver Testing plugin](https://github.com/AccessLint/voiceover-agent-skills).
+
+### Keep a session open across tool calls
+
+Use `openVoiceOver()` when a caller needs to keep the same Safari session across separate requests. For example, an agent can explore a checkout page one step at a time through an MCP server.
+
+1. The agent asks to open the checkout URL. The server calls `openVoiceOver(url)`, stores the session, and returns its ID.
+2. The agent sends that ID in a new call to read `session.currentSpeech()`. If it hears “web area,” it can ask the server to call `session.move('in')`. If it hears the checkout heading, it can ask to move `forward` to inspect the next item.
+3. When the agent finishes or disconnects, the server calls `session.close()` and checks the cleanup receipt.
+
+Each tool call returns before the agent decides what to do next. The server can look up the same session by ID on each call. Using `withVoiceOver()` for this flow would require keeping its callback pending and routing later calls into it.
+
+The optional `{ signal }` argument to `openVoiceOver()` cancels startup. If a script manages the session directly, call `session.close()` in a `finally` block.
 
 ### Cancel a session
 
