@@ -3,17 +3,16 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod/v4';
+import {
+  embeddedRegistration,
+  embeddedSettings,
+  startEmbeddedGateway,
+} from './embedded-gateway.ts';
+import { hostedCommand } from './gateway-handler.ts';
 import { createVoiceOverSessions } from './voiceover-sessions.ts';
 
 const application = 'https://app.accesslint.com';
 const pairingLifetime = 10 * 60_000;
-const command = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('read') }),
-  z.strictObject({
-    kind: z.literal('move'),
-    direction: z.enum(['forward', 'backward', 'in', 'out']),
-  }),
-]);
 const session = z.strictObject({ sessionId: z.uuid() });
 const request = z.discriminatedUnion('kind', [
   z.object({
@@ -30,7 +29,7 @@ const request = z.discriminatedUnion('kind', [
   z.object({
     id: z.uuid(),
     kind: z.literal('command'),
-    arguments: session.extend({ commandId: z.string().min(1).max(256), command }),
+    arguments: session.extend({ commandId: z.string().min(1).max(256), command: hostedCommand }),
   }),
   z.object({ id: z.uuid(), kind: z.literal('close'), arguments: session }),
   z.object({ id: z.uuid(), kind: z.literal('status'), arguments: session }),
@@ -57,6 +56,7 @@ interface Options {
   report: (event: Event) => void;
   fetcher?: typeof fetch;
   origin?: string;
+  embedded?: ReturnType<typeof embeddedSettings>;
 }
 
 export function createConnectedWorker({
@@ -65,6 +65,7 @@ export function createConnectedWorker({
   report,
   fetcher = fetch,
   origin = application,
+  embedded = embeddedSettings(process.env),
 }: Options) {
   let state: State | undefined;
   let controller: AbortController | undefined;
@@ -206,10 +207,7 @@ export function createConnectedWorker({
               sessionId = undefined;
             }
 
-            if (!value.approved) {
-              await save({ ...value, approved: true });
-              value.approved = true;
-            }
+            await confirmApproval(value);
             report({ connectedStatus: 'Connected to AccessLint.', connected: true });
 
             if (reply.operation && !inFlight) {
@@ -268,11 +266,103 @@ export function createConnectedWorker({
     }
   }
 
+  async function confirmApproval(value: State) {
+    if (!value.approved) {
+      await save({ ...value, approved: true });
+      value.approved = true;
+    }
+  }
+
+  async function serveEmbedded(
+    settings: NonNullable<typeof embedded>,
+    value: State,
+    signal: AbortSignal,
+  ) {
+    let stopGateway: (() => Promise<void>) | undefined;
+    let binding: string | undefined;
+    let failures = 0;
+
+    async function closeGateway() {
+      const stop = stopGateway;
+      stopGateway = undefined;
+      await stop?.();
+    }
+
+    try {
+      while (!signal.aborted) {
+        if (!value.approved && value.expiresAt <= Date.now()) {
+          await rm(stateFile, { force: true });
+          state = undefined;
+          report({
+            connectedStatus: 'Pairing code expired. Choose Connect a Mac for a new code.',
+            connected: false,
+          });
+
+          return;
+        }
+
+        try {
+          const response = await post('embedded', value.secret, {}, signal);
+          if (response.status === 401) {
+            await closeGateway();
+            if (value.approved) {
+              await rm(stateFile, { force: true });
+              state = undefined;
+              report({ connectedStatus: 'Disconnected from AccessLint.', connected: false });
+
+              return;
+            }
+          } else {
+            if (!response.ok) {
+              throw new Error('AccessLint rejected the registration.');
+            }
+            const enrollment = embeddedRegistration.parse(await response.json());
+            const current = JSON.stringify(enrollment);
+            if (binding !== current) {
+              await closeGateway();
+            }
+            signal.throwIfAborted();
+            stopGateway ??= await startEmbeddedGateway(
+              settings,
+              enrollment,
+              dirname(stateFile),
+              open,
+            );
+            binding = current;
+            failures = 0;
+            await confirmApproval(value);
+            report({ connectedStatus: 'Connected to AccessLint over MCP.', connected: true });
+          }
+        } catch {
+          signal.throwIfAborted();
+          failures += 1;
+          if (failures < 2) {
+            await delay(1_000, undefined, { signal });
+            continue;
+          }
+
+          await closeGateway();
+          report({
+            connectedStatus: 'Connection interrupted. Waiting for AccessLint.',
+            connected: value.approved,
+          });
+        }
+
+        await delay(3000, undefined, { signal });
+      }
+    } finally {
+      await closeGateway();
+    }
+  }
+
   function start(value: State) {
     const active = new AbortController();
     state = value;
     controller = active;
-    run = poll(value, active.signal).catch(() => {
+    const connection = embedded
+      ? serveEmbedded(embedded, value, active.signal)
+      : poll(value, active.signal);
+    run = connection.catch(() => {
       if (!active.signal.aborted) {
         report({ connectedStatus: 'Could not contact AccessLint.', connected: value.approved });
       }

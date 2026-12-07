@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { GatewayConfig, GatewayGuest } from './gateway-config.ts';
+import type { GatewayConfig } from './gateway-config.ts';
 
 type Output = Record<string, unknown>;
 type Call = (
@@ -11,12 +11,11 @@ type Call = (
   options?: { signal?: AbortSignal; timeout?: number },
 ) => Promise<Output>;
 export type GuestConnection = { call: Call; disconnect: () => Promise<void> };
-type Connect = (guest: GatewayGuest) => Promise<GuestConnection>;
 
-type Lease = {
+type Lease<Guest> = {
   id: string;
   principal: string;
-  guest: GatewayGuest;
+  guest: Guest;
   marker: string;
   expiresAt: number;
   idleUntil: number;
@@ -52,9 +51,9 @@ function cleanupReceipt(output: Output) {
   };
 }
 
-export function createGatewayLeases(
-  config: Pick<GatewayConfig, 'stateDirectory' | 'guests' | 'testUrls'>,
-  connect: Connect,
+export function createGatewayLeases<Guest extends { id: string }>(
+  config: Pick<GatewayConfig, 'stateDirectory' | 'testUrls'> & { guests: Guest[] },
+  connect: (guest: Guest) => Promise<GuestConnection>,
 ) {
   mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 });
   const state = lstatSync(config.stateDirectory);
@@ -63,11 +62,11 @@ export function createGatewayLeases(
   }
 
   const permitted = new Set(config.testUrls);
-  const active = new Map<string, Lease>();
+  const active = new Map<string, Lease<Guest>>();
   const completed = new Map<string, { principal: string; receipt: Output }>();
   let stopping = false;
 
-  function finish(lease: Lease, receipt: Output, reusable: boolean) {
+  function finish(lease: Lease<Guest>, receipt: Output, reusable: boolean) {
     active.delete(lease.id);
     completed.set(lease.id, { principal: lease.principal, receipt });
     if (completed.size > receiptLimit) {
@@ -88,13 +87,13 @@ export function createGatewayLeases(
     }
   }
 
-  async function disconnect(lease: Lease) {
+  async function disconnect(lease: Lease<Guest>) {
     await lease.connection?.disconnect().catch(() => {
       console.error(`Could not close the MCP connection to guest "${lease.guest.id}".`);
     });
   }
 
-  function close(lease: Lease) {
+  function close(lease: Lease<Guest>) {
     lease.closing ??= (async () => {
       await lease.opening;
       if (!active.has(lease.id)) {
@@ -132,7 +131,7 @@ export function createGatewayLeases(
     return lease.closing;
   }
 
-  function scheduleClose(lease: Lease) {
+  function scheduleClose(lease: Lease<Guest>) {
     void close(lease).catch(() => {
       console.error(`Could not finish closing VoiceOver guest "${lease.guest.id}".`);
     });
@@ -163,7 +162,7 @@ export function createGatewayLeases(
       }
 
       const now = Date.now();
-      const lease: Lease = {
+      const lease: Lease<Guest> = {
         id,
         principal,
         guest,

@@ -10,7 +10,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { gatewayConfig } from '../src/gateway-config.ts';
 import type { GuestConnection } from '../src/gateway-leases.ts';
-import { metadataPath } from '../src/gateway-oauth.ts';
+import { gatewayOAuth, metadataPath } from '../src/gateway-oauth.ts';
 import { createVoiceOverGateway } from '../src/gateway-server.ts';
 
 test('Streamable HTTP validates OAuth and assigns each session to its caller and guest', async (t) => {
@@ -205,4 +205,45 @@ test('Streamable HTTP validates OAuth and assigns each session to its caller and
   });
   assert.deepEqual(await readdir(stateDirectory), ['test-vm.lease']);
   assert.equal((await alice('voiceover_session_open', { url: target })).outcome, 'busy');
+});
+
+test('the embedded listener admits only short-lived credentials for its enrolled Mac', async (t) => {
+  const { privateKey, publicKey } = await generateKeyPair('RS256');
+  const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: 'test' }] };
+  const issuer = 'https://mcp.example.test/voiceover-gateway';
+  const resource = 'https://tunnel.example.test/mcp';
+  const binding = { worker_id: '11', account_id: '12', user_id: '13' };
+  const peer = createServer((_req, res) => res.end(JSON.stringify(keys)));
+  await once(peer.listen(0, '127.0.0.1'), 'listening');
+  const address = peer.address();
+  assert.ok(address && typeof address !== 'string');
+  t.after(() => new Promise<void>((resolve) => peer.close(() => resolve())));
+  const oauth = gatewayOAuth(
+    { resource, oauth: { issuer, jwksUrl: `http://127.0.0.1:${address.port}/jwks` } },
+    binding,
+  );
+  async function authorize(claims: Record<string, string>, lifetime = '1m') {
+    const jwt = await new SignJWT({
+      scope: 'voiceover:run',
+      client_id: 'accesslint-connector',
+      ...claims,
+    })
+      .setProtectedHeader({ typ: 'at+jwt', alg: 'RS256', kid: 'test' })
+      .setIssuer(issuer)
+      .setAudience(resource)
+      .setSubject('caller')
+      .setJti('test')
+      .setIssuedAt()
+      .setExpirationTime(lifetime)
+      .sign(privateKey);
+
+    return (await oauth.authorize(`Bearer ${jwt}`)).status;
+  }
+  assert.equal((await oauth.authorize(undefined)).status, 401);
+  assert.equal(await authorize(binding), 200);
+  assert.equal(await authorize({ ...binding, worker_id: '99' }), 403);
+  assert.equal(await authorize({ ...binding, account_id: '99' }), 403);
+  assert.equal(await authorize({ ...binding, user_id: '99' }), 403);
+  assert.equal(await authorize({}), 403);
+  assert.equal(await authorize(binding, '5m'), 403);
 });
