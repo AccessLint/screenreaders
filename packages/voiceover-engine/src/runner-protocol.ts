@@ -1,3 +1,4 @@
+import { applicationIdSchema } from '@accesslint/voiceover-protocol';
 import * as z from 'zod';
 
 const sequence = z.int().positive();
@@ -17,10 +18,6 @@ const runnerEvent = z.union([pidEvent, ownershipEvent, focusLostEvent, statusEve
 
 export const bootstrapVersion = 8;
 
-export const applicationIdSchema = z
-  .string()
-  .max(255)
-  .regex(/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?![\s\S])/);
 const targetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('safari'), titleMarker: z.string().min(1) }),
   z.object({ kind: z.literal('application'), applicationId: applicationIdSchema }),

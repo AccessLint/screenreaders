@@ -1,55 +1,40 @@
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import type { z } from 'zod';
+import { directions } from './commands';
 import {
-  accessSchema,
+  type accessSchema,
   companionCommandSchema,
-  companionDiscoveryPath,
   type CompanionMessage,
-  type CompanionRequest,
+  type CompanionSessionRequest,
   type CompanionSnapshot,
-  directions,
   protocolVersion,
   readCompanionMessages,
   sendCompanionMessage,
   type targetSchema,
-  vmMcpChallengeSchema,
-} from './companion-protocol';
-import { errorMessage, type VoiceOverCleanup } from './desktop-lock';
+} from './transport';
 import {
+  errorMessage,
   type PendingReceipt,
   type SessionCommand,
   type SessionReceipt,
   type VoiceOverApplicationSession,
+  type VoiceOverCleanup,
   type VoiceOverCommand,
   VoiceOverCommandError,
   type VoiceOverCommandReceipt,
   type VoiceOverSession,
   VoiceOverStartupError,
   type VoiceOverWindow,
-} from './voiceover';
+} from './session';
 
-type Access = z.infer<typeof accessSchema>;
+export type Access = z.infer<typeof accessSchema>;
 type Reply = Extract<CompanionMessage, { id: number }>;
 type Options = { signal?: AbortSignal };
 
 class CompanionConnectionError extends Error {}
 
-export function companionAccess(): Access | undefined {
-  const configuration = process.env.ACCESSLINT_VOICEOVER_COMPANION;
-  if (configuration === undefined) {
-    return undefined;
-  }
-
-  try {
-    return accessSchema.parse(JSON.parse(Buffer.from(configuration, 'base64url').toString('utf8')));
-  } catch {
-    throw new Error('Copy fresh SDK access from the VoiceOver companion menu.');
-  }
-}
-
-class CompanionConnection {
+class CompanionConnection<PrivateRequest> {
   private nextId = 1;
   private closed?: Error;
   private ending = false;
@@ -105,7 +90,11 @@ class CompanionConnection {
     }
   }
 
-  async request(request: CompanionRequest, signal?: AbortSignal, waitForCancellation = true) {
+  async request(
+    request: CompanionSessionRequest | PrivateRequest,
+    signal?: AbortSignal,
+    waitForCancellation = true,
+  ) {
     signal?.throwIfAborted();
     if (this.closed) {
       throw this.closed;
@@ -158,12 +147,12 @@ class CompanionConnection {
   }
 }
 
-async function connectSocket(path: string, signal?: AbortSignal) {
+export async function connectSocket<PrivateRequest = never>(path: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const deadline = AbortSignal.timeout(5000);
   const connecting = signal ? AbortSignal.any([signal, deadline]) : deadline;
   const socket = new Socket();
-  const connection = new CompanionConnection(socket);
+  const connection = new CompanionConnection<PrivateRequest>(socket);
   try {
     const connected = once(socket, 'connect', { signal: connecting });
     socket.connect(path);
@@ -179,8 +168,11 @@ async function connectSocket(path: string, signal?: AbortSignal) {
   return { connection, connecting };
 }
 
-async function connect(access: Access, signal?: AbortSignal) {
-  const { connection, connecting } = await connectSocket(access.socket, signal);
+export async function connectCompanion<PrivateRequest = never>(
+  access: Access,
+  signal?: AbortSignal,
+) {
+  const { connection, connecting } = await connectSocket<PrivateRequest>(access.socket, signal);
   try {
     await connection.request(
       { op: 'hello', version: protocolVersion, token: access.token },
@@ -195,75 +187,12 @@ async function connect(access: Access, signal?: AbortSignal) {
   }
 }
 
-export async function pairVoiceOverCompanion(
-  appBundle: string,
-  {
-    signal,
-    proveVmKey,
-  }: Options & { proveVmKey?: (challenge: string, signal: AbortSignal) => Promise<string> } = {},
-) {
-  let path: string;
-  try {
-    const locator = await readFile(companionDiscoveryPath(appBundle), { encoding: 'utf8', signal });
-    path = accessSchema.shape.socket.parse(locator);
-  } catch (error) {
-    signal?.throwIfAborted();
-    throw new Error('Open VoiceOver Companion before requesting MCP access.', {
-      cause: error,
-    });
-  }
-
-  const { connection } = await connectSocket(path, signal);
-  const deadline = AbortSignal.timeout(40_000);
-  const approval = signal ? AbortSignal.any([signal, deadline]) : deadline;
-  try {
-    let request: CompanionRequest = { op: 'pair-mcp', version: protocolVersion };
-    if (proveVmKey) {
-      const challenge = await connection.request(
-        { op: 'vm-mcp-challenge', version: protocolVersion },
-        approval,
-        false,
-      );
-      const signature = await proveVmKey(vmMcpChallengeSchema.parse(challenge.result), approval);
-      request = { op: 'pair-vm-mcp', version: protocolVersion, signature };
-    }
-
-    const { result } = await connection.request(request, approval, false);
-    const access = accessSchema.parse(result);
-    if (access.socket !== path) {
-      throw new Error('The VoiceOver companion returned access for a different socket.');
-    }
-
-    return {
-      configuration: Buffer.from(JSON.stringify(access)).toString('base64url'),
-      signal: connection.stop.signal,
-      close: () => connection.end(),
-    };
-  } catch (error) {
-    connection.end();
-    throw error;
-  }
-}
-
-export async function companionDiagnostic<T>(
-  access: Access,
-  op: 'permissions' | 'running',
-  signal?: AbortSignal,
-) {
-  const connection = await connect(access, signal);
-  try {
-    return (await connection.request({ op }, signal, false)).result as T;
-  } finally {
-    connection.end();
-  }
-}
-
 export async function openCompanionSession(
   access: Access,
   target: z.infer<typeof targetSchema>,
   signal?: AbortSignal,
 ) {
-  const connection = await connect(access, signal);
+  const connection = await connectCompanion(access, signal);
   let capabilities: VoiceOverSession['capabilities'];
   try {
     const response = await connection.request({ op: 'open', target }, signal);

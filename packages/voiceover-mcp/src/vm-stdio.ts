@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import { vmMcpChallengePrefix } from '../../voiceover/src/vm-mcp-challenge.ts';
+import { vmMcpChallengePrefix } from '../../voiceover-engine/src/vm-mcp-challenge.ts';
 
 export const vmMcpReady = `${vmMcpChallengePrefix} ready`;
 

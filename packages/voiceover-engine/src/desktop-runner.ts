@@ -2,11 +2,11 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { errorMessage } from '@accesslint/voiceover-protocol';
 
 import {
   cacheDirectory,
   createDesktopJournal,
-  errorMessage,
   hasErrorCode,
   type DesktopLease,
 } from './desktop-lock';
@@ -38,29 +38,15 @@ interface XCTestBuild {
   env: NodeJS.ProcessEnv;
 }
 
-export function parseURL(value: string | URL): string {
-  try {
-    const url = new URL(value);
-
-    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
-      return url.href;
-    }
-  } catch {
-    // The same error covers invalid URLs and unsupported protocols.
-  }
-
-  throw new Error('Provide an absolute HTTP or HTTPS URL without embedded credentials.');
-}
-
 export function prepareXCTest(): XCTestRunner {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-    throw new Error('@accesslint/voiceover requires an Apple silicon Mac.');
+    throw new Error('VoiceOver Companion requires an Apple silicon Mac.');
   }
 
   const macOS = execFileSync('/usr/bin/sw_vers', { encoding: 'utf8' });
 
   if (!(Number(macOS.match(/^ProductVersion:\s*(\d+)/m)?.[1]) >= 27)) {
-    throw new Error('@accesslint/voiceover requires macOS 27 or later.');
+    throw new Error('VoiceOver Companion requires macOS 27 or later.');
   }
 
   let env: NodeJS.ProcessEnv;
@@ -80,12 +66,12 @@ export function prepareXCTest(): XCTestRunner {
     version = commandOutput(xcodebuild, ['-version'], env);
   } catch {
     throw new Error(
-      '@accesslint/voiceover requires a full Xcode installation. Select it with xcode-select or set DEVELOPER_DIR.',
+      'VoiceOver Companion requires a full Xcode installation. Select it with xcode-select or set DEVELOPER_DIR.',
     );
   }
 
   if (!(Number(version.match(/^Xcode (\d+)/m)?.[1]) >= 27)) {
-    throw new Error('@accesslint/voiceover requires Xcode 27 or later.');
+    throw new Error('VoiceOver Companion requires Xcode 27 or later.');
   }
 
   const native = fs.realpathSync(path.join(__dirname, '..', 'native'));
@@ -299,7 +285,7 @@ async function runXcodeProcess(
 
   const abort = () => cancel(new Error(errorMessage(signal?.reason), { cause: signal?.reason }));
   const timeout = setTimeout(
-    () => cancel(new Error('@accesslint/voiceover XCTest timed out.')),
+    () => cancel(new Error('VoiceOver Companion XCTest timed out.')),
     Math.max(0, sessionDeadline - performance.now()),
   );
 

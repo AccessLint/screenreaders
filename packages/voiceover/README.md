@@ -6,7 +6,7 @@
 
 - Apple silicon Mac running macOS 27 or later, in a logged-in desktop session.
 - [VoiceOver Companion running on the test Mac](#use-the-macos-companion-development-build).
-- Node.js 22 or later and a full installation of Xcode 27 or later. Select Xcode with `xcode-select` or set `DEVELOPER_DIR` to its `Contents/Developer` directory.
+- Node.js 22 or later and a full installation of Xcode 27 or later. Select Xcode with `xcode-select` or launch VoiceOver Companion with `DEVELOPER_DIR` set to Xcode’s `Contents/Developer` directory.
 - URL targets require Safari WebDriver. Run `/usr/bin/safaridriver --enable` or enable remote automation in Safari's Developer settings. [Safari WebDriver setup](https://developer.apple.com/documentation/safari-developer-tools/macos-enabling-webdriver)
 
 > **Keep the test window in the foreground.** The runner stops the session and starts cleanup if that window loses focus, even between commands. Runs use the desktop and can affect its focus and audio.
@@ -15,10 +15,10 @@
 
 ### Use the macOS companion development build
 
-From this repository, run `bash packages/voiceover/companion/build.sh` on the test Mac. The script
+From this repository, run `bash packages/voiceover-engine/companion/build.sh` on the test Mac. The script
 builds `VoiceOver Companion.app` under `tmp/voiceover-companion` using the selected Xcode and bundles
-Node.js for the app and its MCP launcher. Move the app to its intended location, then open it and
-choose **Settings…** from the AccessLint logo in the menu bar. Click **Copy SDK Access** and paste
+Node.js for the app and its MCP launcher. Use SDK 1.2 with a companion build that supports
+the same protocol. Move the app to its intended location, then open it and choose **Settings…** from the AccessLint logo in the menu bar. Click **Copy SDK Access** and paste
 the `export` into the shell that launches your tests.
 
 The grant works for 30 minutes. **Stop Session** closes the current session and returns VoiceOver
@@ -28,8 +28,8 @@ Playwright, and Vitest inherit the `ACCESSLINT_VOICEOVER_COMPANION` grant from t
 
 The development app uses the requirements above, including Xcode and Safari WebDriver. Additional
 keyboard actions and phrase observations use the macOS Accessibility and Automation permissions of
-the executing processes. Check the desktop lock with `getVoiceOverLockStatus()` if the menu reports
-unverified cleanup.
+the companion process. Follow the [desktop lock recovery instructions](#desktop-lock-recovery) if
+the menu reports unverified cleanup.
 
 ### Connect the bundled MCP server
 
@@ -117,25 +117,13 @@ Use `session.run({ id, command }, { signal })` to track a command by ID. Repeati
 
 Use `session.run({ id, command: { kind: 'act', action: 'vo-rotor' } })` to open the rotor. Send rotor navigation or selection as separate actions, such as `right`, `down`, `return`, or `escape`. Use `session.run({ id, command: { kind: 'observe' } })` to sample the last spoken phrase, VoiceOver cursor text, and keyboard cursor text. Actions can return a baseline and subsequent samples. Observations describe what VoiceOver last spoke and what the cursors point to at the time of sampling.
 
-The SDK verifies the original window before and after each command and holds the session's command guard while input and sampling are in flight. These commands use Accessibility and Automation permissions for the process running the SDK. Enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility. Safari can intercept keyboard input in WebDriver automation windows. For a test that needs keyboard input delivered to Safari, attach to a regular foreground window with `{ applicationId: 'com.apple.Safari' }`.
+The companion verifies the original window before and after each command and holds the session's command guard while input and sampling are in flight. These commands use Accessibility and Automation permissions for the companion process. Enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility. Safari can intercept keyboard input in WebDriver automation windows. For a test that needs keyboard input delivered to Safari, attach to a regular foreground window with `{ applicationId: 'com.apple.Safari' }`.
 
 ## Desktop lock recovery
 
-Sessions run one at a time behind a desktop lock. If VoiceOver starts out disabled, the SDK starts it in the background. At shutdown it closes any Safari automation window it opened and restores VoiceOver to its initial enabled state. The cleanup receipt reports the browser and VoiceOver results separately. If cleanup cannot be verified, the lock remains in place alongside the diagnostics directory. Check that directory for the Xcode log and any result bundle XCTest produced.
+Sessions run one at a time behind a desktop lock. If VoiceOver starts out disabled, the companion starts it in the background. At shutdown it closes any Safari automation window it opened and restores VoiceOver to its initial enabled state. The cleanup receipt reports the browser and VoiceOver results separately. If cleanup cannot be verified, the lock remains in place alongside the diagnostics directory. Check that directory for the Xcode log and any result bundle XCTest produced.
 
-Inspect a retained lock from the Mac and user account that ran the test.
-
-```ts
-import { getVoiceOverLockStatus } from '@accesslint/voiceover';
-
-console.log(getVoiceOverLockStatus());
-```
-
-After an interrupted run, pass the reported run ID to `recoverVoiceOverLock(runId)` from the same desktop session. Recovery checks the previous processes and the cleanup record before archiving the lock. If VoiceOver is still in a different enabled state, restore its original state and retry. A lock with missing ownership or launch evidence stays in place.
-
-## macOS permission checks
-
-Import `getVoiceOverRunning()` and `getVoiceOverPermissions()` from `@accesslint/voiceover/macos` to check whether VoiceOver is running and enabled, and to report Accessibility trust and Automation status for the calling host without prompting.
+Inspect and recover a retained lock with the [companion diagnostics command](https://github.com/AccessLint/screenreaders/blob/main/packages/voiceover-engine/README.md#desktop-lock-diagnostics) on the Mac and user account that ran the test.
 
 ## Development
 
@@ -146,13 +134,4 @@ bun install --frozen-lockfile --ignore-scripts
 bun run build:voiceover
 ```
 
-### XCTest runner and protocol
-
-Xcode builds and ad-hoc signs the XCTest runner on the first run for a given set of native sources, Xcode installation, toolchain, SDK, and destination. The SDK caches the runner and `.xctestrun` under `~/Library/Caches/com.accesslint.voiceover/xcode` and uses `xcodebuild test-without-building` on later runs. It rebuilds if the cache entry is incomplete or the inputs change. Each run has separate control files, logs, and any Xcode result bundle it produces.
-
-- `src/safari-target.ts` owns the WebDriver session. It temporarily marks the page title so XCTest can match the native window, then restores the title before VoiceOver starts.
-- `src/runner-socket.ts` and `native/RunnerSocket.swift` handle the WebSocket transport. The SDK opens an ephemeral IPv4 loopback port and gives the signed runner the endpoint and a one-time upgrade credential through a versioned `session.json`. The SDK alone writes session files. It records launch intent and cleanup evidence in the desktop lock before acknowledging ownership changes. An advisory guard serializes lock acquisition, release, and recovery.
-- `src/runner-protocol.ts` defines the Zod validators and generates the [wire schema](schema/runner.schema.json). Use `#/$defs/hostToRunner` or `#/$defs/runnerToHost` for socket messages and `#/$defs/bootstrap` for startup data. Swift uses Foundation codecs. Contract tests check both implementations against shared startup, ownership, command, and reply fixtures.
-
-After changing the protocol, use JSON Schema-compatible constraints and run `bun run --filter @accesslint/voiceover schema:generate` to regenerate the schema.
-    bun run test:voiceover
+The SDK uses the [companion engine](https://github.com/AccessLint/screenreaders/blob/main/packages/voiceover-engine/README.md) to run sessions.

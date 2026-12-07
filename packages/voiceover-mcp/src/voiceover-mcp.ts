@@ -1,15 +1,15 @@
 import { isAbsolute } from 'node:path';
-import { openVoiceOver } from '@accesslint/voiceover';
 import {
-  getVoiceOverPermissions,
-  getVoiceOverRunning,
+  getMcpVoiceOverPermissions,
+  getMcpVoiceOverRunning,
+  openMcpSession,
   pairVoiceOverCompanion,
-} from '@accesslint/voiceover/macos';
+  vmMcpSignaturePattern,
+} from '@accesslint/voiceover-engine';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod/v4';
 import manifest from '../package.json' with { type: 'json' };
-import { vmMcpSignaturePattern } from '../../voiceover/src/vm-mcp-challenge.ts';
 import {
   createVoiceOverSessions,
   identity,
@@ -33,10 +33,9 @@ const sessions = createVoiceOverSessions(async (target, options) => {
     }
 
     pairing = await pairVoiceOverCompanion(appBundle, options);
-    process.env.ACCESSLINT_VOICEOVER_COMPANION = pairing.configuration;
   }
 
-  return openVoiceOver(target, options);
+  return openMcpSession(pairing.access, target, options);
 });
 
 const serveMcp = () =>
@@ -76,7 +75,10 @@ const serveMcp = () =>
           });
         }
 
-        const voiceOverRunning = await getVoiceOverRunning({ signal }).catch(() => undefined);
+        const { access } = pairing;
+        const voiceOverRunning = await getMcpVoiceOverRunning(access, { signal }).catch(
+          () => undefined,
+        );
         if (voiceOverRunning === undefined) {
           return result({
             outcome: 'blocked',
@@ -89,7 +91,10 @@ const serveMcp = () =>
           return result(status);
         }
         try {
-          return result({ ...status, permissions: await getVoiceOverPermissions({ signal }) });
+          return result({
+            ...status,
+            permissions: await getMcpVoiceOverPermissions(access, { signal }),
+          });
         } catch (error) {
           return result({
             ...status,
@@ -151,7 +156,6 @@ async function main(bundle: string) {
         return signature;
       },
     });
-    process.env.ACCESSLINT_VOICEOVER_COMPANION = pairing.configuration;
     pairing.signal.throwIfAborted();
     process.stdout.write(`${vmMcpReady}\n`);
     pairing.signal.addEventListener(

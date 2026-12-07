@@ -5,7 +5,7 @@ import { open } from 'node:fs/promises';
 import {
   vmMcpChallengePattern,
   vmMcpKeyFingerprint,
-} from '../../voiceover/src/vm-mcp-challenge.ts';
+} from '../../voiceover-engine/src/vm-mcp-challenge.ts';
 import { readHandshakeLine, vmMcpReady } from './vm-stdio.ts';
 
 async function readPrivateKey(path: string) {

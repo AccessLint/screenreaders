@@ -3,10 +3,6 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { runScript } from './apple-script';
-import { companionAccess, companionDiagnostic } from './companion-client';
-
-export { voiceOverActionInput } from './desktop-actions';
-export { pairVoiceOverCompanion } from './companion-client';
 
 const run = promisify(execFile);
 const helperTimeout = 5_000;
@@ -62,19 +58,3 @@ export async function checkVoiceOverPermissions({ signal }: { signal?: AbortSign
 }
 
 export type VoiceOverPermissions = Awaited<ReturnType<typeof checkVoiceOverPermissions>>;
-
-export async function getVoiceOverRunning({ signal }: { signal?: AbortSignal } = {}) {
-  const access = companionAccess();
-
-  return access
-    ? companionDiagnostic<boolean>(access, 'running', signal)
-    : checkVoiceOverRunning({ signal });
-}
-
-export async function getVoiceOverPermissions({ signal }: { signal?: AbortSignal } = {}) {
-  const access = companionAccess();
-
-  return access
-    ? companionDiagnostic<VoiceOverPermissions>(access, 'permissions', signal)
-    : checkVoiceOverPermissions({ signal });
-}

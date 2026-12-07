@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import type { VoiceOverSession } from '@accesslint/voiceover';
+import type { VoiceOverSession } from '@accesslint/voiceover-protocol';
 import { createConnectedWorker } from '../src/connected-worker.ts';
 import { createVoiceOverSessions } from '../src/voiceover-sessions.ts';
 

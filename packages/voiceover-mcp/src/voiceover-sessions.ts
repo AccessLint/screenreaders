@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type {
-  VoiceOverApplicationSession,
-  VoiceOverCleanup,
-  VoiceOverSession,
-} from '@accesslint/voiceover';
-import { voiceOverActionInput } from '@accesslint/voiceover/macos';
+import {
+  type VoiceOverApplicationSession,
+  type VoiceOverCleanup,
+  type VoiceOverSession,
+  voiceOverActionInput,
+} from '@accesslint/voiceover-protocol';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
 

@@ -1,15 +1,8 @@
-export type { VoiceOverDesktopCommand } from './desktop-actions';
+export type { VoiceOverDesktopCommand } from '../../voiceover-protocol/src/commands';
 export {
-  getVoiceOverLockStatus,
-  recoverVoiceOverLock,
-  type VoiceOverCleanup,
-  type VoiceOverLockStatus,
-} from './desktop-lock';
-export {
-  openVoiceOver,
-  withVoiceOver,
   VoiceOverCommandError,
   VoiceOverStartupError,
+  type VoiceOverCleanup,
   type VoiceOverCommand,
   type VoiceOverCommandReceipt,
   type VoiceOverCursorProgress,
@@ -21,4 +14,5 @@ export {
   type VoiceOverSessionStatus,
   type VoiceOverTarget,
   type VoiceOverWindow,
-} from './voiceover';
+} from '../../voiceover-protocol/src/session';
+export { openVoiceOver, withVoiceOver } from './voiceover';

@@ -22,7 +22,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun run test:voiceover
 ```
 
-The test command runs the VoiceOver SDK and MCP server suites. For tests that drive Safari on a Mac desktop, see the [VoiceOver setup instructions](packages/voiceover/README.md#requirements).
+The test command runs the VoiceOver SDK, [companion engine](packages/voiceover-engine/README.md), and MCP server suites. For tests that drive Safari on a Mac desktop, see the [VoiceOver setup instructions](packages/voiceover/README.md#requirements).
 
 ### Lint and build
 

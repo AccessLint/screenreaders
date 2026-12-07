@@ -25,8 +25,8 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run lint:ts
-      - run: bun run --filter @accesslint/voiceover schema:check
       - run: bun run test:voiceover
+      - run: bun run --filter @accesslint/voiceover-engine schema:check
       - run: bun run --filter @accesslint/voiceover-mcp check
       - name: Stage SDK on npm with provenance
         working-directory: packages/voiceover

@@ -55,9 +55,10 @@ sed '/^-----/d' /private/etc/accesslint-voiceover-mcp.pub | base64 -D | shasum -
 
 Run the gateway on a host that can reach the configured macOS guests over SSH. Use dedicated, logged-in test desktops with the signed companion running and a separate enrolled key for each guest. The gateway exposes Safari navigation and speech for specific test URLs. It allocates one session at a time per guest and authorizes session operations using the caller's OAuth subject and client ID.
 
-Build both executables from the repository root:
+Build the engine and both executables from the repository root.
 
 ```sh
+bun run build:voiceover-engine
 bun run --filter @accesslint/voiceover-mcp build
 bun run --filter @accesslint/voiceover-mcp build:http
 ```
@@ -102,12 +103,12 @@ Start your test site locally, then ask either client to run a check. Replace the
 
 > Use the VoiceOver MCP to open http://localhost:3000/checkout, read the current item, move forward once, and tell me what VoiceOver says. Close the session and confirm cleanup when you’re done.
 
-1. Call `voiceover_session_open` with an authorized test `url` to open a dedicated Safari window, or with an `applicationId` such as `com.apple.TextEdit` to attach to that app’s existing foreground window. The SDK starts VoiceOver if needed.
+1. Call `voiceover_session_open` with an authorized test `url` to open a dedicated Safari window, or with an `applicationId` such as `com.apple.TextEdit` to attach to that app’s existing foreground window. The companion starts VoiceOver if needed.
 2. Pass the returned `sessionId` and a fresh `commandId` to `voiceover_session_command`. Use `{"kind":"read"}` for current-item speech or `{"kind":"move","direction":"forward"}` to move the VoiceOver cursor. Use `{"kind":"observe"}` to get the last phrase and both cursor texts.
-3. Use `{"kind":"act","action":"vo-rotor"}` to open the rotor. Send rotor navigation and selection as separate actions, such as `right`, `down`, `return`, or `escape`. The SDK checks the window before and after the action. Its AppleScript helper also checks the bundle ID, PID, and exact window title before sending input.
+3. Use `{"kind":"act","action":"vo-rotor"}` to open the rotor. Send rotor navigation and selection as separate actions, such as `right`, `down`, `return`, or `escape`. The companion checks the window before and after the action. Its AppleScript helper also checks the bundle ID, PID, and exact window title before sending input.
 4. Call `voiceover_session_close` when finished. If it reports `closing`, use `voiceover_session_status` until it reports the cleanup receipt. Look up a lost command reply with the session and command IDs before deciding whether to send another action.
 
-Keep the test window foreground throughout the session. The SDK begins cleanup if the window loses focus, closes browser windows it opened, and restores VoiceOver to its initial state.
+Keep the test window foreground throughout the session. The companion begins cleanup if the window loses focus, closes browser windows it opened, and restores VoiceOver to its initial state.
 
 Safari WebDriver can intercept desktop input sent to its automation windows. For a test that needs keyboard input delivered to Safari itself, open the test page in a regular Safari window and target `applicationId: "com.apple.Safari"`. [Safari WebDriver input isolation](https://developer.apple.com/documentation/safari-developer-tools/webdriver/#Glass-Panes)
 
@@ -123,7 +124,7 @@ Run from the repository root with the repository’s version of Bun.
 bun install --frozen-lockfile --ignore-scripts
 bun run test:voiceover
 bun run --filter @accesslint/voiceover-mcp check
-bash packages/voiceover/companion/build.sh
+bash packages/voiceover-engine/companion/build.sh
 ```
 
 With the app closed, set `ACCESSLINT_VOICEOVER_TEST_EXECUTABLE` to its `Contents/MacOS/voiceover-mcp` path to run the stdio smoke test through the launcher.

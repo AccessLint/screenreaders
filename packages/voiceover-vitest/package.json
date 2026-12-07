@@ -20,7 +20,7 @@
     "prepack": "bun run build"
   },
   "dependencies": {
-    "@accesslint/voiceover": "^1.0.0"
+    "@accesslint/voiceover": "^1.2.0"
   },
   "peerDependencies": {
     "vitest": "^4.1.0 || ^5.0.0"

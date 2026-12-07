@@ -5,13 +5,11 @@ import { readFile, rm } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { pairVoiceOverCompanion } from '../src/companion-client';
 import {
-  accessSchema,
-  type CompanionRequest,
-  companionDiscoveryPath,
   protocolVersion,
   readCompanionMessages,
   sendCompanionMessage,
-} from '../src/companion-protocol';
+} from '@accesslint/voiceover-protocol';
+import { type CompanionRequest, companionDiscoveryPath } from '../src/companion-protocol';
 import { startCompanion } from '../src/companion-server';
 import { vmMcpKeyFingerprint } from '../src/vm-mcp-challenge';
 
@@ -63,10 +61,11 @@ test('VM MCP proofs are single-use and enrollment revocation invalidates active 
       }
     }
 
-    const access = accessSchema.parse(
-      JSON.parse(Buffer.from(pairing.configuration, 'base64url').toString()),
-    );
+    const { access } = pairing;
     const hello = { op: 'hello', version: protocolVersion, token: access.token } as const;
+    expect(await unauthenticated({ ...hello, version: protocolVersion - 1 })).toMatchObject({
+      error: expect.stringContaining('protocol versions differ'),
+    });
     expect(await unauthenticated(hello)).toEqual({ id: 1, result: null });
     expect(await unauthenticated({ op: 'running' })).toHaveProperty('error');
     await expect(pairVoiceOverCompanion(app, { proveVmKey: async () => captured })).rejects.toThrow(
@@ -93,7 +92,7 @@ test('VM MCP proofs are single-use and enrollment revocation invalidates active 
     const reconnect = await pairVoiceOverCompanion(app, {
       proveVmKey: async (challenge) => proof(challenge),
     });
-    expect(reconnect.configuration).not.toBe(pairing.configuration);
+    expect(reconnect.access.token).not.toBe(pairing.access.token);
     const revoked = once(reconnect.signal, 'abort', { signal: AbortSignal.timeout(3000) });
     await host.revoke();
     await revoked;

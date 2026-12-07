@@ -74,8 +74,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         worker.executableURL = node
         worker.arguments = [
-            resources.appending(path: "node_modules/@accesslint/voiceover/lib/companion-worker.js")
-                .path,
+            resources.appending(
+                path: "node_modules/@accesslint/voiceover-engine/lib/companion-worker.js"
+            )
+            .path,
             Bundle.main.bundleURL.resolvingSymlinksInPath().path,
         ]
         worker.standardInput = control

@@ -37,19 +37,16 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run --filter @accesslint/voiceover schema:check
       - run: bun run test:voiceover
+      - run: bun run --filter @accesslint/voiceover-engine schema:check
       - name: Type-check VoiceOver tests and scripts
         run: |
-          node_modules/.bin/tsc --noEmit --project packages/voiceover/test/tsconfig.json
-          node_modules/.bin/tsc --noEmit --project packages/voiceover/scripts/tsconfig.json
+          node_modules/.bin/tsc --noEmit --project packages/voiceover-engine/test/tsconfig.json
+          node_modules/.bin/tsc --noEmit --project packages/voiceover-engine/scripts/tsconfig.json
           bun run --filter @accesslint/voiceover-mcp check
       - name: Pack the VoiceOver packages
         run: |
           mkdir "$RUNNER_TEMP/voiceover-packages"
-          # Ensure prepack removes outputs from a previous release.
-          mkdir -p packages/voiceover/lib
-          touch packages/voiceover/lib/VoiceOver.js packages/voiceover/lib/Commands.js
           npm pack --workspace @accesslint/voiceover \
             --workspace @accesslint/voiceover-playwright \
             --workspace @accesslint/voiceover-vitest \
@@ -83,7 +80,7 @@ jobs:
       - name: Verify the relocated MCP launcher
         run: |
           companion_dir="$RUNNER_TEMP/voiceover-companion"
-          bash packages/voiceover/companion/build.sh "$companion_dir"
+          bash packages/voiceover-engine/companion/build.sh "$companion_dir"
           relocated_dir="$RUNNER_TEMP/Relocated Companion"
           mkdir "$relocated_dir"
           mv "$companion_dir/VoiceOver Companion.app" "$relocated_dir/"
@@ -101,7 +98,7 @@ jobs:
       - name: Build the XCTest runner
         run: |
           xcodebuild build-for-testing -quiet \
-            -project packages/voiceover/native/VoiceOverRunner.xcodeproj \
+            -project packages/voiceover-engine/native/VoiceOverRunner.xcodeproj \
             -scheme VoiceOverRunner -configuration Debug -sdk macosx \
             -destination 'platform=macOS,arch=arm64' \
             -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/voiceover-xcode"

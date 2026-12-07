@@ -3,37 +3,36 @@ import { once } from 'node:events';
 import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { openCompanionSession } from './companion-client';
 import { dirname, join } from 'node:path';
 import {
   accessSchema,
-  clientMessage,
   type CompanionMessage,
-  type CompanionRequest,
-  companionDiscoveryPath,
   protocolVersion,
   readCompanionMessages,
   sendCompanionMessage,
-  type targetSchema,
-} from './companion-protocol';
-import { errorMessage, getVoiceOverLockStatus } from './desktop-lock';
+  targetSchema,
+  errorMessage,
+  VoiceOverCommandError,
+  VoiceOverStartupError,
+} from '@accesslint/voiceover-protocol';
+import { clientMessage, type CompanionRequest, companionDiscoveryPath } from './companion-protocol';
+import { getVoiceOverLockStatus } from './desktop-lock';
 import { checkVoiceOverPermissions, checkVoiceOverRunning } from './macos';
-import { openLocalSession, VoiceOverCommandError, VoiceOverStartupError } from './voiceover';
+import { openLocalSession } from './voiceover';
 import { vmMcpChallengePrefix } from './vm-mcp-challenge';
 import { readVmMcpEnrollment } from './vm-mcp-enrollment';
 
 type LocalSession = Awaited<ReturnType<typeof openLocalSession>>;
 type Target = typeof targetSchema._output;
-type Connection = {
+type SessionOwner = { handle?: LocalSession; token?: string; hosted?: true };
+type Connection = SessionOwner & {
   socket: Socket;
-  token?: string;
   pairToken?: string;
   vmChallenge?: { text: string; fingerprint: string; expiresAt: number };
-  handle?: LocalSession;
   commandKeys: Map<string, string>;
 };
 type Run = {
-  owner: Connection;
+  owner: SessionOwner;
   abort: AbortController;
   startup: Promise<LocalSession>;
 };
@@ -71,7 +70,6 @@ export async function startCompanion(
   const path = join(directory, 'host.sock');
   const connections = new Set<Connection>();
   let grant: string | undefined;
-  let hostedGrant: string | undefined;
   let expiry: NodeJS.Timeout | undefined;
   let current: Run | undefined;
   let closing = false;
@@ -242,7 +240,12 @@ export async function startCompanion(
     return issueMcpGrant(owner, enrolled.fingerprint);
   }
 
-  async function open(owner: Connection, target: Target, signal: AbortSignal) {
+  async function open(
+    owner: SessionOwner,
+    target: Target,
+    signal: AbortSignal,
+    notify?: () => void,
+  ) {
     if (current || closing) {
       throw new Error('The VoiceOver companion is busy. Stop or close the active session.');
     }
@@ -268,18 +271,18 @@ export async function startCompanion(
     try {
       const handle = await startup;
       owner.handle = handle;
-      snapshot(owner);
+      notify?.();
       handle.session.signal.addEventListener(
         'abort',
         () => {
-          snapshot(owner);
+          notify?.();
           report({ status: 'Ending session…', target: label, active: true });
         },
         { once: true },
       );
       void handle.finished.then(
         (cleanup) => {
-          snapshot(owner);
+          notify?.();
           if (current === run) {
             current = undefined;
             report({
@@ -301,7 +304,7 @@ export async function startCompanion(
 
       report({ status: 'Session active', target: label, active: true });
 
-      return handle.session.capabilities;
+      return handle;
     } catch (error) {
       if (current === run) {
         current = undefined;
@@ -358,9 +361,7 @@ export async function startCompanion(
       if (mcpGrants.get(request.token)?.vmFingerprint) {
         refreshVmEnrollment();
       }
-      const hasGrant = [grant, hostedGrant].some(
-        (key) => key && timingSafeEqual(Buffer.from(request.token), Buffer.from(key)),
-      );
+      const hasGrant = grant && timingSafeEqual(Buffer.from(request.token), Buffer.from(grant));
       if (!hasGrant && !mcpGrants.has(request.token)) {
         throw new Error(
           'VoiceOver companion access expired or was revoked. Copy fresh SDK access.',
@@ -376,16 +377,17 @@ export async function startCompanion(
     if (owner.token && mcpGrants.get(owner.token)?.vmFingerprint) {
       refreshVmEnrollment();
     }
-    const authorized =
-      owner.token &&
-      (owner.token === grant || owner.token === hostedGrant || mcpGrants.has(owner.token));
+    const authorized = owner.token && (owner.token === grant || mcpGrants.has(owner.token));
     if (!authorized && !(request.op === 'close' && owner.handle)) {
       throw new Error('VoiceOver companion access expired or was revoked. Copy fresh SDK access.');
     }
 
     switch (request.op) {
-      case 'open':
-        return await open(owner, request.target, signal);
+      case 'open': {
+        const handle = await open(owner, request.target, signal, () => snapshot(owner));
+
+        return handle.session.capabilities;
+      }
       case 'permissions':
         return checkVoiceOverPermissions({ signal });
       case 'running':
@@ -569,9 +571,7 @@ export async function startCompanion(
   }
 
   async function revokeHosted() {
-    const revoked = hostedGrant;
-    hostedGrant = undefined;
-    if (revoked && current?.owner.token === revoked) {
+    if (current?.owner.hosted) {
       await stop('AccessLint worker access was disconnected.');
     }
   }
@@ -590,12 +590,7 @@ export async function startCompanion(
       if (!(target instanceof URL)) {
         throw new Error('AccessLint workers can open Safari test URLs.');
       }
-      hostedGrant ??= randomBytes(32).toString('hex');
-      const handle = await openCompanionSession(
-        { socket: path, token: hostedGrant },
-        { url: target.href },
-        signal,
-      );
+      const handle = await open({ hosted: true }, targetSchema.parse({ url: target.href }), signal);
 
       return handle.session;
     },

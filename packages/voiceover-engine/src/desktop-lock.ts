@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { errorMessage, type VoiceOverCleanup } from '@accesslint/voiceover-protocol';
 import * as z from 'zod';
 
 import type { RunnerMessage } from './runner-protocol';
@@ -74,7 +75,7 @@ export function processExists(pid: number): boolean {
 function busy(directory: string): Error {
   return Object.assign(
     new Error(
-      `The VoiceOver desktop is locked at ${directory}. Inspect it with getVoiceOverLockStatus().`,
+      `The VoiceOver desktop is locked at ${directory}. Inspect it with the companion diagnostics status command.`,
     ),
     { code: 'VOICEOVER_DESKTOP_BUSY' },
   );
@@ -233,7 +234,8 @@ export function inspectDesktopLock(cache: string): VoiceOverLockStatus {
     return {
       ...info,
       state: 'cleanup-unverified',
-      detail: 'Call recoverVoiceOverLock() with this run ID to verify the current VoiceOver state.',
+      detail:
+        'Run the companion diagnostics recover command with this run ID to verify the current VoiceOver state.',
     };
   }
 
@@ -285,7 +287,7 @@ export function recoverDesktopLock(
 
     if (record.runId !== runId) {
       throw new Error(
-        `The VoiceOver desktop lock belongs to ${record.runId}. Inspect it with getVoiceOverLockStatus().`,
+        `The VoiceOver desktop lock belongs to ${record.runId}. Inspect it with the companion diagnostics status command.`,
       );
     }
 
@@ -319,18 +321,6 @@ export function recoverDesktopLock(
   } finally {
     release();
   }
-}
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-export interface VoiceOverCleanup {
-  status: 'verified' | 'unverified';
-  voiceover: 'restored' | 'unchanged' | 'unverified';
-  browser: 'closed' | 'not-launched' | 'unverified';
-  reason: string;
-  diagnostics?: string;
 }
 
 export function createDesktopJournal(lease: DesktopLease) {

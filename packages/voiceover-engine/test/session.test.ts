@@ -4,7 +4,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { openVoiceOver, VoiceOverCommandError, withVoiceOver } from '../src';
+import { VoiceOverCommandError } from '@accesslint/voiceover-protocol';
+import { openVoiceOver, withVoiceOver } from '../../voiceover/src';
 import * as appleScript from '../src/apple-script';
 import { startCompanion } from '../src/companion-server';
 import * as desktopLock from '../src/desktop-lock';
@@ -22,8 +23,11 @@ afterEach(() => mock.restore());
 function desktopFixture(launch: desktopRunner.XCTestRunner) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'accesslint-session-test-'));
   const lock = path.join(directory, 'desktop.lock');
-  fs.mkdirSync(lock);
-  spyOn(desktopLock, 'acquireDesktopLock').mockReturnValue({ directory: lock, release() {} });
+  spyOn(desktopLock, 'acquireDesktopLock').mockImplementation(() => {
+    fs.mkdirSync(lock);
+
+    return { directory: lock, release() {} };
+  });
   spyOn(desktopRunner, 'prepareXCTest').mockReturnValue(launch);
 
   return { directory, lock };
@@ -40,7 +44,7 @@ async function companionFixture(directory: string) {
   });
   process.env.ACCESSLINT_VOICEOVER_COMPANION = host.authorize();
 
-  return async () => {
+  async function dispose() {
     try {
       await host.shutdown();
     } finally {
@@ -51,7 +55,9 @@ async function companionFixture(directory: string) {
       }
       fs.rmSync(directory, { recursive: true, force: true });
     }
-  };
+  }
+
+  return { host, dispose };
 }
 
 function stubSafariTarget() {
@@ -234,7 +240,7 @@ test.each(['openVoiceOver', 'withVoiceOver'] as const)(
       }
       run.receive({ kind: 'event', event: 'restored' });
     });
-    const dispose = await companionFixture(directory);
+    const { dispose } = await companionFixture(directory);
 
     try {
       if (api === 'openVoiceOver') {
@@ -354,6 +360,41 @@ test('confirms the Safari target, reuses its command cursor, and cleans up when 
   }
 });
 
+test('hosted sessions share the SDK desktop lease and close when hosted access is revoked', async () => {
+  stubSafariTarget();
+  const { directory } = desktopFixture(async (run, { signal }) => {
+    run.connect((message) => {
+      if (message.kind === 'ack' && message.event === 'target-matched') {
+        run.receive({ kind: 'event', event: 'voiceover-owned', initiallyEnabled: false });
+        run.receive({ kind: 'event', event: 'ready' });
+      }
+    });
+    run.receive({ kind: 'event', event: 'target-matched' });
+    while (!signal?.aborted) {
+      await delay(5);
+    }
+    run.receive({ kind: 'event', event: 'restored' });
+  });
+  const { host, dispose } = await companionFixture(directory);
+  try {
+    const signal = new AbortController().signal;
+    await expect(
+      host.openHosted({ applicationId: 'com.apple.Safari' }, { signal }),
+    ).rejects.toThrow('can open Safari test URLs');
+    const hosted = await host.openHosted(new URL(url), { signal });
+    await expect(openVoiceOver(url)).rejects.toThrow('companion is busy');
+    await host.revokeHosted();
+    expect(await hosted.close()).toMatchObject({ status: 'verified' });
+
+    const sdk = await openVoiceOver(url);
+    await host.revokeHosted();
+    expect(sdk.signal.aborted).toBe(false);
+    expect(await sdk.close()).toMatchObject({ status: 'verified' });
+  } finally {
+    await dispose();
+  }
+});
+
 test('waits for Safari startup to settle before releasing the lock on cancellation', async () => {
   const { directory, lock } = desktopFixture(async () => {
     throw new Error('XCTest should not start.');
@@ -397,7 +438,7 @@ test('withVoiceOver keeps diagnostics and propagates the callback error', async 
       await delay(5);
     }
   });
-  const dispose = await companionFixture(directory);
+  const { dispose } = await companionFixture(directory);
   let session: Awaited<ReturnType<typeof openLocalSession>>['session'] | undefined;
 
   try {

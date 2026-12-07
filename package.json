@@ -3,15 +3,16 @@
   "packageManager": "bun@1.4.5",
   "workspaces": ["packages/*"],
   "scripts": {
-    "build:voiceover": "bun run format && bun run lint && bun run --filter '@accesslint/voiceover*' build",
+    "build:voiceover": "bun run format && bun run lint && bun run build:voiceover-engine && bun run --filter @accesslint/voiceover build && bun run --filter @accesslint/voiceover-playwright build && bun run --filter @accesslint/voiceover-vitest build && bun run --filter @accesslint/voiceover-mcp build",
+    "build:voiceover-engine": "bun run --filter @accesslint/voiceover-protocol build && bun run --filter @accesslint/voiceover-engine build",
     "lint": "bun run lint:ts && bun run lint:swift",
     "lint:ts": "biome check --diagnostic-level=warn --error-on-warnings .",
-    "lint:swift": "xcrun swift-format lint --strict --recursive packages/voiceover/native packages/voiceover/test packages/voiceover/companion",
+    "lint:swift": "xcrun swift-format lint --strict --recursive packages/voiceover-engine/native packages/voiceover-engine/test packages/voiceover-engine/companion",
     "format": "bun run format:ts && bun run format:swift",
     "format:ts": "biome check --write --only=plugin .",
-    "format:swift": "xcrun swift-format format --in-place --recursive packages/voiceover/native packages/voiceover/test packages/voiceover/companion",
+    "format:swift": "xcrun swift-format format --in-place --recursive packages/voiceover-engine/native packages/voiceover-engine/test packages/voiceover-engine/companion",
     "test:auto-vo": "bun run --filter @accesslint/auto-vo test",
-    "test:voiceover": "bun run --filter @accesslint/voiceover test && bun run --filter @accesslint/voiceover build && bun run --filter @accesslint/voiceover-mcp test"
+    "test:voiceover": "bun run build:voiceover-engine && bun run --filter @accesslint/voiceover-engine test && bun run --filter @accesslint/voiceover build && bun run --filter @accesslint/voiceover-mcp test"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

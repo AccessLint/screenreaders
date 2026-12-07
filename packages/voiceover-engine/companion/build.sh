@@ -48,7 +48,9 @@ fi
 
 (
     cd "$repo"
-    npm pack --silent --workspace @accesslint/voiceover --pack-destination "$staging" > /dev/null
+    bun run build:voiceover-engine >&2
+    npm pack --silent --ignore-scripts --workspace @accesslint/voiceover-protocol \
+        --workspace @accesslint/voiceover-engine --pack-destination "$staging" > /dev/null
     bun run --filter @accesslint/voiceover-mcp build >&2
 )
 dependencies="$staging/dependencies"
@@ -56,8 +58,11 @@ npm install --prefix "$dependencies" --ignore-scripts --no-audit --no-fund --no-
     "$staging"/*.tgz > /dev/null
 rm -f "$dependencies/node_modules/.package-lock.json"
 /usr/bin/ditto "$dependencies/node_modules" "$contents/Resources/node_modules"
-if [[ ! -f "$contents/Resources/node_modules/@accesslint/voiceover/lib/companion-worker.js" ]]; then
-    printf 'Bundled VoiceOver SDK is missing companion-worker.js.\n' >&2
+scope="$contents/Resources/node_modules/@accesslint"
+if [[ ! -f "$scope/voiceover-engine/lib/companion-worker.js" ||
+      ! -f "$scope/voiceover-engine/native/VoiceOverRunner.xcodeproj/project.pbxproj" ||
+      ! -f "$scope/voiceover-protocol/lib/index.js" ]]; then
+    printf 'Bundled VoiceOver engine is missing the companion worker, native runner project, or protocol.\n' >&2
     exit 1
 fi
 cp "$repo/packages/voiceover-mcp/lib/voiceover-mcp.cjs" "$contents/Resources/"

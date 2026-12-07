@@ -1,0 +1,40 @@
+{
+  "name": "@accesslint/voiceover-engine",
+  "version": "0.1.0",
+  "description": "Private macOS engine for VoiceOver Companion",
+  "files": [
+    "lib/*.js",
+    "lib/*.d.ts",
+    "native/CheckPermissions.js",
+    "native/*.applescript",
+    "native/*.swift",
+    "native/VoiceOverBundleIdentifier.plist",
+    "native/VoiceOverRunner.xcodeproj/project.pbxproj",
+    "native/VoiceOverRunner.xcodeproj/xcshareddata/xcschemes/*.xcscheme"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && tsc",
+    "prepack": "bun run build",
+    "schema:generate": "bun scripts/export-runner-schema.ts",
+    "schema:check": "bun scripts/export-runner-schema.ts --check",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/node": "^22",
+    "@types/ws": "8.18.2",
+    "ajv": "8.20.0"
+  },
+  "dependencies": {
+    "@accesslint/voiceover-protocol": "0.1.0",
+    "ws": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "private": true,
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "license": "MIT"
+}

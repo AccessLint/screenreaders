@@ -1,96 +1,26 @@
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import { z } from 'zod';
-import type { VoiceOverWindow } from './voiceover';
+import {
+  type ActResult,
+  type Observation,
+  type ObserveResult,
+  sampleSchema,
+  type voiceOverActionInput,
+  type VoiceOverWindow,
+} from '@accesslint/voiceover-protocol';
+import type { z } from 'zod';
 
 const inputScript = 'send-key.applescript';
 const observationScript = 'observe.applescript';
-const afterLastCharacter = '(?![\\s\\S])';
 const navigationObservationMs = 500;
 const defaultObservationMs = 1000;
 
-const actionSchema = z.enum([
-  'vo-next',
-  'vo-previous',
-  'vo-interact',
-  'vo-stop-interacting',
-  'vo-to-keyboard',
-  'vo-activate',
-  'vo-rotor',
-  'left',
-  'right',
-  'up',
-  'down',
-  'return',
-  'escape',
-  'tab',
-  'shift-tab',
-  'type-test-text',
-]);
-
-export const voiceOverActionInput = z.strictObject({
-  action: actionSchema,
-  text: z
-    .string()
-    .min(1)
-    .max(1024)
-    .regex(new RegExp(`^[ -~]+${afterLastCharacter}`))
-    .optional()
-    .describe('Printable ASCII test data. Required only for type-test-text.'),
-  observationMs: z
-    .number()
-    .int()
-    .min(100)
-    .max(5000)
-    .optional()
-    .describe(
-      'Maximum time after input to accept samples. Defaults to 500 for sequential navigation and 1000 otherwise.',
-    ),
-  expectedPhrase: z
-    .string()
-    .min(1)
-    .max(1024)
-    .optional()
-    .describe(
-      'Case-sensitive text to wait for in a fresh VoiceOver phrase. Return early once observed.',
-    ),
-});
-
-export const desktopCommandSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('observe') }),
-  voiceOverActionInput.extend({ kind: z.literal('act') }),
-]);
-export type VoiceOverDesktopCommand = z.infer<typeof desktopCommandSchema>;
-
-const sampleSchema = z.object({
-  phrase: z.string(),
-  voiceOverCursor: z.string(),
-  keyboardCursor: z.string(),
-});
-
-type Observation = z.infer<typeof sampleSchema> & { timeMs: number };
 type Options = { signal?: AbortSignal };
 export type RunScript = (
   script: typeof inputScript | typeof observationScript,
   args: string[],
   options?: Options,
 ) => Promise<string>;
-
-export type ObserveResult = {
-  outcome: 'observed' | 'blocked';
-  message?: string;
-  observation?: Observation;
-};
-
-export type ActResult = {
-  outcome: 'observed' | 'blocked' | 'interrupted';
-  actionStatus: 'not-sent' | 'sent' | 'unknown';
-  message?: string;
-  action?: z.infer<typeof actionSchema>;
-  baseline?: Observation;
-  samples?: Observation[];
-  after?: Observation;
-};
 
 function describeError(error: unknown) {
   const stderr =
