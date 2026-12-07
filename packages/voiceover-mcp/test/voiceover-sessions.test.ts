@@ -144,6 +144,7 @@ test('an outbound worker keeps its credential private and reports native cleanup
   const finished = Promise.withResolvers<void>();
   const { sdk, calls } = fixture();
   let pairingCode: string | undefined;
+  let openDispatched = false;
   const worker = createConnectedWorker({
     report(event) {
       pairingCode ??= event.pairingCode;
@@ -203,6 +204,12 @@ test('an outbound worker keeps its credential private and reports native cleanup
 
           return Response.json({});
         }
+
+        if (openDispatched) {
+          return Response.json({});
+        }
+
+        openDispatched = true;
 
         return Response.json({
           operation: { id: opened, kind: 'open', arguments: { url: sdk.url } },
