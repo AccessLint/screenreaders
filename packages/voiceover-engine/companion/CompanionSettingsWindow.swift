@@ -19,13 +19,8 @@ final class CompanionSettingsWindow: NSWindow {
         revokeButton = NSButton(title: "Revoke All Access", target: target, action: revoke)
         codexButton = NSButton(title: "Copy Codex Setup", target: target, action: copyCodex)
 
-        #if VOICEOVER_CONNECT_PILOT
-            let height: CGFloat = 355
-        #else
-            let height: CGFloat = 270
-        #endif
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 490, height: height),
+            contentRect: NSRect(x: 0, y: 0, width: 490, height: 355),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         self.title = title
         isReleasedWhenClosed = false
@@ -40,13 +35,11 @@ final class CompanionSettingsWindow: NSWindow {
         let divider = NSBox()
         divider.boxType = .separator
 
-        var rows: [NSView] = [Self.heading("Setup"), sdkRow, codexRow, divider, accessRow]
-        #if VOICEOVER_CONNECT_PILOT
-            let connectedRow = Self.row(
-                "AccessLint", detail: connectionDetail, button: connectedButton)
-            rows.append(connectedRow)
-        #endif
-        let stack = NSStackView(views: rows)
+        let connectedRow = Self.row(
+            "AccessLint", detail: connectionDetail, button: connectedButton)
+        let stack = NSStackView(views: [
+            Self.heading("Setup"), sdkRow, codexRow, divider, accessRow, connectedRow,
+        ])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 16
@@ -64,10 +57,8 @@ final class CompanionSettingsWindow: NSWindow {
             codexRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             divider.widthAnchor.constraint(equalTo: stack.widthAnchor),
             accessRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            connectedRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
-        #if VOICEOVER_CONNECT_PILOT
-            connectedRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        #endif
         center()
     }
 

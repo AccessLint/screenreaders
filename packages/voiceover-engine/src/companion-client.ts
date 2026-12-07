@@ -9,23 +9,12 @@ import {
   protocolVersion,
   type VoiceOverTarget,
 } from '@accesslint/voiceover-protocol';
-import {
-  type CompanionRequest,
-  companionDiscoveryPath,
-  type PrivateRequest,
-  vmMcpChallengeSchema,
-} from './companion-protocol';
+import { companionDiscoveryPath, type PrivateRequest } from './companion-protocol';
 import type { VoiceOverPermissions } from './macos';
 
 type Options = { signal?: AbortSignal };
 
-export async function pairVoiceOverCompanion(
-  appBundle: string,
-  {
-    signal,
-    proveVmKey,
-  }: Options & { proveVmKey?: (challenge: string, signal: AbortSignal) => Promise<string> } = {},
-) {
+export async function pairVoiceOverCompanion(appBundle: string, { signal }: Options = {}) {
   let path: string;
   try {
     const locator = await readFile(companionDiscoveryPath(appBundle), { encoding: 'utf8', signal });
@@ -41,18 +30,11 @@ export async function pairVoiceOverCompanion(
   const deadline = AbortSignal.timeout(40_000);
   const approval = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
-    let request: CompanionRequest = { op: 'pair-mcp', version: protocolVersion };
-    if (proveVmKey) {
-      const challenge = await connection.request(
-        { op: 'vm-mcp-challenge', version: protocolVersion },
-        approval,
-        false,
-      );
-      const signature = await proveVmKey(vmMcpChallengeSchema.parse(challenge.result), approval);
-      request = { op: 'pair-vm-mcp', version: protocolVersion, signature };
-    }
-
-    const { result } = await connection.request(request, approval, false);
+    const { result } = await connection.request(
+      { op: 'pair-mcp', version: protocolVersion },
+      approval,
+      false,
+    );
     const access = accessSchema.parse(result);
     if (access.socket !== path) {
       throw new Error('The VoiceOver companion returned access for a different socket.');

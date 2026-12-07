@@ -2,26 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { GatewayConfig } from './gateway-config.ts';
+import type { VoiceOverCleanup, VoiceOverCommand } from '@accesslint/voiceover-protocol';
+import { createVoiceOverSessions } from './voiceover-sessions.ts';
 
 type Output = Record<string, unknown>;
-type Call = (
-  tool: string,
-  args: Output,
-  options?: { signal?: AbortSignal; timeout?: number },
-) => Promise<Output>;
-export type GuestConnection = { call: Call; disconnect: () => Promise<void> };
-
-type Lease<Guest> = {
+type Lease = {
   id: string;
   principal: string;
-  guest: Guest;
-  marker: string;
   expiresAt: number;
   idleUntil: number;
+  sessions: ReturnType<typeof createVoiceOverSessions>;
+  startup: AbortController;
+  dispatched: boolean;
   opening: Promise<Output>;
-  connection?: GuestConnection;
-  remoteId?: string;
+  started: boolean;
   closing?: Promise<void>;
   busy: boolean;
 };
@@ -33,12 +27,10 @@ function unavailable() {
   return { outcome: 'missing' };
 }
 
-function cleanupReceipt(output: Output) {
-  if (output.phase !== 'closed' || !output.cleanup || typeof output.cleanup !== 'object') {
-    return undefined;
+function cleanupReceipt(cleanup?: VoiceOverCleanup) {
+  if (!cleanup) {
+    return { status: 'unverified' };
   }
-
-  const cleanup = output.cleanup as Output;
   const verified =
     cleanup.status === 'verified' &&
     (cleanup.browser === 'closed' || cleanup.browser === 'not-launched') &&
@@ -51,23 +43,25 @@ function cleanupReceipt(output: Output) {
   };
 }
 
-export function createGatewayLeases<Guest extends { id: string }>(
-  config: Pick<GatewayConfig, 'stateDirectory' | 'testUrls'> & { guests: Guest[] },
-  connect: (guest: Guest) => Promise<GuestConnection>,
+export function createGatewayLeases(
+  stateDirectory: string,
+  testUrl: string,
+  open: Parameters<typeof createVoiceOverSessions>[0],
 ) {
-  mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 });
-  const state = lstatSync(config.stateDirectory);
+  mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
+  const state = lstatSync(stateDirectory);
   if (!state.isDirectory() || state.uid !== process.getuid?.() || state.mode & 0o077) {
     throw new Error('The gateway state directory must be private and owned by its service user.');
   }
 
-  const permitted = new Set(config.testUrls);
-  const active = new Map<string, Lease<Guest>>();
+  const marker = join(stateDirectory, 'desktop.lease');
+  const permitted = new URL(testUrl).href;
   const completed = new Map<string, { principal: string; receipt: Output }>();
+  let active: Lease | undefined;
   let stopping = false;
 
-  function finish(lease: Lease<Guest>, receipt: Output, reusable: boolean) {
-    active.delete(lease.id);
+  function finish(lease: Lease, receipt: Output, reusable: boolean) {
+    active = undefined;
     completed.set(lease.id, { principal: lease.principal, receipt });
     if (completed.size > receiptLimit) {
       const oldest = completed.keys().next().value;
@@ -78,110 +72,103 @@ export function createGatewayLeases<Guest extends { id: string }>(
 
     if (reusable) {
       try {
-        unlinkSync(lease.marker);
+        unlinkSync(marker);
       } catch {
-        console.error(`Could not release the state marker for guest "${lease.guest.id}".`);
+        console.error('Could not release the hosted VoiceOver desktop lease.');
       }
     } else {
-      console.error(`VoiceOver guest "${lease.guest.id}" needs cleanup verification before reuse.`);
+      console.error('The hosted VoiceOver desktop needs cleanup verification before reuse.');
     }
   }
 
-  async function disconnect(lease: Lease<Guest>) {
-    await lease.connection?.disconnect().catch(() => {
-      console.error(`Could not close the MCP connection to guest "${lease.guest.id}".`);
-    });
-  }
-
-  function close(lease: Lease<Guest>) {
+  function close(lease: Lease) {
     lease.closing ??= (async () => {
+      lease.startup.abort(new Error('The hosted VoiceOver session is closing.'));
       await lease.opening;
-      if (!active.has(lease.id)) {
+      if (active !== lease) {
         return;
       }
 
-      let cleanup: ReturnType<typeof cleanupReceipt>;
-      if (lease.remoteId && lease.connection) {
-        const target = { sessionId: lease.remoteId };
-        const deadline = AbortSignal.timeout(35_000);
-        try {
-          let receipt = await lease.connection.call('voiceover_session_close', target, {
-            signal: deadline,
-          });
-          while (receipt.phase !== 'closed') {
-            await delay(750, undefined, { signal: deadline });
-            receipt = await lease.connection.call('voiceover_session_status', target, {
-              signal: deadline,
-            });
-          }
-          cleanup = cleanupReceipt(receipt);
-        } catch {
-          // The marker remains when the guest cannot confirm cleanup.
+      const { sessions } = lease;
+      let cleanup = cleanupReceipt();
+      const deadline = AbortSignal.timeout(35_000);
+      try {
+        let status = await sessions.close(lease.id, deadline);
+        while ('phase' in status && status.phase !== 'closed') {
+          await delay(750, undefined, { signal: deadline });
+          status = sessions.status(lease.id);
         }
+        cleanup = cleanupReceipt('cleanup' in status ? status.cleanup : undefined);
+      } catch {
+        // The marker remains when the session cannot confirm cleanup.
       }
 
-      await disconnect(lease);
+      await sessions.shutdown();
       finish(
         lease,
-        { sessionId: lease.id, phase: 'closed', cleanup: cleanup ?? { status: 'unverified' } },
-        cleanup?.status === 'verified',
+        { sessionId: lease.id, phase: 'closed', cleanup },
+        cleanup.status === 'verified',
       );
     })();
 
     return lease.closing;
   }
 
-  function scheduleClose(lease: Lease<Guest>) {
+  function scheduleClose(lease: Lease) {
     void close(lease).catch(() => {
-      console.error(`Could not finish closing VoiceOver guest "${lease.guest.id}".`);
+      console.error('Could not finish closing the hosted VoiceOver session.');
     });
   }
 
   const sweep = setInterval(() => {
-    const now = Date.now();
-    for (const lease of active.values()) {
-      if (lease.remoteId && (now >= lease.idleUntil || now >= lease.expiresAt)) {
-        scheduleClose(lease);
-      }
+    if (active?.started && Date.now() >= Math.min(active.idleUntil, active.expiresAt)) {
+      scheduleClose(active);
     }
   }, 1000);
   sweep.unref();
 
-  function allocate(principal: string) {
-    const id = randomUUID();
-    for (const guest of config.guests) {
-      const marker = join(config.stateDirectory, `${guest.id}.lease`);
-      try {
-        writeFileSync(marker, `${id}\n`, { flag: 'wx', mode: 0o600, flush: true });
-      } catch (error) {
-        if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
-          continue;
-        }
+  function allocate(principal: string): Lease | undefined {
+    if (active) {
+      return;
+    }
 
-        throw error;
+    const id = randomUUID();
+    try {
+      writeFileSync(marker, `${id}\n`, { flag: 'wx', mode: 0o600, flush: true });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+        return;
       }
 
-      const now = Date.now();
-      const lease: Lease<Guest> = {
-        id,
-        principal,
-        guest,
-        marker,
-        expiresAt: now + lifetimeMs,
-        idleUntil: now + idleMs,
-        opening: Promise.resolve({}),
-        busy: false,
-      };
-      active.set(id, lease);
-
-      return lease;
+      throw error;
     }
+
+    const now = Date.now();
+    const lease: Lease = {
+      id,
+      principal,
+      expiresAt: now + lifetimeMs,
+      idleUntil: now + idleMs,
+      startup: new AbortController(),
+      dispatched: false,
+      sessions: createVoiceOverSessions((target, options) => {
+        options.signal.throwIfAborted();
+        lease.dispatched = true;
+
+        return open(target, options);
+      }),
+      opening: Promise.resolve({}),
+      started: false,
+      busy: false,
+    };
+
+    active = lease;
+
+    return lease;
   }
 
   function owned(principal: string, id: string) {
-    const lease = active.get(id);
-
-    return lease?.principal === principal ? lease : undefined;
+    return active?.id === id && active.principal === principal ? active : undefined;
   }
 
   function terminal(principal: string, id: string) {
@@ -192,8 +179,7 @@ export function createGatewayLeases<Guest extends { id: string }>(
 
   return {
     async open(principal: string, input: string, signal: AbortSignal) {
-      const url = URL.parse(input);
-      if (!url || !permitted.has(url.href)) {
+      if (URL.parse(input)?.href !== permitted) {
         return { outcome: 'blocked', reason: 'The test URL is outside the gateway allowlist.' };
       }
 
@@ -203,32 +189,28 @@ export function createGatewayLeases<Guest extends { id: string }>(
 
       const lease = allocate(principal);
       if (!lease) {
-        return { outcome: 'busy', reason: 'No VoiceOver guest is available.' };
+        return { outcome: 'busy', reason: 'The VoiceOver desktop is unavailable.' };
       }
 
+      const { sessions } = lease;
       lease.opening = (async () => {
-        let dispatched = false;
         try {
-          lease.connection = await connect(lease.guest);
-          if (signal.aborted || stopping) {
-            throw new Error('Session cancelled before dispatch.');
-          }
-          dispatched = true;
-          // Keep listening for the remote session ID if the HTTP client disconnects.
-          const reply = await lease.connection.call(
-            'voiceover_session_open',
-            { url: url.href },
-            { timeout: 120_000 },
+          const reply = await sessions.open(
+            { url: permitted },
+            {
+              sessionId: lease.id,
+              signal: AbortSignal.any([signal, lease.startup.signal, AbortSignal.timeout(120_000)]),
+            },
           );
-          if (reply.outcome === 'opened' && typeof reply.sessionId === 'string') {
-            lease.remoteId = reply.sessionId;
+          if (reply.outcome === 'opened') {
+            lease.started = true;
             lease.idleUntil = Date.now() + idleMs;
 
             return {
               outcome: 'opened',
               phase: 'ready',
               sessionId: lease.id,
-              url: url.href,
+              url: permitted,
               capabilities: ['read', 'move'],
               expiresAt: lease.expiresAt,
               idleExpiresAt: lease.idleUntil,
@@ -236,35 +218,41 @@ export function createGatewayLeases<Guest extends { id: string }>(
           }
 
           const busy = reply.outcome === 'busy';
-          await disconnect(lease);
-          finish(
-            lease,
-            { outcome: 'missing' },
-            busy || cleanupReceipt(reply)?.status === 'verified',
-          );
+          const cleanup = cleanupReceipt('cleanup' in reply ? reply.cleanup : undefined);
+          await sessions.shutdown();
+          finish(lease, unavailable(), !lease.dispatched || busy || cleanup.status === 'verified');
 
           return {
             outcome: busy ? 'busy' : 'blocked',
-            reason: 'The guest could not open a VoiceOver session.',
+            reason: 'The desktop could not open a VoiceOver session.',
           };
         } catch {
-          await disconnect(lease);
-          finish(lease, { outcome: 'missing' }, !dispatched);
+          await sessions.shutdown();
+          finish(lease, unavailable(), !lease.dispatched);
 
-          return { outcome: 'blocked', reason: 'The guest could not open a VoiceOver session.' };
+          return { outcome: 'blocked', reason: 'The desktop could not open a VoiceOver session.' };
         }
       })();
+
       const output = await lease.opening;
-      if (lease.remoteId && (signal.aborted || stopping)) {
+      if (lease.started && (signal.aborted || stopping)) {
         scheduleClose(lease);
       }
 
       return output;
     },
 
-    async command(principal: string, sessionId: string, args: Output, signal: AbortSignal) {
+    async command(
+      principal: string,
+      {
+        sessionId,
+        commandId,
+        command,
+      }: { sessionId: string; commandId: string; command: VoiceOverCommand },
+      signal: AbortSignal,
+    ) {
       const lease = owned(principal, sessionId);
-      if (!lease?.remoteId || !lease.connection) {
+      if (!lease?.started) {
         return { ...unavailable(), dispatch: 'not-sent' };
       }
 
@@ -281,23 +269,19 @@ export function createGatewayLeases<Guest extends { id: string }>(
       lease.busy = true;
       lease.idleUntil = Date.now() + idleMs;
       try {
-        const reply = await lease.connection.call(
-          'voiceover_session_command',
-          { ...args, sessionId: lease.remoteId },
-          { signal },
-        );
+        const reply = await lease.sessions.command({ sessionId, commandId, command }, { signal });
         if (signal.aborted || (reply.outcome === 'interrupted' && reply.dispatch === 'unknown')) {
           scheduleClose(lease);
         }
 
         return {
           sessionId,
-          commandId: args.commandId,
+          commandId,
           outcome: reply.outcome,
           dispatch: reply.dispatch,
-          speech: reply.speech,
-          source: reply.source,
-          cursorProgress: reply.cursorProgress,
+          speech: 'speech' in reply ? reply.speech : undefined,
+          source: 'source' in reply ? reply.source : undefined,
+          cursorProgress: 'cursorProgress' in reply ? reply.cursorProgress : undefined,
         };
       } catch {
         scheduleClose(lease);
@@ -335,7 +319,9 @@ export function createGatewayLeases<Guest extends { id: string }>(
     async shutdown() {
       stopping = true;
       clearInterval(sweep);
-      await Promise.allSettled(Array.from(active.values(), close));
+      if (active) {
+        await close(active);
+      }
     },
   };
 }

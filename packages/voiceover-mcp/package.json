@@ -14,21 +14,20 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "esbuild src/voiceover-mcp.ts src/voiceover-mcp-ssh.ts src/connected-worker.ts --bundle --platform=node --target=node22 --format=cjs --external:@accesslint/voiceover-engine --external:@accesslint/voiceover-protocol --minify --line-limit=120 --outdir=lib --out-extension:.js=.cjs",
-    "build:http": "esbuild src/voiceover-mcp-http.ts --bundle --packages=external --platform=node --target=node22 --format=esm --outfile=lib/voiceover-mcp-http.mjs",
+    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && esbuild src/voiceover-mcp.ts src/connected-worker.ts --bundle --platform=node --target=node22 --format=cjs --external:@accesslint/voiceover-engine --external:@accesslint/voiceover-protocol --minify --line-limit=120 --outdir=lib --out-extension:.js=.cjs",
     "check": "tsc --noEmit",
     "test": "bun run build && tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@accesslint/voiceover-engine": "0.1.0",
     "@accesslint/voiceover-protocol": "0.1.0",
-    "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "jose": "6.3.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "^22",
     "esbuild": "0.28.2",
     "tsx": "4.23.15"

@@ -7,45 +7,78 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import {
+  type VoiceOverCleanup,
+  type VoiceOverSession,
+  VoiceOverStartupError,
+} from '@accesslint/voiceover-protocol';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { gatewayConfig } from '../src/gateway-config.ts';
-import type { GuestConnection } from '../src/gateway-leases.ts';
+import { createGatewayHandler } from '../src/gateway-handler.ts';
+import { createGatewayLeases } from '../src/gateway-leases.ts';
 import { gatewayOAuth, metadataPath } from '../src/gateway-oauth.ts';
-import { createVoiceOverGateway } from '../src/gateway-server.ts';
 
-test('Streamable HTTP validates OAuth and assigns each session to its caller and guest', async (t) => {
+test('Streamable HTTP validates OAuth and assigns each hosted desktop session to its caller', async (t) => {
   const stateDirectory = await mkdtemp(join(tmpdir(), 'voiceover-gateway-test-'));
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: 'test' }] };
-  let gateway: ReturnType<typeof createVoiceOverGateway>;
+  let gateway: ReturnType<typeof createGatewayHandler>;
   let verified = true;
+  let localSessionActive = false;
   const calls: string[] = [];
-  const connection: GuestConnection = {
-    async call(tool, args) {
-      calls.push(tool);
-      switch (tool) {
-        case 'voiceover_session_open':
-          return { outcome: 'opened', sessionId: 'guest-session' };
-        case 'voiceover_session_command':
-          assert.equal(args.sessionId, 'guest-session');
+  const binding = { worker_id: '11', account_id: '12', user_id: '13' };
+  const open: Parameters<typeof createGatewayHandler>[1] = async (url) => {
+    assert.ok(url instanceof URL);
+    if (localSessionActive) {
+      throw Object.assign(new Error('A local session owns the desktop.'), {
+        code: 'VOICEOVER_DESKTOP_BUSY',
+      });
+    }
+    calls.push('open');
+    const lifecycle = new AbortController();
+    let cleanup: VoiceOverCleanup | undefined;
 
-          return { outcome: 'completed', speech: 'heading level 1 Example' };
-        case 'voiceover_session_close':
-          assert.equal(args.sessionId, 'guest-session');
+    const session: VoiceOverSession = {
+      url: url.href,
+      signal: lifecycle.signal,
+      capabilities: ['read', 'move'],
+      async currentSpeech() {
+        throw new Error('Use a command receipt.');
+      },
+      async move() {
+        throw new Error('Use a command receipt.');
+      },
+      async window() {
+        throw new Error('Window verification belongs to the engine.');
+      },
+      receipt() {},
+      async run({ command }) {
+        calls.push(command.kind);
 
-          return {
-            phase: 'closed',
-            cleanup: {
-              status: verified ? 'verified' : 'unverified',
-              browser: 'closed',
-              voiceover: 'restored',
-            },
-          };
-        default:
-          throw new Error(`Unexpected guest tool ${tool}`);
-      }
-    },
-    async disconnect() {},
+        return {
+          outcome: 'completed',
+          dispatch: 'sent',
+          source: 'current-speech',
+          speech: 'heading level 1 Example',
+        };
+      },
+      status() {
+        return { phase: cleanup ? 'closed' : 'ready', expiresAt: Date.now() + 10_000, cleanup };
+      },
+      async close() {
+        calls.push('close');
+        cleanup = {
+          status: verified ? 'verified' : 'unverified',
+          browser: 'closed',
+          voiceover: 'restored',
+          reason: 'Closed by the test.',
+        };
+        lifecycle.abort();
+
+        return cleanup;
+      },
+    };
+
+    return session;
   };
   const server = createServer((req, res) => {
     if (req.url === '/jwks') {
@@ -61,20 +94,10 @@ test('Streamable HTTP validates OAuth and assigns each session to its caller and
   const resource = `https://127.0.0.1:${address.port}/mcp`;
   const issuer = 'https://issuer.example.test';
   const target = 'https://tests.example.test/fixture';
-  const config = gatewayConfig.parse({
-    resource,
-    oauth: { issuer, jwksUrl: `${issuer}/jwks` },
-    tls: { certFile: '/test-cert.pem', keyFile: '/test-key.pem' },
-    testUrls: [target],
-    stateDirectory,
-    guests: [
-      { id: 'test-vm', sshHost: 'test-vm', keyFile: '/test-private.pem', sshConfig: '/test-ssh' },
-    ],
-  });
-  // The CLI requires HTTPS. This in-process fixture exercises the request handler on loopback.
-  gateway = createVoiceOverGateway(
-    { ...config, oauth: { issuer, jwksUrl: `${base}/jwks` } },
-    async () => connection,
+  gateway = createGatewayHandler(
+    { resource, oauth: { issuer, jwksUrl: `${base}/jwks` }, testUrl: target, stateDirectory },
+    open,
+    binding,
   );
   const clients: Client[] = [];
   t.after(async () => {
@@ -91,9 +114,9 @@ test('Streamable HTTP validates OAuth and assigns each session to its caller and
     subject = 'alice',
     audience = resource,
     scope = 'voiceover:run',
-    expiration = '5m',
+    expiration = '1m',
   } = {}) {
-    return await new SignJWT({ scope, client_id: 'test-client' })
+    return await new SignJWT({ ...binding, scope, client_id: 'accesslint-connector' })
       .setProtectedHeader({ typ: 'at+jwt', alg: 'RS256', kid: 'test' })
       .setIssuer(issuer)
       .setAudience(audience)
@@ -162,6 +185,10 @@ test('Streamable HTTP validates OAuth and assigns each session to its caller and
   assert.equal(denied.outcome, 'blocked');
   assert.deepEqual(calls, []);
 
+  localSessionActive = true;
+  assert.equal((await alice('voiceover_session_open', { url: target })).outcome, 'busy');
+  assert.deepEqual(await readdir(stateDirectory), []);
+  localSessionActive = false;
   const opened = await alice('voiceover_session_open', { url: target });
   assert.equal(opened.outcome, 'opened');
   const requested = { sessionId: opened.sessionId };
@@ -174,7 +201,11 @@ test('Streamable HTTP validates OAuth and assigns each session to its caller and
     (await alice('voiceover_session_command', command)).speech,
     'heading level 1 Example',
   );
-  assert.deepEqual(calls, ['voiceover_session_open', 'voiceover_session_command']);
+  assert.equal(
+    (await alice('voiceover_session_command', command)).speech,
+    'heading level 1 Example',
+  );
+  assert.deepEqual(calls, ['open', 'read']);
 
   async function checkedClose(tool: typeof bob, args: typeof requested) {
     await tool('voiceover_session_close', args);
@@ -203,8 +234,47 @@ test('Streamable HTTP validates OAuth and assigns each session to its caller and
     browser: 'closed',
     voiceover: 'restored',
   });
-  assert.deepEqual(await readdir(stateDirectory), ['test-vm.lease']);
+  assert.deepEqual(await readdir(stateDirectory), ['desktop.lease']);
   assert.equal((await alice('voiceover_session_open', { url: target })).outcome, 'busy');
+});
+
+test('cancelled hosted opens release the desktop only after startup cleanup', async () => {
+  const stateDirectory = await mkdtemp(join(tmpdir(), 'voiceover-startup-test-'));
+  const target = 'https://tests.example.test/fixture';
+  const entered = new EventTarget();
+  let opens = 0;
+  const leases = createGatewayLeases(stateDirectory, target, async (_target, { signal }) => {
+    opens += 1;
+    const stopped = once(signal, 'abort');
+    entered.dispatchEvent(new Event('startup'));
+    await stopped;
+    throw new VoiceOverStartupError(signal.reason, {
+      status: 'verified',
+      voiceover: 'unchanged',
+      browser: 'not-launched',
+      reason: 'Startup cancelled.',
+    });
+  });
+  try {
+    const controller = new AbortController();
+    const cancelled = leases.open('caller', target, controller.signal);
+    controller.abort();
+    assert.equal((await cancelled).outcome, 'blocked');
+    assert.equal(opens, 0);
+    assert.deepEqual(await readdir(stateDirectory), []);
+
+    const startup = once(entered, 'startup');
+    const opening = leases.open('caller', target, new AbortController().signal);
+    await startup;
+    assert.deepEqual(await readdir(stateDirectory), ['desktop.lease']);
+    await leases.shutdown();
+    assert.equal((await opening).outcome, 'blocked');
+    assert.equal(opens, 1);
+    assert.deepEqual(await readdir(stateDirectory), []);
+  } finally {
+    await leases.shutdown();
+    await rm(stateDirectory, { recursive: true, force: true });
+  }
 });
 
 test('the embedded listener admits only short-lived credentials for its enrolled Mac', async (t) => {

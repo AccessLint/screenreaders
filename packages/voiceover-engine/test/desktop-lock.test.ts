@@ -33,6 +33,17 @@ test.each([
   ['missing', undefined],
   ['malformed', '{'],
   ['incomplete', '{"version":1}'],
+  [
+    'from the retired browser runner',
+    JSON.stringify({
+      version: 1,
+      runId: 'run-old',
+      ownerPid: process.pid,
+      xcodebuild: null,
+      browser: process.pid,
+      voiceover: { state: 'restored' },
+    }),
+  ],
 ])('reports cleanup-unverified when the desktop record is %s', (_description, contents) => {
   const { cache, directory } = fixture();
 
@@ -101,13 +112,12 @@ test.skipIf(process.platform !== 'darwin')(
     const { cache, directory } = fixture();
     try {
       const ownerPid = await exitedPid();
-      const retiredBrowser = await exitedPid();
       const record = {
         version: 1,
         runId: 'run-aborted',
         ownerPid,
         xcodebuild: null,
-        browser: retiredBrowser,
+        browser: 'closed',
         voiceover: { state: 'settled', initiallyEnabled: true, session: 42 },
       } satisfies DesktopRecord;
       const originalDesktop = () => ({
@@ -119,9 +129,9 @@ test.skipIf(process.platform !== 'darwin')(
 
       writeDesktopRecord(directory, { ...record, runnerPid: process.pid });
       expect(() => recoverDesktopLock(cache, record.runId, originalDesktop)).toThrow(/XCTest/);
-      writeDesktopRecord(directory, { ...record, browser: process.pid });
+      writeDesktopRecord(directory, { ...record, browser: 'safari-pending' });
       expect(() => recoverDesktopLock(cache, record.runId, originalDesktop)).toThrow(
-        /WebKit process/,
+        /WebDriver session did not report verified teardown/,
       );
       writeDesktopRecord(directory, {
         ...record,

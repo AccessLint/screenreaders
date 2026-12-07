@@ -8,94 +8,19 @@ In the app, choose **Settings… → Copy Codex Setup** and run the copied comma
 
 When the client first opens a session, choose **Allow MCP Access** in the menu bar. [Bundled MCP setup](../voiceover/README.md#connect-the-bundled-mcp-server)
 
-### Connect to a dedicated macOS VM over SSH
+## Connect a Mac to AccessLint
 
-Install the companion at `/Applications/VoiceOver Companion.app` and open it in the guest's logged-in desktop session. Configure an SSH host alias for that desktop user and verify the guest's SSH host key during provisioning. Use a dedicated VM whose desktop account you trust. This handshake controls MCP access. The guest still needs Xcode, a logged-in desktop, and any macOS permissions required by the test.
+Hosted MCP runs in VoiceOver Companion. An enrolled Mac listens on loopback and exposes one configured Safari test URL through the AccessLint connector. Hosted sessions support speech and cursor movement. The local launcher also supports foreground apps, observations, and rotor actions.
 
-On the initiating host, use Node.js 22 or later to generate a separate MCP key for each VM:
+Configure the Mac before starting the companion.
 
-```sh
-node <<'NODE'
-const { generateKeyPairSync } = require('node:crypto');
-const { writeFileSync } = require('node:fs');
-const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-writeFileSync('voiceover-vm.pem', privateKey.export({ type: 'pkcs8', format: 'pem' }), {
-  mode: 0o600,
-  flag: 'wx',
-});
-writeFileSync('voiceover-vm.pub', publicKey.export({ type: 'spki', format: 'pem' }), {
-  flag: 'wx',
-});
-NODE
-scp voiceover-vm.pub voiceover-vm:voiceover-vm.pub
-```
+1. Set `ACCESSLINT_VOICEOVER_EMBEDDED_MCP_URL` for the companion process to the canonical public HTTPS URL ending in `/mcp`. Set `ACCESSLINT_VOICEOVER_EMBEDDED_MCP_PORT` if the Mac uses a loopback port other than `18443`.
+2. Route that HTTPS URL to the loopback listener and preserve the public `Host` header. The listener authenticates requests with short-lived AccessLint connector tokens bound to this worker, workspace, and user.
+3. In Companion Settings, choose **Connect a Mac** and enter the copied code in AccessLint Settings. Select the workspace and the exact Safari test URL. Set the Rails app’s `ACCESSLINT_VOICEOVER_EMBEDDED_WORKER_ID` to the enrolled worker’s ID, and set the connector’s `MCP_VOICEOVER_EMBEDDED_URL` to the same HTTPS URL.
 
-Keep the private PEM on the host. From an administrator session in the guest, install the public PEM into the system enrollment path:
+Before replacing a polling or SSH deployment, enroll its replacement and route the connector to the embedded endpoint. Check that the previous desktop is idle and that its cleanup has completed. Disconnect the old worker after the connector uses the replacement.
 
-```sh
-sudo install -o root -g wheel -m 0644 voiceover-vm.pub /private/etc/accesslint-voiceover-mcp.pub.new
-sudo mv /private/etc/accesslint-voiceover-mcp.pub.new /private/etc/accesslint-voiceover-mcp.pub
-```
-
-Use `voiceover-mcp-ssh.cjs` from the companion's `Contents/Resources` or from this package's `lib` after a build. Configure the following as your MCP stdio command, using absolute paths:
-
-```sh
-node /path/to/voiceover-mcp-ssh.cjs voiceover-vm /path/to/voiceover-vm.pem
-```
-
-Append the path to an SSH config file if you use a separate one. Each connection proves possession of the enrolled key before starting MCP and receives a grant for up to 30 minutes. SSH connects the host to the bundled MCP. Inside the guest, the MCP exchanges the challenge and proof with the companion over a private Unix socket. Reconnect the client to obtain a new grant.
-
-**Revoke All Access** in the app ends current grants. To prevent the key from reconnecting, remove `/private/etc/accesslint-voiceover-mcp.pub` in the guest as an administrator. Removal or replacement also ends active grants for the old key. The fingerprint is the SHA-256 digest of the public key's DER bytes. For the enrolled PEM, run:
-
-```sh
-sed '/^-----/d' /private/etc/accesslint-voiceover-mcp.pub | base64 -D | shasum -a 256
-```
-
-### Serve shared VoiceOver sessions over HTTPS
-
-Run the gateway on a host that can reach the configured macOS guests over SSH. Use dedicated, logged-in test desktops with the signed companion running and a separate enrolled key for each guest. The gateway exposes Safari navigation and speech for specific test URLs. It allocates one session at a time per guest and authorizes session operations using the caller's OAuth subject and client ID.
-
-Build the engine and both executables from the repository root.
-
-```sh
-bun run build:voiceover-engine
-bun run --filter @accesslint/voiceover-mcp build
-bun run --filter @accesslint/voiceover-mcp build:http
-```
-
-Pass an absolute path to a JSON configuration file:
-
-```json
-{
-  "resource": "https://voiceover.example.test:8443/mcp",
-  "listenHost": "127.0.0.1",
-  "listenPort": 8443,
-  "tls": {
-    "certFile": "/path/to/tls-chain.pem",
-    "keyFile": "/path/to/tls-key.pem"
-  },
-  "oauth": {
-    "issuer": "https://identity.example.test",
-    "jwksUrl": "https://identity.example.test/jwks"
-  },
-  "testUrls": ["https://fixtures.example.test/checkout"],
-  "stateDirectory": "/path/to/private/gateway-state",
-  "guests": [{
-    "id": "tart-pilot",
-    "sshHost": "voiceover-vm",
-    "keyFile": "/path/to/voiceover-vm.pem",
-    "sshConfig": "/path/to/ssh-config"
-  }]
-}
-```
-
-```sh
-node packages/voiceover-mcp/lib/voiceover-mcp-http.mjs /path/to/gateway.json
-```
-
-The test URL is interpreted inside the guest. Use trusted fixtures and apply browser egress policy on the guest network where needed. Register the exact HTTPS `resource` URL as the OAuth audience and issue [JWT access tokens](https://www.rfc-editor.org/rfc/rfc9068) with the `voiceover:run` scope. The gateway advertises protected-resource metadata at `/.well-known/oauth-protected-resource/mcp`. HTTPS, issuer, signature, audience, expiry, and scope are checked for each MCP request. Set `allowedOrigins` to the explicit HTTPS browser origins when browser-based clients need access.
-
-Run one gateway process with a persistent state directory. A session closes when its owner closes it, after 45 seconds without a navigation command, or after five minutes. When cleanup cannot be verified or the gateway crashes mid-session, the guest's `<id>.lease` marker survives. Verify desktop recovery and close any leftover test session before removing the marker and assigning the guest again.
+Hosted sessions close after 45 seconds without a navigation command or after five minutes. If cleanup cannot be verified, the `embedded-gateway/desktop.lease` marker remains under the companion’s Application Support directory. Verify desktop recovery before removing that marker.
 
 ## Run a VoiceOver session
 

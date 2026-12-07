@@ -25,11 +25,7 @@ const desktopRecordSchema = z.object({
   ownerPid: pidSchema,
   xcodebuild: z.union([z.literal('starting'), pidSchema]).nullable(),
   runnerPid: pidSchema.optional(),
-  // Recovery still reads records written by earlier releases.
-  browser: z.union([
-    z.enum(['untouched', 'playwright-owned', 'pending', 'safari-pending', 'closed']),
-    pidSchema,
-  ]),
+  browser: z.enum(['untouched', 'safari-pending', 'closed']),
   voiceover: voiceOverStateSchema,
 });
 const desktopSnapshotSchema = z.object({
@@ -172,16 +168,8 @@ function cleanupIssue(record: DesktopRecord): string | undefined {
     return 'The previous XCTest processes have not been verified as exited.';
   }
 
-  if (record.browser === 'pending') {
-    return 'The previous WebKit launch did not report an outcome.';
-  }
-
   if (record.browser === 'safari-pending') {
     return 'The previous Safari WebDriver session did not report verified teardown.';
-  }
-
-  if (typeof record.browser === 'number' && processExists(record.browser)) {
-    return `The WebKit process from the previous run (PID ${record.browser}) has not been verified as exited.`;
   }
 
   if (record.voiceover.state === 'pending') {
@@ -326,7 +314,7 @@ export function recoverDesktopLock(
 export function createDesktopJournal(lease: DesktopLease) {
   const lock = lease.directory;
   let directory: string | undefined;
-  let record: DesktopRecord & { browser: 'untouched' | 'safari-pending' | 'closed' };
+  let record: DesktopRecord;
 
   try {
     directory = fs.mkdtempSync(path.join(fs.realpathSync(path.dirname(lock)), 'run-'));

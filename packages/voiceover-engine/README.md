@@ -24,7 +24,7 @@ After an interrupted run, pass the reported run ID to `recover`.
 "$app/Contents/MacOS/node" "$diagnostics" recover RUN_ID
 ```
 
-Recovery checks the previous processes and the cleanup record before archiving the lock. If VoiceOver is still in a different enabled state, restore its original state and retry. A lock with missing ownership or launch evidence stays in place.
+Recovery checks the previous processes and the cleanup record before archiving the lock. If VoiceOver is still in a different enabled state, restore its original state and retry. A lock with missing ownership or launch evidence stays in place. Resolve any lock from the retired WebKit runner with the version that created it before upgrading.
 
 ### XCTest runner and protocol
 

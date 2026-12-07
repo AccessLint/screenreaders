@@ -9,8 +9,6 @@ Test websites with macOS VoiceOver from TypeScript, a test runner, or a coding a
 | [`@accesslint/voiceover-vitest`](packages/voiceover-vitest/README.md) | Run a VoiceOver session in a Vitest test. |
 | [VoiceOver Companion MCP](packages/voiceover-mcp/README.md) | Run scoped VoiceOver sessions from an MCP client such as Codex or Claude Code. |
 
-[`@accesslint/auto-vo`](packages/auto-vo/README.md) is deprecated. Use [`@accesslint/voiceover`](packages/voiceover/README.md) for new code and migrations.
-
 Keep the Safari automation window in the foreground during SDK-backed tests. The runner stops if that window loses focus.
 
 ## Development

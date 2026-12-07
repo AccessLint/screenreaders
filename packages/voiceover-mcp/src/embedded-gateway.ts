@@ -2,8 +2,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { z } from 'zod/v4';
-import { createGatewayHandler, hostedCommand } from './gateway-handler.ts';
-import { createVoiceOverSessions } from './voiceover-sessions.ts';
+import { createGatewayHandler } from './gateway-handler.ts';
 
 const id = z.string().regex(/^[0-9]+$/);
 export const embeddedRegistration = z.strictObject({
@@ -43,7 +42,7 @@ export async function startEmbeddedGateway(
   settings: NonNullable<ReturnType<typeof embeddedSettings>>,
   { test_url, ...binding }: z.infer<typeof embeddedRegistration>,
   stateDirectory: string,
-  open: Parameters<typeof createVoiceOverSessions>[0],
+  open: Parameters<typeof createGatewayHandler>[1],
 ) {
   const publicMcp = 'https://mcp.accesslint.com';
   const gateway = createGatewayHandler(
@@ -53,45 +52,10 @@ export async function startEmbeddedGateway(
         issuer: `${publicMcp}/voiceover-gateway`,
         jwksUrl: `${publicMcp}/.well-known/voiceover-gateway-jwks.json`,
       },
-      allowedOrigins: [],
       stateDirectory: join(stateDirectory, 'embedded-gateway'),
-      testUrls: [new URL(test_url).href],
-      guests: [{ id: 'desktop' }],
+      testUrl: test_url,
     },
-    async () => {
-      const sessions = createVoiceOverSessions(open);
-
-      return {
-        async call(tool, args, { signal, timeout } = {}) {
-          switch (tool) {
-            case 'voiceover_session_open':
-              return sessions.open(
-                { url: String(args.url) },
-                {
-                  signal: AbortSignal.timeout(timeout ?? 120_000),
-                },
-              );
-            case 'voiceover_session_command': {
-              return sessions.command(
-                {
-                  sessionId: String(args.sessionId),
-                  commandId: String(args.commandId),
-                  command: hostedCommand.parse(args.command),
-                },
-                { signal },
-              );
-            }
-            case 'voiceover_session_status':
-              return sessions.status(String(args.sessionId));
-            case 'voiceover_session_close':
-              return sessions.close(String(args.sessionId), signal);
-            default:
-              throw new Error('The embedded gateway only accepts VoiceOver session tools.');
-          }
-        },
-        disconnect: () => sessions.shutdown(),
-      };
-    },
+    open,
     binding,
   );
   const server = createServer((request, response) => {

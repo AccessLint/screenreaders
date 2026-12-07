@@ -1,6 +1,5 @@
 import type { AuthInfo } from '@modelcontextprotocol/server';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import type { GatewayConfig } from './gateway-config.ts';
 
 export const voiceOverScope = 'voiceover:run';
 export const metadataPath = '/.well-known/oauth-protected-resource/mcp';
@@ -11,10 +10,12 @@ export interface WorkerBinding {
   user_id: string;
 }
 
-export function gatewayOAuth(
-  { resource, oauth }: Pick<GatewayConfig, 'resource' | 'oauth'>,
-  binding?: WorkerBinding,
-) {
+export interface GatewayAuthorization {
+  resource: string;
+  oauth: { issuer: string; jwksUrl: string };
+}
+
+export function gatewayOAuth({ resource, oauth }: GatewayAuthorization, binding: WorkerBinding) {
   const keys = createRemoteJWKSet(new URL(oauth.jwksUrl));
   const metadataUrl = new URL(metadataPath, resource).href;
   const challenge = `Bearer resource_metadata="${metadataUrl}", scope="${voiceOverScope}"`;
@@ -67,13 +68,12 @@ export function gatewayOAuth(
         }
 
         if (
-          binding &&
-          (payload.client_id !== 'accesslint-connector' ||
-            payload.exp === undefined ||
-            payload.exp - payload.iat > 60 ||
-            payload.worker_id !== binding.worker_id ||
-            payload.account_id !== binding.account_id ||
-            payload.user_id !== binding.user_id)
+          payload.client_id !== 'accesslint-connector' ||
+          payload.exp === undefined ||
+          payload.exp - payload.iat > 60 ||
+          payload.worker_id !== binding.worker_id ||
+          payload.account_id !== binding.account_id ||
+          payload.user_id !== binding.user_id
         ) {
           return { status: 403, challenge: `${challenge}, error="insufficient_scope"` } as const;
         }

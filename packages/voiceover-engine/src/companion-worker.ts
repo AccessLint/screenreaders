@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -26,9 +25,10 @@ async function main() {
         shutdown(): Promise<void>;
       }
     | undefined;
-  if (existsSync(connectedWorkerPath)) {
-    try {
-      const { createConnectedWorker } = requireWorker(connectedWorkerPath);
+  try {
+    const { createConnectedWorker, embeddedSettings } = requireWorker(connectedWorkerPath);
+    const settings = embeddedSettings(process.env);
+    if (settings) {
       connected = createConnectedWorker({
         stateFile: join(
           homedir(),
@@ -40,11 +40,15 @@ async function main() {
         ),
         open: host.openHosted,
         report: describe,
+        settings,
       });
+      describe({ connectionAvailable: true });
       void connected?.load();
-    } catch {
-      describe({ connectedStatus: 'Connect a Mac is unavailable.' });
+    } else {
+      describe({ connectedStatus: 'Hosted MCP is not configured for this Mac.' });
     }
+  } catch {
+    describe({ connectedStatus: 'Hosted MCP configuration is unavailable.' });
   }
   describe({ ready: true });
   const input = createInterface({ input: process.stdin });

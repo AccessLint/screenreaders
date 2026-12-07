@@ -6,6 +6,10 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+guard CommandLine.arguments.count == 1 else {
+    fail("Usage: voiceover-mcp")
+}
+
 var capacity: UInt32 = 0
 _ = _NSGetExecutablePath(nil, &capacity)
 var executable = [CChar](repeating: 0, count: Int(capacity))
@@ -28,11 +32,6 @@ guard FileManager.default.isReadableFile(atPath: server.path) else {
     fail("VoiceOver Companion is missing its bundled MCP server.")
 }
 
-let options = Array(CommandLine.arguments.dropFirst())
-guard options.isEmpty || options == ["--vm-pair"] else {
-    fail("Usage: voiceover-mcp [--vm-pair]")
-}
-
-var arguments = ([node.path, server.path, bundleURL.path] + options).map { strdup($0) } + [nil]
+var arguments = [node.path, server.path, bundleURL.path].map { strdup($0) } + [nil]
 execv(node.path, &arguments)
 fail("VoiceOver Companion could not launch its MCP server.")

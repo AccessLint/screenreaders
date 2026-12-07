@@ -1,7 +1,7 @@
 /// <reference lib="es2024.promise" />
 
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -135,87 +135,61 @@ test('an application session drains in-flight work before interrupt cleanup', as
   assert.deepEqual(calls, ['open', 'settled', 'close']);
 });
 
-test('an outbound worker keeps its credential private and reports native cleanup', async () => {
+test('the connected Mac registers only the embedded listener and shuts it down on disconnect', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'accesslint-worker-test-'));
   const stateFile = join(directory, 'worker.json');
-  const opened = randomUUID();
-  const read = randomUUID();
-  const close = randomUUID();
-  const finished = Promise.withResolvers<void>();
-  const { sdk, calls } = fixture();
+  const connected = Promise.withResolvers<void>();
+  const settings = { resource: 'https://mcp.example.test/mcp', port: 18443 };
+  const registration = {
+    worker_id: '11',
+    account_id: '12',
+    user_id: '13',
+    test_url: 'https://example.com/',
+  };
+  const calls: string[] = [];
   let pairingCode: string | undefined;
-  let openDispatched = false;
   const worker = createConnectedWorker({
+    settings,
     report(event) {
       pairingCode ??= event.pairingCode;
+      if (event.connected) {
+        connected.resolve();
+      }
     },
     stateFile,
-    async open(target) {
-      assert.ok(target instanceof URL);
-      assert.equal(target.href, sdk.url);
+    async open() {
+      throw new Error('Only the embedded MCP listener may open sessions.');
+    },
+    async startGateway(gatewaySettings, binding, stateDirectory) {
+      assert.deepEqual(gatewaySettings, settings);
+      assert.deepEqual(binding, registration);
+      assert.equal(stateDirectory, directory);
+      calls.push('start');
 
-      return sdk;
+      return async () => {
+        calls.push('stop');
+      };
     },
     async fetcher(input, init) {
       try {
         const url = new URL(String(input));
         assert.equal(url.origin, 'https://app.accesslint.com');
-        const headers = new Headers(init?.headers);
-        const secret = headers.get('authorization')?.split(' ')[1];
-        const data = JSON.parse(String(init?.body));
+        const secret = new Headers(init?.headers).get('authorization')?.split(' ')[1];
         assert.ok(secret);
         assert.equal(createHash('sha256').update(secret).digest('base64url'), pairingCode);
         assert.notEqual(secret, pairingCode);
-        if (url.pathname.endsWith('/revoke')) {
+        assert.equal(init?.body, '{}');
+        if (url.pathname === '/api/v1/voiceover_worker/revoke') {
+          calls.push('revoke');
+
           return new Response(null, { status: 204 });
         }
+        assert.equal(url.pathname, '/api/v1/voiceover_worker/embedded');
+        calls.push('register');
 
-        if (data.receipt?.id === opened) {
-          assert.equal(data.receipt.result.outcome, 'opened');
-
-          return Response.json({
-            operation: {
-              id: read,
-              kind: 'command',
-              arguments: {
-                sessionId: data.receipt.result.sessionId,
-                commandId: 'read-1',
-                command: { kind: 'read' },
-              },
-            },
-          });
-        }
-
-        if (data.receipt?.id === read) {
-          assert.equal(data.receipt.result.speech, 'Fixture');
-
-          return Response.json({
-            operation: {
-              id: close,
-              kind: 'close',
-              arguments: { sessionId: data.receipt.result.sessionId },
-            },
-          });
-        }
-
-        if (data.receipt?.id === close) {
-          assert.equal(data.receipt.result.cleanup.status, 'verified');
-          finished.resolve();
-
-          return Response.json({});
-        }
-
-        if (openDispatched) {
-          return Response.json({});
-        }
-
-        openDispatched = true;
-
-        return Response.json({
-          operation: { id: opened, kind: 'open', arguments: { url: sdk.url } },
-        });
+        return Response.json(registration);
       } catch (error) {
-        finished.reject(error);
+        connected.reject(error);
 
         return new Response(null, { status: 500 });
       }
@@ -223,11 +197,11 @@ test('an outbound worker keeps its credential private and reports native cleanup
   });
   try {
     await worker.pair();
-    await finished.promise;
+    await connected.promise;
     assert.equal(JSON.parse(await readFile(stateFile, 'utf8')).approved, true);
-    assert.deepEqual(calls, ['read', 'close']);
     await worker.disconnect();
     await assert.rejects(readFile(stateFile, 'utf8'), { code: 'ENOENT' });
+    assert.deepEqual(calls, ['register', 'start', 'stop', 'revoke']);
   } finally {
     await worker.shutdown();
     await rm(directory, { recursive: true, force: true });

@@ -33,14 +33,7 @@ printf '%s  %s\n' "$node_sha256" "$node_archive" | /usr/bin/shasum -a 256 --chec
 cp "$staging/$node_release/bin/node" "$contents/MacOS/"
 cp "$staging/$node_release/LICENSE" "$contents/Resources/node.LICENSE"
 
-swift_flags=(-target arm64-apple-macos27 -framework AppKit)
-if [[ "${ACCESSLINT_VOICEOVER_SMOKE_BUILD:-}" == 1 ]]; then
-    swift_flags+=(-D VOICEOVER_COMPANION_SMOKE)
-fi
-if [[ "${ACCESSLINT_VOICEOVER_CONNECT_PILOT_BUILD:-}" == 1 ]]; then
-    swift_flags+=(-D VOICEOVER_CONNECT_PILOT)
-fi
-/usr/bin/xcrun swiftc "${swift_flags[@]}" \
+/usr/bin/xcrun swiftc -target arm64-apple-macos27 -framework AppKit \
     "$source_dir/main.swift" "$source_dir/CompanionSettingsWindow.swift" \
     -o "$contents/MacOS/VoiceOverCompanion"
 /usr/bin/xcrun swiftc -target arm64-apple-macos27 \
@@ -66,10 +59,7 @@ if [[ ! -f "$scope/voiceover-engine/lib/companion-worker.js" ||
     exit 1
 fi
 cp "$repo/packages/voiceover-mcp/lib/voiceover-mcp.cjs" "$contents/Resources/"
-cp "$repo/packages/voiceover-mcp/lib/voiceover-mcp-ssh.cjs" "$contents/Resources/"
-if [[ "${ACCESSLINT_VOICEOVER_CONNECT_PILOT_BUILD:-}" == 1 ]]; then
-    cp "$repo/packages/voiceover-mcp/lib/connected-worker.cjs" "$contents/Resources/"
-fi
+cp "$repo/packages/voiceover-mcp/lib/connected-worker.cjs" "$contents/Resources/"
 cp "$repo/packages/voiceover-mcp/LICENSE" "$contents/Resources/voiceover-mcp.LICENSE"
 cp "$repo/packages/voiceover-mcp/THIRD-PARTY-NOTICES.txt" "$contents/Resources/"
 /usr/bin/codesign --force --sign - "$contents/MacOS/voiceover-mcp"

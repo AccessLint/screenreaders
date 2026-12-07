@@ -4,7 +4,6 @@ import {
   getMcpVoiceOverRunning,
   openMcpSession,
   pairVoiceOverCompanion,
-  vmMcpSignaturePattern,
 } from '@accesslint/voiceover-engine';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
@@ -16,22 +15,16 @@ import {
   registerSessionTools,
   result,
 } from './voiceover-sessions.ts';
-import { readHandshakeLine, vmMcpReady } from './vm-stdio.ts';
 
 const appBundle = process.argv[2];
 if (!appBundle || !isAbsolute(appBundle)) {
   console.error('Start the MCP using the launcher inside VoiceOver Companion.');
   process.exit(1);
 }
-const vmPairing = process.argv[3] === '--vm-pair';
 
 let pairing: Awaited<ReturnType<typeof pairVoiceOverCompanion>> | undefined;
 const sessions = createVoiceOverSessions(async (target, options) => {
   if (!pairing || pairing.signal.aborted) {
-    if (vmPairing) {
-      throw new Error('VM MCP access ended. Reconnect the VM MCP client to request fresh access.');
-    }
-
     pairing = await pairVoiceOverCompanion(appBundle, options);
   }
 
@@ -120,14 +113,14 @@ const serveMcp = () =>
     return server;
   });
 
-let stdio: ReturnType<typeof serveMcp> | undefined;
+const stdio = serveMcp();
 let shutdownTask: Promise<void> | undefined;
 
 function shutdown() {
   shutdownTask ??= (async () => {
     const cleanup = sessions.shutdown();
     try {
-      await stdio?.close();
+      await stdio.close();
     } finally {
       try {
         await cleanup;
@@ -143,40 +136,6 @@ function shutdown() {
   return shutdownTask;
 }
 
-async function main(bundle: string) {
-  if (vmPairing) {
-    pairing = await pairVoiceOverCompanion(bundle, {
-      proveVmKey: async (challenge, signal) => {
-        process.stdout.write(`${challenge}\n`);
-        const signature = await readHandshakeLine(process.stdin, signal);
-        if (!vmMcpSignaturePattern.test(signature)) {
-          throw new Error('Invalid VM MCP key proof.');
-        }
-
-        return signature;
-      },
-    });
-    pairing.signal.throwIfAborted();
-    process.stdout.write(`${vmMcpReady}\n`);
-    pairing.signal.addEventListener(
-      'abort',
-      () => {
-        process.stdin.destroy();
-        void shutdown();
-      },
-      { once: true },
-    );
-  }
-
-  stdio = serveMcp();
-  process.stdin.once('end', shutdown);
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
-}
-
-void main(appBundle).catch((error: Error) => {
-  console.error(error.message);
-  process.stdin.destroy();
-  pairing?.close();
-  process.exitCode = 1;
-});
+process.stdin.once('end', shutdown);
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

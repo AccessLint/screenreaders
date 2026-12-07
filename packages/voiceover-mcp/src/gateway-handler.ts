@@ -3,12 +3,16 @@ import { toNodeHandler } from '@modelcontextprotocol/node';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
 import manifest from '../package.json' with { type: 'json' };
-import type { GatewayConfig } from './gateway-config.ts';
-import { createGatewayLeases, type GuestConnection } from './gateway-leases.ts';
-import { type WorkerBinding, gatewayOAuth, metadataPath } from './gateway-oauth.ts';
+import { createGatewayLeases } from './gateway-leases.ts';
+import {
+  type GatewayAuthorization,
+  type WorkerBinding,
+  gatewayOAuth,
+  metadataPath,
+} from './gateway-oauth.ts';
 
 const sessionId = z.uuid();
-export const hostedCommand = z.discriminatedUnion('kind', [
+const hostedCommand = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('read') }),
   z.strictObject({
     kind: z.literal('move'),
@@ -28,20 +32,14 @@ function result(output: Record<string, unknown>) {
   };
 }
 
-export function createGatewayHandler<Guest extends { id: string }>(
-  config: Pick<
-    GatewayConfig,
-    'resource' | 'oauth' | 'allowedOrigins' | 'stateDirectory' | 'testUrls'
-  > & {
-    guests: Guest[];
-  },
-  connect: (guest: Guest) => Promise<GuestConnection>,
-  binding?: WorkerBinding,
+export function createGatewayHandler(
+  config: GatewayAuthorization & { stateDirectory: string; testUrl: string },
+  open: Parameters<typeof createGatewayLeases>[2],
+  binding: WorkerBinding,
 ) {
   const oauth = gatewayOAuth(config, binding);
-  const leases = createGatewayLeases(config, connect);
+  const leases = createGatewayLeases(config.stateDirectory, config.testUrl, open);
   const host = new URL(config.resource).host;
-  const allowedOrigins = new Set(config.allowedOrigins);
   const handler = createMcpHandler(
     ({ authInfo }) => {
       const principal = authInfo?.extra?.principal;
@@ -57,7 +55,7 @@ export function createGatewayHandler<Guest extends { id: string }>(
       server.registerTool(
         'voiceover_session_open',
         {
-          description: 'Lease a macOS test desktop and open a configured Safari test URL.',
+          description: 'Open the configured Safari test URL on this Mac.',
           inputSchema: z.strictObject({ url: z.string().min(1).max(8192) }),
         },
         async ({ url }, { mcpReq: { signal } }) =>
@@ -70,8 +68,8 @@ export function createGatewayHandler<Guest extends { id: string }>(
             'Read or move the native VoiceOver cursor. Retry the same command with its original command ID.',
           inputSchema: commandInput,
         },
-        async ({ sessionId: id, ...args }, { mcpReq: { signal } }) =>
-          result(await leases.command(principal, id, args, signal)),
+        async (args, { mcpReq: { signal } }) =>
+          result(await leases.command(principal, args, signal)),
       );
       server.registerTool(
         'voiceover_session_status',
@@ -104,33 +102,16 @@ export function createGatewayHandler<Guest extends { id: string }>(
 
         return;
       }
-      const origin = req.headers.origin;
-      if (origin !== undefined) {
-        if (!allowedOrigins.has(origin)) {
-          res.writeHead(403).end();
 
-          return;
-        }
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Expose-Headers', 'WWW-Authenticate, MCP-Protocol-Version');
-        res.setHeader('Vary', 'Origin');
+      if (req.headers.origin !== undefined) {
+        res.writeHead(403).end();
+
+        return;
       }
       res.setHeader('Cache-Control', 'no-store');
 
       if (req.url !== '/mcp' && req.url !== metadataPath) {
         res.writeHead(404).end();
-
-        return;
-      }
-
-      if (req.method === 'OPTIONS' && origin) {
-        res
-          .writeHead(204, {
-            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-            'Access-Control-Allow-Headers':
-              'Authorization, Content-Type, MCP-Protocol-Version, MCP-Method, MCP-Name',
-          })
-          .end();
 
         return;
       }

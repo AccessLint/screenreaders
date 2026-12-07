@@ -22,15 +22,10 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var approval: String?
     private var settingsWindow: CompanionSettingsWindow?
     private var workerReady = false
+    private var connectionAvailable = false
     private var connected = false
     private var connectedStatus = "Pair this Mac with your AccessLint workspace."
     private var hasAccess = false
-    #if VOICEOVER_COMPANION_SMOKE
-        private var printAccess = CommandLine.arguments.contains("--print-sdk-access")
-    #else
-        private var printAccess = false
-    #endif
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let url = Bundle.main.url(forResource: "AccessLintMenuBar", withExtension: "svg"),
             let logo = NSImage(contentsOf: url)
@@ -100,9 +95,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         do {
             try worker.run()
-            if printAccess {
-                send("authorize")
-            }
         } catch {
             workerExited()
         }
@@ -158,6 +150,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let text = event.connectedStatus {
             connectedStatus = text
         }
+        if let available = event.connectionAvailable {
+            connectionAvailable = available
+        }
         if let enabled = event.connected {
             connected = enabled
         }
@@ -172,13 +167,8 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if let token = event.access {
             let command = "export ACCESSLINT_VOICEOVER_COMPANION=\(token)"
-            if printAccess {
-                printAccess = false
-                FileHandle.standardOutput.write(Data((command + "\n").utf8))
-            } else {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(command, forType: .string)
-            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command, forType: .string)
         }
     }
 
@@ -206,24 +196,26 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateSettings() {
         guard let settingsWindow else { return }
         let pendingApproval = approval != nil
+        let hasCurrentAccess = hasAccess || connected
         let accessStatus =
             if !workerReady {
                 status.title
-            } else if pendingApproval && hasAccess {
+            } else if pendingApproval && hasCurrentAccess {
                 "Access is active. MCP approval is pending in the menu bar."
             } else if pendingApproval {
                 "MCP approval is pending in the menu bar."
-            } else if hasAccess {
+            } else if hasCurrentAccess {
                 "Access is active. Revoking it stops any running session."
             } else {
                 "No SDK or MCP access is active."
             }
         settingsWindow.update(
             canCopySDK: workerReady, canCopyCodex: codexLauncher != nil,
-            canRevokeAccess: workerReady && (hasAccess || pendingApproval),
+            canRevokeAccess: workerReady && (hasCurrentAccess || pendingApproval),
             accessStatus: accessStatus)
         settingsWindow.updateConnection(
-            ready: workerReady, connected: connected, status: connectedStatus)
+            ready: workerReady && connectionAvailable, connected: connected, status: connectedStatus
+        )
     }
 
     @objc private func connectMac() { send(connected ? "disconnect-mac" : "connect-mac") }
@@ -276,6 +268,9 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateApprovalMenu()
         workerReady = false
         hasAccess = false
+        connected = false
+        connectionAvailable = false
+        connectedStatus = "Hosted MCP is unavailable while the companion is stopped."
         target.isHidden = true
         if stop.isEnabled {
             status.title = "Cleanup unverified. Check the desktop lock."
@@ -308,6 +303,7 @@ private struct WorkerEvent: Decodable {
     var accessActive: Bool?
     var connectedStatus: String?
     var pairingCode: String?
+    var connectionAvailable: Bool?
     var connected: Bool?
 }
 
