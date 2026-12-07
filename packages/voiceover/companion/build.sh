@@ -56,6 +56,10 @@ npm install --prefix "$dependencies" --ignore-scripts --no-audit --no-fund --no-
     "$staging"/*.tgz > /dev/null
 rm -f "$dependencies/node_modules/.package-lock.json"
 /usr/bin/ditto "$dependencies/node_modules" "$contents/Resources/node_modules"
+if [[ ! -f "$contents/Resources/node_modules/@accesslint/voiceover/lib/companion-worker.js" ]]; then
+    printf 'Bundled VoiceOver SDK is missing companion-worker.js.\n' >&2
+    exit 1
+fi
 cp "$repo/packages/voiceover-mcp/lib/voiceover-mcp.cjs" "$contents/Resources/"
 cp "$repo/packages/voiceover-mcp/lib/voiceover-mcp-ssh.cjs" "$contents/Resources/"
 if [[ "${ACCESSLINT_VOICEOVER_CONNECT_PILOT_BUILD:-}" == 1 ]]; then
