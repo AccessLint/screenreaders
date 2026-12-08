@@ -51,6 +51,8 @@ final class RunnerSocket: Sendable {
 
     private let state = Mutex(State())
     private let connection: NWConnection
+    // Hosted runners can pause message delivery while XCTest and VoiceOver start.
+    private let heartbeatTimeout: Duration = .seconds(20)
 
     init(bootstrap: RunnerBootstrap) {
         let options = NWProtocolWebSocket.Options()
@@ -87,7 +89,7 @@ final class RunnerSocket: Sendable {
         state.withLock { state in
             if let failure = state.failure { return failure }
             if state.cancelled { return RunnerError.cancelled }
-            if ContinuousClock.now - state.heartbeat >= .seconds(6) {
+            if ContinuousClock.now - state.heartbeat >= heartbeatTimeout {
                 return RunnerError.missingHeartbeat
             }
             return nil
