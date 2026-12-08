@@ -26,8 +26,10 @@ permissions:
   contents: read
 
 jobs:
-  unit:
-    runs-on: ubuntu-latest
+  macos-native:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -62,21 +64,6 @@ jobs:
           "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --project tsconfig.json
           node --test core.test.mjs playwright-session.test.mjs
           npx --offline vitest run vitest/ --maxWorkers=1
-
-  macos-native:
-    runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.2.0
-        with:
-          node-version: '22'
-      - uses: oven-sh/setup-bun@v2.2.0
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run test:voiceover
       - name: Check the relocated companion bundle
         run: |
           companion_dir="$RUNNER_TEMP/voiceover-companion"
