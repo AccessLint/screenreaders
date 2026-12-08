@@ -3,14 +3,10 @@ use framework "AppKit"
 use scripting additions
 
 on run arguments
-    set usageText to "Usage: osascript observe.applescript [status | instance | quit INSTANCE | phrase | cursors | sample | watch SECONDS (1-30)]"
+    set usageText to "Usage: osascript observe.applescript [instance | quit INSTANCE | phrase | cursors | sample | watch SECONDS (1-30)]"
     if (count of arguments) is 0 then set arguments to {"phrase"}
     set mode to item 1 of arguments
 
-    if mode is "status" and (count of arguments) is 1 then
-        if my voiceOverIsRunning() and my voiceOverIsEnabled() then return "on"
-        return "off"
-    end if
     if mode is "instance" and (count of arguments) is 1 then
         set voiceOverApp to my runningVoiceOver()
         if voiceOverApp is missing value then return ""

@@ -17,31 +17,18 @@
 
 From this repository, run `bash packages/voiceover-engine/companion/build.sh` on the test Mac. The script
 builds `VoiceOver Companion.app` under `tmp/voiceover-companion` using the selected Xcode and bundles
-Node.js for the app and its MCP launcher. Use SDK 1.2 with a companion build that supports
+Node.js for the app. Use SDK 1.2 with a companion build that supports
 the same protocol. Move the app to its intended location, then open it and choose **Settings…** from the AccessLint logo in the menu bar. Click **Copy SDK Access** and paste
 the `export` into the shell that launches your tests.
 
 The grant works for 30 minutes. **Stop Session** closes the current session and returns VoiceOver
-to its starting state. **Revoke All Access** in Settings ends the grants and stops active
-automation. Keep the copied grant private, and use a fresh one after restarting the app. SDK scripts,
+to its starting state. **Revoke All Access** in Settings revokes SDK access, disconnects the Mac from AccessLint, and stops active automation. Keep the copied grant private, and use a fresh one after restarting the app. SDK scripts,
 Playwright, and Vitest inherit the `ACCESSLINT_VOICEOVER_COMPANION` grant from the shell that starts them.
 
 The development app uses the requirements above, including Xcode and Safari WebDriver. Additional
 keyboard actions and phrase observations use the macOS Accessibility and Automation permissions of
 the companion process. Follow the [desktop lock recovery instructions](#desktop-lock-recovery) if
 the menu reports unverified cleanup.
-
-### Connect the bundled MCP server
-
-Open **Settings…** from the AccessLint logo in the menu bar and click **Copy Codex Setup**.
-Run the copied command on the test Mac to register `voiceover_companion`. For another stdio MCP client, use the app's
-`Contents/MacOS/voiceover-mcp` executable as the server command.
-
-When the client first calls `voiceover_session_open`, choose **Allow MCP Access** in the menu.
-The approval lasts for 30 minutes or until the client disconnects. Use **Revoke All Access** in
-Settings to end approved MCP connections and copied SDK access. The app owns the desktop session
-and restores VoiceOver when the client disconnects. Client configuration only needs the launcher
-path.
 
 ### Open a session
 

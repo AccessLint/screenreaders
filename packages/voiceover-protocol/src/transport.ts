@@ -10,7 +10,7 @@ import type {
 
 export const protocolVersion = 2;
 const messageLimit = 256 * 1024;
-export const callId = z.int().positive();
+const callId = z.int().positive();
 const messageId = z.string().regex(/\S/).max(256);
 const token = z.string().regex(/^[a-f0-9]{64}$/);
 
@@ -30,7 +30,7 @@ export const companionCommandSchema = z.discriminatedUnion('kind', [
   ...desktopCommandSchema.options,
 ]);
 
-export const sessionRequest = z.discriminatedUnion('op', [
+const sessionRequest = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('hello'), version: z.int(), token }),
   z.strictObject({ op: z.literal('open'), target: targetSchema }),
   z.strictObject({
@@ -51,7 +51,10 @@ export const sessionRequest = z.discriminatedUnion('op', [
 
 export type CompanionSessionRequest = z.infer<typeof sessionRequest>;
 
-export const cancelRequest = z.strictObject({ cancel: callId, reason: z.string().max(4096) });
+export const clientMessage = z.union([
+  z.strictObject({ id: callId, request: sessionRequest }),
+  z.strictObject({ cancel: callId, reason: z.string().max(4096) }),
+]);
 
 export interface CompanionSnapshot {
   status: VoiceOverSessionStatus;

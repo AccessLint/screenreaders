@@ -34,7 +34,7 @@ type Options = { signal?: AbortSignal };
 
 class CompanionConnectionError extends Error {}
 
-class CompanionConnection<PrivateRequest> {
+class CompanionConnection {
   private nextId = 1;
   private closed?: Error;
   private ending = false;
@@ -91,7 +91,7 @@ class CompanionConnection<PrivateRequest> {
   }
 
   async request(
-    request: CompanionSessionRequest | PrivateRequest,
+    request: CompanionSessionRequest,
     signal?: AbortSignal,
     waitForCancellation = true,
   ) {
@@ -147,12 +147,12 @@ class CompanionConnection<PrivateRequest> {
   }
 }
 
-export async function connectSocket<PrivateRequest = never>(path: string, signal?: AbortSignal) {
+async function connectSocket(path: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const deadline = AbortSignal.timeout(5000);
   const connecting = signal ? AbortSignal.any([signal, deadline]) : deadline;
   const socket = new Socket();
-  const connection = new CompanionConnection<PrivateRequest>(socket);
+  const connection = new CompanionConnection(socket);
   try {
     const connected = once(socket, 'connect', { signal: connecting });
     socket.connect(path);
@@ -168,11 +168,8 @@ export async function connectSocket<PrivateRequest = never>(path: string, signal
   return { connection, connecting };
 }
 
-export async function connectCompanion<PrivateRequest = never>(
-  access: Access,
-  signal?: AbortSignal,
-) {
-  const { connection, connecting } = await connectSocket<PrivateRequest>(access.socket, signal);
+async function connectCompanion(access: Access, signal?: AbortSignal) {
+  const { connection, connecting } = await connectSocket(access.socket, signal);
   try {
     await connection.request(
       { op: 'hello', version: protocolVersion, token: access.token },

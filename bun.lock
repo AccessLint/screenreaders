@@ -38,7 +38,6 @@
       "name": "@accesslint/voiceover-mcp",
       "version": "0.1.0",
       "dependencies": {
-        "@accesslint/voiceover-engine": "0.1.0",
         "@accesslint/voiceover-protocol": "0.1.0",
         "@modelcontextprotocol/node": "2.1.2",
         "@modelcontextprotocol/server": "2.4.0",

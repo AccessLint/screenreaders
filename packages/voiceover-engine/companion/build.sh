@@ -36,8 +36,6 @@ cp "$staging/$node_release/LICENSE" "$contents/Resources/node.LICENSE"
 /usr/bin/xcrun swiftc -target arm64-apple-macos27 -framework AppKit \
     "$source_dir/main.swift" "$source_dir/CompanionSettingsWindow.swift" \
     -o "$contents/MacOS/VoiceOverCompanion"
-/usr/bin/xcrun swiftc -target arm64-apple-macos27 \
-    "$source_dir/mcp-launcher.swift" -o "$contents/MacOS/voiceover-mcp"
 
 (
     cd "$repo"
@@ -58,11 +56,9 @@ if [[ ! -f "$scope/voiceover-engine/lib/companion-worker.js" ||
     printf 'Bundled VoiceOver engine is missing the companion worker, native runner project, or protocol.\n' >&2
     exit 1
 fi
-cp "$repo/packages/voiceover-mcp/lib/voiceover-mcp.cjs" "$contents/Resources/"
 cp "$repo/packages/voiceover-mcp/lib/connected-worker.cjs" "$contents/Resources/"
 cp "$repo/packages/voiceover-mcp/LICENSE" "$contents/Resources/voiceover-mcp.LICENSE"
 cp "$repo/packages/voiceover-mcp/THIRD-PARTY-NOTICES.txt" "$contents/Resources/"
-/usr/bin/codesign --force --sign - "$contents/MacOS/voiceover-mcp"
 /usr/bin/codesign --force --sign - "$bundle"
 /usr/bin/ditto "$bundle" "$output"
 printf '%s\n' "$output"

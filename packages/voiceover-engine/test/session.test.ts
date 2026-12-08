@@ -34,11 +34,10 @@ function desktopFixture(launch: desktopRunner.XCTestRunner) {
 }
 
 async function companionFixture(directory: string) {
-  spyOn(desktopLock, 'cacheDirectory').mockReturnValue(directory);
   spyOn(desktopLock, 'getVoiceOverLockStatus').mockReturnValue({ state: 'free' });
 
   const previousAccess = process.env.ACCESSLINT_VOICEOVER_COMPANION;
-  const host = await startCompanion(directory, () => {}).catch((error) => {
+  const host = await startCompanion(() => {}).catch((error) => {
     fs.rmSync(directory, { recursive: true, force: true });
     throw error;
   });

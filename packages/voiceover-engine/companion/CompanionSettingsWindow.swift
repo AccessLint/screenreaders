@@ -3,24 +3,21 @@ import AppKit
 @MainActor
 final class CompanionSettingsWindow: NSWindow {
     private let sdkButton: NSButton
-    private let codexButton: NSButton
     private let revokeButton: NSButton
     private let connectedButton: NSButton
     private let connectionDetail = NSTextField(wrappingLabelWithString: "")
-    private let codexDetail = NSTextField(wrappingLabelWithString: "")
     private let accessDetail = NSTextField(wrappingLabelWithString: "")
 
     init(
-        title: String, target: NSObject, copySDK: Selector, copyCodex: Selector, revoke: Selector,
+        title: String, target: NSObject, copySDK: Selector, revoke: Selector,
         connect: Selector
     ) {
         connectedButton = NSButton(title: "Connect a Mac", target: target, action: connect)
         sdkButton = NSButton(title: "Copy SDK Access", target: target, action: copySDK)
         revokeButton = NSButton(title: "Revoke All Access", target: target, action: revoke)
-        codexButton = NSButton(title: "Copy Codex Setup", target: target, action: copyCodex)
 
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 490, height: 355),
+            contentRect: NSRect(x: 0, y: 0, width: 490, height: 280),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         self.title = title
         isReleasedWhenClosed = false
@@ -30,7 +27,6 @@ final class CompanionSettingsWindow: NSWindow {
             detail: NSTextField(
                 wrappingLabelWithString: "Paste into your test shell. Access lasts 30 minutes."),
             button: sdkButton)
-        let codexRow = Self.row("Codex", detail: codexDetail, button: codexButton)
         let accessRow = Self.row("Companion access", detail: accessDetail, button: revokeButton)
         let divider = NSBox()
         divider.boxType = .separator
@@ -38,7 +34,7 @@ final class CompanionSettingsWindow: NSWindow {
         let connectedRow = Self.row(
             "AccessLint", detail: connectionDetail, button: connectedButton)
         let stack = NSStackView(views: [
-            Self.heading("Setup"), sdkRow, codexRow, divider, accessRow, connectedRow,
+            Self.heading("Setup"), sdkRow, divider, accessRow, connectedRow,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -54,7 +50,6 @@ final class CompanionSettingsWindow: NSWindow {
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -24),
             sdkRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            codexRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             divider.widthAnchor.constraint(equalTo: stack.widthAnchor),
             accessRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             connectedRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -62,13 +57,8 @@ final class CompanionSettingsWindow: NSWindow {
         center()
     }
 
-    func update(canCopySDK: Bool, canCopyCodex: Bool, canRevokeAccess: Bool, accessStatus: String) {
+    func update(canCopySDK: Bool, canRevokeAccess: Bool, accessStatus: String) {
         sdkButton.isEnabled = canCopySDK
-        codexButton.isEnabled = canCopyCodex
-        codexDetail.stringValue =
-            canCopyCodex
-            ? "Run on this Mac, then choose Allow MCP Access in the menu bar when prompted."
-            : "MCP launcher is missing. Reinstall VoiceOver Companion."
         revokeButton.isEnabled = canRevokeAccess
         accessDetail.stringValue = accessStatus
     }

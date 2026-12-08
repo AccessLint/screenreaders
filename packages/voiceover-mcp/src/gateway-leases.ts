@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { VoiceOverCleanup, VoiceOverCommand } from '@accesslint/voiceover-protocol';
-import { createVoiceOverSessions } from './voiceover-sessions.ts';
+import type { VoiceOverCleanup } from '@accesslint/voiceover-protocol';
+import { createVoiceOverSessions, type HostedCommandRequest } from './voiceover-sessions.ts';
 
 type Output = Record<string, unknown>;
 type Lease = {
@@ -195,13 +195,10 @@ export function createGatewayLeases(
       const { sessions } = lease;
       lease.opening = (async () => {
         try {
-          const reply = await sessions.open(
-            { url: permitted },
-            {
-              sessionId: lease.id,
-              signal: AbortSignal.any([signal, lease.startup.signal, AbortSignal.timeout(120_000)]),
-            },
-          );
+          const reply = await sessions.open(new URL(permitted), {
+            sessionId: lease.id,
+            signal: AbortSignal.any([signal, lease.startup.signal, AbortSignal.timeout(120_000)]),
+          });
           if (reply.outcome === 'opened') {
             lease.started = true;
             lease.idleUntil = Date.now() + idleMs;
@@ -244,11 +241,7 @@ export function createGatewayLeases(
 
     async command(
       principal: string,
-      {
-        sessionId,
-        commandId,
-        command,
-      }: { sessionId: string; commandId: string; command: VoiceOverCommand },
+      { sessionId, commandId, command }: HostedCommandRequest,
       signal: AbortSignal,
     ) {
       const lease = owned(principal, sessionId);

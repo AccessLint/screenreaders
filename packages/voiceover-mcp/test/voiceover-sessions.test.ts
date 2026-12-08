@@ -10,8 +10,6 @@ import type { VoiceOverSession } from '@accesslint/voiceover-protocol';
 import { createConnectedWorker } from '../src/connected-worker.ts';
 import { createVoiceOverSessions } from '../src/voiceover-sessions.ts';
 
-const turn = { sessionId: 'codex-session', turnId: 'codex-turn' };
-const action = { kind: 'act', action: 'vo-rotor' } as const;
 const read = { kind: 'read' } as const;
 
 function fixture() {
@@ -21,20 +19,12 @@ function fixture() {
   const sdk: VoiceOverSession = {
     url: 'https://example.com/',
     signal: controller.signal,
-    capabilities: ['read', 'move', 'observe', 'act'],
+    capabilities: ['read', 'move'],
     async window() {
       throw new Error('Window verification belongs to the SDK.');
     },
     async run({ command }) {
       calls.push(command.kind);
-      if (command.kind === 'act') {
-        return {
-          outcome: 'interrupted',
-          dispatch: 'sent',
-          reason: 'Safari window lost focus.',
-          scopeLost: true,
-        } as const;
-      }
 
       return {
         outcome: 'completed',
@@ -63,75 +53,69 @@ function fixture() {
   };
   const sessions = createVoiceOverSessions(async (input) => {
     calls.push('open');
-    if (input instanceof URL) {
-      assert.equal(input.href, sdk.url);
+    assert.equal(input.href, sdk.url);
 
-      return sdk;
-    }
-    const { url, ...controls } = sdk;
-
-    return { ...controls, applicationId: input.applicationId };
+    return sdk;
   });
 
   return { calls, sdk, sessions };
 }
 
-test('native commands and rotor input use the same SDK session and replay its receipt', async () => {
-  const { calls, sessions } = fixture();
-  const opened = await sessions.open({ url: 'https://example.com/' });
+test('the hosted session replays command receipts and rejects a changed command with the same ID', async () => {
+  const { calls, sdk, sessions } = fixture();
+  const sessionId = 'test-session';
+  const signal = new AbortController().signal;
+  const opened = await sessions.open(new URL(sdk.url), { sessionId, signal });
   assert.equal(opened.outcome, 'opened');
-  assert.ok('sessionId' in opened);
-  const sessionId = opened.sessionId;
 
+  const command = { sessionId, commandId: 'read', command: read };
+  const receipt = await sessions.command(command, { signal });
+  assert.equal(receipt.outcome, 'completed');
+  assert.deepEqual(await sessions.command(command, { signal }), receipt);
   assert.equal(
-    (await sessions.command({ sessionId, commandId: 'read', command: read })).outcome,
-    'completed',
-  );
-  const command = { sessionId, commandId: 'rotor', command: action };
-  const receipt = await sessions.command(command);
-  assert.equal(receipt.outcome, 'interrupted');
-  assert.equal(receipt.dispatch, 'sent');
-  assert.deepEqual(await sessions.command(command), receipt);
-  assert.equal((await sessions.command({ ...command, command: read })).outcome, 'blocked');
-  assert.equal(
-    (await sessions.command({ sessionId, commandId: 'other', command: action })).outcome,
+    (
+      await sessions.command(
+        { ...command, command: { kind: 'move', direction: 'forward' } },
+        { signal },
+      )
+    ).outcome,
     'blocked',
   );
-  await sessions.shutdown();
-  assert.deepEqual(calls, ['open', 'read', 'act', 'close']);
-
-  const closed = await sessions.close(sessionId);
+  const closed = await sessions.close(sessionId, signal);
   assert.ok('cleanup' in closed);
   assert.equal(closed.cleanup?.status, 'verified');
+  await sessions.shutdown();
+  assert.deepEqual(calls, ['open', 'read', 'close']);
 });
 
-test('an application session drains in-flight work before interrupt cleanup', async () => {
+test('hosted shutdown drains the active command before cleaning up the desktop', async () => {
   const { sdk, sessions, calls } = fixture();
   const entered = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
-  sdk.run = async () => {
+  sdk.run = async (_input, { signal } = {}) => {
     entered.resolve();
     await finish.promise;
+    assert.ok(signal?.aborted);
     calls.push('settled');
 
     return { outcome: 'interrupted', dispatch: 'unknown', reason: 'Interrupted' };
   };
-  const opened = await sessions.open({ applicationId: 'com.apple.TextEdit' }, { turn });
-  assert.ok('sessionId' in opened);
-  assert.equal(opened.applicationId, 'com.apple.TextEdit');
-  const sessionId = opened.sessionId;
-  const running = sessions.command({ sessionId, commandId: 'read', command: read }, { turn });
+  const sessionId = 'test-session';
+  const signal = new AbortController().signal;
+  const opened = await sessions.open(new URL(sdk.url), { sessionId, signal });
+  assert.equal(opened.outcome, 'opened');
+  const running = sessions.command({ sessionId, commandId: 'read', command: read }, { signal });
   await entered.promise;
   assert.equal(
-    (await sessions.command({ sessionId, commandId: 'rotor', command: action })).outcome,
+    (await sessions.command({ sessionId, commandId: 'other', command: read }, { signal })).outcome,
     'busy',
   );
 
-  sessions.interrupt(turn);
+  const shutdown = sessions.shutdown();
   assert.deepEqual(calls, ['open']);
   finish.resolve();
   assert.equal((await running).dispatch, 'unknown');
-  await sessions.shutdown();
+  await shutdown;
   assert.deepEqual(calls, ['open', 'settled', 'close']);
 });
 

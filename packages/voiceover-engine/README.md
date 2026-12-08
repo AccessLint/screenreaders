@@ -1,6 +1,6 @@
 # VoiceOver Companion engine
 
-The companion owns the macOS desktop session, XCTest runner, AppleScript actions, and cleanup. The [TypeScript SDK](../voiceover/README.md) and local MCP use its Unix socket. The hosted worker calls the same session owner inside the app. The engine and its companion client protocol are private workspaces bundled with the app.
+The companion owns the macOS desktop session, XCTest runner, AppleScript actions, and cleanup. The [TypeScript SDK](../voiceover/README.md) uses its Unix socket. The hosted worker calls the same session owner inside the app. The engine and its companion client protocol are private workspaces bundled with the app.
 
 Build the app from the repository root with Bun 1.4.5 and Xcode 27 or later.
 

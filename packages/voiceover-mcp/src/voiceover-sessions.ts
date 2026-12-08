@@ -1,63 +1,26 @@
-import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import {
-  type VoiceOverApplicationSession,
-  type VoiceOverCleanup,
-  type VoiceOverSession,
-  voiceOverActionInput,
+import type {
+  PendingReceipt,
+  VoiceOverCleanup,
+  VoiceOverCommand,
+  VoiceOverCommandReceipt,
+  VoiceOverSession,
 } from '@accesslint/voiceover-protocol';
-import type { McpServer } from '@modelcontextprotocol/server';
-import { z } from 'zod/v4';
 
-export const identity = z.string().min(1).max(256);
-const openInput = z
-  .strictObject({
-    url: z.string().min(1).optional().describe('An authorized HTTP or HTTPS test URL.'),
-    applicationId: z.string().min(1).optional().describe('Bundle ID of the foreground app.'),
-  })
-  .refine(({ url, applicationId }) => (url === undefined) !== (applicationId === undefined), {
-    message: 'Supply either url or applicationId.',
-  });
-const commandSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('read') }),
-  z.strictObject({
-    kind: z.literal('move'),
-    direction: z.enum(['forward', 'backward', 'in', 'out']),
-  }),
-  z.strictObject({ kind: z.literal('observe') }),
-  voiceOverActionInput.extend({ kind: z.literal('act') }),
-]);
-const commandInput = z.strictObject({
-  sessionId: identity,
-  commandId: identity,
-  command: commandSchema,
-});
-const codexMetadata = z.object({
-  sessionId: identity,
-  'x-codex-turn-metadata': z.object({ turn_id: identity }),
-});
-type Turn = { sessionId: string; turnId: string };
-type Options = { signal?: AbortSignal; turn?: Turn };
-type OpenOptions = Options & { sessionId?: string };
-type Session = VoiceOverSession | VoiceOverApplicationSession;
-type OpenSession = (
-  target: URL | { applicationId: string },
-  options: { signal: AbortSignal },
-) => Promise<Session>;
-type Receipt = {
-  outcome: string;
-  dispatch: 'not-sent' | 'sent' | 'unknown';
-  reason?: string;
-  scopeLost?: true;
-};
+type Options = { signal: AbortSignal };
+type OpenSession = (target: URL, options: Options) => Promise<VoiceOverSession>;
+type Receipt = VoiceOverCommandReceipt | PendingReceipt;
 type CommandRecord = { input: string; receipt?: Receipt };
-type Lease = {
+export type HostedCommandRequest = {
+  sessionId: string;
+  commandId: string;
+  command: VoiceOverCommand;
+};
+type Session = {
   id: string;
   controller: AbortController;
-  owner?: Turn;
-  commandTurn?: Turn;
   opening: Promise<void>;
-  session?: Session;
+  session?: VoiceOverSession;
   inFlight?: Promise<Receipt>;
   closing?: Promise<void>;
   cleanup?: VoiceOverCleanup;
@@ -65,21 +28,6 @@ type Lease = {
   desktopBusy?: boolean;
   commands: Map<string, CommandRecord>;
 };
-
-export function getTurn(metadata: unknown): Turn | undefined {
-  const value = codexMetadata.safeParse(metadata);
-
-  return value.success
-    ? { sessionId: value.data.sessionId, turnId: value.data['x-codex-turn-metadata'].turn_id }
-    : undefined;
-}
-
-export function result(output: Record<string, unknown>) {
-  return {
-    content: [{ type: 'text' as const, text: JSON.stringify(output) }],
-    structuredContent: output,
-  };
-}
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -89,52 +37,25 @@ function blocked(reason: string): Receipt {
   return { outcome: 'blocked', dispatch: 'not-sent', reason };
 }
 
-function matches(left: Turn | undefined, right: Turn) {
-  return left?.sessionId === right.sessionId && left.turnId === right.turnId;
-}
-
 export function createVoiceOverSessions(openSession: OpenSession) {
-  let current: Lease | undefined;
-  let previous: Lease | undefined;
+  let current: Session | undefined;
   let shutdownTask: Promise<void> | undefined;
-  const uncertain = new Map<string, string>();
   const commandLimit = 256;
 
-  function find(id?: string) {
-    if (id === undefined || id === current?.id) {
-      return current;
-    }
-
-    return id === previous?.id ? previous : undefined;
+  function find(id: string) {
+    return current?.id === id ? current : undefined;
   }
 
-  function status(lease: Lease) {
+  function status(lease: Session) {
     const sdk = lease.session?.status();
     const cleanup = lease.cleanup ?? sdk?.cleanup;
     const phase =
-      cleanup || lease.failure
-        ? 'closed'
-        : lease.closing
-          ? 'closing'
-          : lease.inFlight && sdk?.phase === 'ready'
-            ? 'busy'
-            : (sdk?.phase ?? 'opening');
+      cleanup || lease.failure ? 'closed' : lease.closing ? 'closing' : (sdk?.phase ?? 'opening');
 
-    return {
-      sessionId: lease.id,
-      phase,
-      url: lease.session && 'url' in lease.session ? lease.session.url : undefined,
-      applicationId:
-        lease.session && 'applicationId' in lease.session ? lease.session.applicationId : undefined,
-      capabilities: lease.session?.capabilities,
-      expiresAt: sdk?.expiresAt,
-      idleExpiresAt: phase === 'ready' ? sdk?.idleExpiresAt : undefined,
-      cleanup,
-      reason: lease.failure,
-    };
+    return { phase, cleanup };
   }
 
-  function close(lease: Lease) {
+  function close(lease: Session) {
     lease.closing ??= (async () => {
       lease.controller.abort(new Error('The VoiceOver session is closing.'));
       await lease.opening;
@@ -143,12 +64,11 @@ export function createVoiceOverSessions(openSession: OpenSession) {
         lease.cleanup = await lease.session.close();
       }
     })().catch((error: unknown) => {
-      lease.failure = message(error);
       lease.cleanup = {
         status: 'unverified',
         voiceover: 'unverified',
         browser: 'unverified',
-        reason: lease.failure,
+        reason: message(error),
       };
     });
 
@@ -156,49 +76,28 @@ export function createVoiceOverSessions(openSession: OpenSession) {
   }
 
   return {
-    async open(input: z.infer<typeof openInput>, options: OpenOptions = {}) {
+    async open(target: URL, { sessionId, signal: opening }: Options & { sessionId: string }) {
       if (shutdownTask) {
         return { outcome: 'blocked', reason: 'The MCP connection is closing.' };
       }
 
-      if (current && (status(current).phase !== 'closed' || current.inFlight)) {
-        return { outcome: 'busy', ...status(current) };
-      }
-
-      if (uncertain.size >= commandLimit) {
-        return {
-          outcome: 'blocked',
-          reason: 'This connection has reached its uncertain command limit.',
-        };
+      if (current) {
+        return { outcome: 'busy' };
       }
 
       const controller = new AbortController();
-      const signal = options.signal
-        ? AbortSignal.any([controller.signal, options.signal])
-        : controller.signal;
-      const lease: Lease = {
-        id: options.sessionId ?? randomUUID(),
+      const signal = AbortSignal.any([controller.signal, opening]);
+      const lease: Session = {
+        id: sessionId,
         controller,
-        owner: options.turn,
         opening: Promise.resolve(),
         commands: new Map(),
       };
-      previous = current;
       current = lease;
       lease.opening = Promise.resolve()
         .then(async () => {
           signal.throwIfAborted();
-          if (input.applicationId !== undefined) {
-            lease.session = await openSession({ applicationId: input.applicationId }, { signal });
-          } else {
-            const url = input.url && URL.parse(input.url);
-            if (!url) {
-              throw new Error(
-                'Provide an absolute HTTP or HTTPS URL without embedded credentials.',
-              );
-            }
-            lease.session = await openSession(url, { signal });
-          }
+          lease.session = await openSession(target, { signal });
         })
         .catch((error: unknown) => {
           lease.failure = message(error);
@@ -221,8 +120,8 @@ export function createVoiceOverSessions(openSession: OpenSession) {
     },
 
     async command(
-      { sessionId, commandId, command }: z.infer<typeof commandInput>,
-      options: Options = {},
+      { sessionId, commandId, command }: HostedCommandRequest,
+      { signal: requestSignal }: Options,
     ) {
       const lease = find(sessionId);
       if (!lease?.session) {
@@ -241,11 +140,7 @@ export function createVoiceOverSessions(openSession: OpenSession) {
         };
       }
 
-      if (uncertain.has(commandId)) {
-        return blocked('This command might have reached VoiceOver in an earlier session.');
-      }
-
-      if (lease !== current || lease.controller.signal.aborted || session.signal.aborted) {
+      if (lease.controller.signal.aborted || session.signal.aborted) {
         return blocked('The VoiceOver session is closing or closed.');
       }
 
@@ -257,14 +152,9 @@ export function createVoiceOverSessions(openSession: OpenSession) {
         return blocked('The session command limit was reached. Close the session.');
       }
 
-      const signals = [lease.controller.signal, session.signal];
-      if (options.signal) {
-        signals.push(options.signal);
-      }
-      const signal = AbortSignal.any(signals);
+      const signal = AbortSignal.any([lease.controller.signal, session.signal, requestSignal]);
       const record: CommandRecord = { input };
       lease.commands.set(commandId, record);
-      lease.commandTurn = options.turn;
       lease.inFlight = Promise.resolve().then(async () => {
         if (signal.aborted) {
           return { outcome: 'interrupted', dispatch: 'not-sent', reason: message(signal.reason) };
@@ -278,38 +168,21 @@ export function createVoiceOverSessions(openSession: OpenSession) {
       });
       const receipt = await lease.inFlight;
       record.receipt = receipt;
-      lease.commandTurn = undefined;
       lease.inFlight = undefined;
-      if (receipt.outcome === 'interrupted' && receipt.dispatch !== 'not-sent') {
-        uncertain.set(commandId, sessionId);
-      }
-
-      if (
-        receipt.outcome === 'interrupted' &&
-        (receipt.dispatch === 'unknown' || receipt.scopeLost || signal.aborted)
-      ) {
+      if (receipt.outcome === 'interrupted' && (receipt.dispatch === 'unknown' || signal.aborted)) {
         void close(lease);
       }
 
       return { sessionId, commandId, ...receipt };
     },
 
-    status(sessionId?: string, commandId?: string) {
+    status(sessionId: string) {
       const lease = find(sessionId);
-      if (!lease) {
-        return { outcome: 'missing' };
-      }
-      const record = commandId && lease.commands.get(commandId);
 
-      return {
-        ...status(lease),
-        receipt: record
-          ? (record.receipt ?? { outcome: 'pending', dispatch: 'unknown' })
-          : undefined,
-      };
+      return lease ? status(lease) : { outcome: 'missing' };
     },
 
-    async close(sessionId: string, signal?: AbortSignal) {
+    async close(sessionId: string, signal: AbortSignal) {
       const lease = find(sessionId);
       if (!lease) {
         return { outcome: 'missing' };
@@ -318,20 +191,12 @@ export function createVoiceOverSessions(openSession: OpenSession) {
       try {
         await Promise.race([
           close(lease),
-          delay(1_500, undefined, {
-            signal: signal ? AbortSignal.any([signal, wait.signal]) : wait.signal,
-          }),
+          delay(1_500, undefined, { signal: AbortSignal.any([signal, wait.signal]) }),
         ]);
 
         return status(lease);
       } finally {
         wait.abort();
-      }
-    },
-
-    interrupt(turn: Turn) {
-      if (current && (matches(current.owner, turn) || matches(current.commandTurn, turn))) {
-        void close(current);
       }
     },
 
@@ -349,55 +214,4 @@ export function createVoiceOverSessions(openSession: OpenSession) {
       return shutdownTask;
     },
   };
-}
-
-export function registerSessionTools(
-  server: McpServer,
-  sessions: ReturnType<typeof createVoiceOverSessions>,
-) {
-  server.registerTool(
-    'voiceover_session_open',
-    {
-      description:
-        'Open a developer-authorized HTTP(S) URL in a dedicated Safari window, or attach to the foreground window of a running macOS application by bundle identifier. The SDK starts VoiceOver if needed.',
-      inputSchema: openInput,
-      annotations: { openWorldHint: true },
-    },
-    async (input, { mcpReq: { signal, _meta } }) =>
-      result(await sessions.open(input, { signal, turn: getTurn(_meta) })),
-  );
-  server.registerTool(
-    'voiceover_session_command',
-    {
-      description:
-        'Read or move the VoiceOver cursor with the SDK. Use observe for the last phrase and cursor text, or act for a guarded AppleScript action such as opening the rotor or sending a key. Reuse a command ID only to retrieve its receipt.',
-      inputSchema: commandInput,
-      annotations: { openWorldHint: true },
-    },
-    async (input, { mcpReq: { signal, _meta } }) =>
-      result(await sessions.command(input, { signal, turn: getTurn(_meta) })),
-  );
-  server.registerTool(
-    'voiceover_session_status',
-    {
-      description: 'Get session status, a command receipt, or the desktop cleanup verification.',
-      inputSchema: z.strictObject({
-        sessionId: identity.optional(),
-        commandId: identity.optional(),
-      }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
-    },
-    ({ sessionId, commandId }) => result(sessions.status(sessionId, commandId)),
-  );
-  server.registerTool(
-    'voiceover_session_close',
-    {
-      description:
-        'Close the session and verify desktop cleanup. Poll status while cleanup is running.',
-      inputSchema: z.strictObject({ sessionId: identity }),
-      annotations: { idempotentHint: true, openWorldHint: false },
-    },
-    async ({ sessionId }, { mcpReq: { signal } }) =>
-      result(await sessions.close(sessionId, signal)),
-  );
 }

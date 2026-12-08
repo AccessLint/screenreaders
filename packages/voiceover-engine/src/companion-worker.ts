@@ -14,7 +14,7 @@ async function main() {
     throw new Error('The VoiceOver companion worker requires the app bundle path.');
   }
 
-  const host = await startCompanion(appBundle, describe);
+  const host = await startCompanion(describe);
   const connectedWorkerPath = join(appBundle, 'Contents', 'Resources', 'connected-worker.cjs');
   const requireWorker = createRequire(connectedWorkerPath);
   let connected:
@@ -84,11 +84,6 @@ async function main() {
       void connected?.pair();
     } else if (line === 'quit') {
       quit();
-    } else {
-      const approval = /^(allow-mcp|decline-mcp) ([a-f0-9]{24})$/.exec(line);
-      if (approval?.[2]) {
-        host.decideMcp(approval[2], approval[1] === 'allow-mcp');
-      }
     }
   });
 }

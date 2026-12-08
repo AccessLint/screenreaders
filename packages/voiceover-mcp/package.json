@@ -2,7 +2,7 @@
   "name": "@accesslint/voiceover-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "MCP server bundled with VoiceOver Companion",
+  "description": "Hosted MCP server bundled with VoiceOver Companion",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -14,12 +14,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && esbuild src/voiceover-mcp.ts src/connected-worker.ts --bundle --platform=node --target=node22 --format=cjs --external:@accesslint/voiceover-engine --external:@accesslint/voiceover-protocol --minify --line-limit=120 --outdir=lib --out-extension:.js=.cjs",
+    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && esbuild src/connected-worker.ts --bundle --platform=node --target=node22 --format=cjs --external:@accesslint/voiceover-protocol --minify --line-limit=120 --outdir=lib --out-extension:.js=.cjs",
     "check": "tsc --noEmit",
     "test": "bun run build && tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@accesslint/voiceover-engine": "0.1.0",
     "@accesslint/voiceover-protocol": "0.1.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",

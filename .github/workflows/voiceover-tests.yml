@@ -77,7 +77,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run test:voiceover
-      - name: Verify the relocated MCP launcher
+      - name: Check the relocated companion bundle
         run: |
           companion_dir="$RUNNER_TEMP/voiceover-companion"
           bash packages/voiceover-engine/companion/build.sh "$companion_dir"
@@ -91,10 +91,15 @@ jobs:
             echo "The companion still embeds a build-machine Node path."
             exit 1
           fi
-          env PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-            ACCESSLINT_VOICEOVER_TEST_EXECUTABLE="$bundle/Contents/MacOS/voiceover-mcp" \
-            "$(command -v node)" packages/voiceover-mcp/node_modules/.bin/tsx \
-            --test packages/voiceover-mcp/test/voiceover-mcp.test.ts
+          env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+            "$bundle/Contents/MacOS/node" -e '
+              const assert = require("node:assert/strict");
+              const worker = require(process.argv[1]);
+              assert.equal(typeof worker.createConnectedWorker, "function");
+              assert.equal(typeof worker.embeddedSettings, "function");
+            ' "$bundle/Contents/Resources/connected-worker.cjs"
+          test ! -e "$bundle/Contents/MacOS/voiceover-mcp"
+          test ! -e "$bundle/Contents/Resources/voiceover-mcp.cjs"
       - name: Build the XCTest runner
         run: |
           xcodebuild build-for-testing -quiet \

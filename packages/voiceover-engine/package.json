@@ -5,7 +5,6 @@
   "files": [
     "lib/*.js",
     "lib/*.d.ts",
-    "native/CheckPermissions.js",
     "native/*.applescript",
     "native/*.swift",
     "native/VoiceOverBundleIdentifier.plist",
@@ -34,7 +33,5 @@
     "zod": "4.6.7"
   },
   "private": true,
-  "main": "./lib/index.js",
-  "types": "./lib/index.d.ts",
   "license": "MIT"
 }

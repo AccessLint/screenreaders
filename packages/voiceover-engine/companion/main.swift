@@ -2,16 +2,11 @@ import AppKit
 import Darwin
 
 @MainActor
-final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class Companion: NSObject, NSApplicationDelegate {
     private let displayName = "VoiceOver Companion"
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let status = NSMenuItem(title: "Starting…", action: nil, keyEquivalent: "")
     private let target = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let allow = NSMenuItem(
-        title: "Allow MCP Access", action: #selector(allowMCP(_:)), keyEquivalent: "")
-    private let decline = NSMenuItem(
-        title: "Decline MCP Access", action: #selector(declineMCP(_:)), keyEquivalent: "")
-    private let approvalDivider = NSMenuItem.separator()
     private let stop = NSMenuItem(
         title: "Stop Session", action: #selector(stopSession), keyEquivalent: "")
     private let worker = Process()
@@ -19,7 +14,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let updates = Pipe()
     private var buffer = Data()
     private var quitting = false
-    private var approval: String?
     private var settingsWindow: CompanionSettingsWindow?
     private var workerReady = false
     private var connectionAvailable = false
@@ -34,21 +28,20 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
             statusItem.button?.image = logo
             statusItem.button?.imagePosition = .imageLeading
         }
-        updateApprovalMenu()
+        if let button = statusItem.button {
+            if button.image == nil { button.title = displayName }
+            button.toolTip = displayName
+            button.setAccessibilityLabel(displayName)
+        }
 
         let menu = NSMenu()
-        menu.delegate = self
         menu.autoenablesItems = false
         status.isEnabled = false
         target.isEnabled = false
         target.isHidden = true
         stop.isEnabled = false
-        for item in [allow, decline, stop] {
-            item.target = self
-        }
-        for item in [
-            status, target, .separator(), allow, decline, approvalDivider, stop, .separator(),
-        ] {
+        stop.target = self
+        for item in [status, target, .separator(), stop, .separator()] {
             menu.addItem(item)
         }
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
@@ -111,23 +104,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func updateApprovalMenu() {
-        let pending = approval != nil
-        allow.isHidden = !pending
-        decline.isHidden = !pending
-        approvalDivider.isHidden = !pending
-
-        guard let button = statusItem.button else { return }
-        let label = pending ? "\(displayName), MCP approval requested" : displayName
-        if button.image == nil {
-            button.title = pending ? "\(displayName) • MCP request" : displayName
-        } else {
-            button.title = pending ? "MCP request" : ""
-        }
-        button.toolTip = label
-        button.setAccessibilityLabel(label)
-    }
-
     private func update(_ event: WorkerEvent) {
         if let text = event.status {
             status.title = text
@@ -137,11 +113,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if event.ready == true {
             workerReady = worker.isRunning
-        }
-
-        if let request = event.approval {
-            approval = request.isEmpty ? nil : request
-            updateApprovalMenu()
         }
 
         if let active = event.accessActive {
@@ -185,7 +156,7 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if settingsWindow == nil {
             settingsWindow = CompanionSettingsWindow(
                 title: "\(displayName) Settings", target: self, copySDK: #selector(copyAccess),
-                copyCodex: #selector(copyMCPSetup), revoke: #selector(revokeAccess),
+                revoke: #selector(revokeAccess),
                 connect: #selector(connectMac))
         }
         updateSettings()
@@ -195,23 +166,18 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateSettings() {
         guard let settingsWindow else { return }
-        let pendingApproval = approval != nil
         let hasCurrentAccess = hasAccess || connected
         let accessStatus =
             if !workerReady {
                 status.title
-            } else if pendingApproval && hasCurrentAccess {
-                "Access is active. MCP approval is pending in the menu bar."
-            } else if pendingApproval {
-                "MCP approval is pending in the menu bar."
             } else if hasCurrentAccess {
                 "Access is active. Revoking it stops any running session."
             } else {
-                "No SDK or MCP access is active."
+                "No SDK or hosted MCP access is active."
             }
         settingsWindow.update(
-            canCopySDK: workerReady, canCopyCodex: codexLauncher != nil,
-            canRevokeAccess: workerReady && (hasCurrentAccess || pendingApproval),
+            canCopySDK: workerReady,
+            canRevokeAccess: workerReady && hasCurrentAccess,
             accessStatus: accessStatus)
         settingsWindow.updateConnection(
             ready: workerReady && connectionAvailable, connected: connected, status: connectedStatus
@@ -227,35 +193,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
-        // A request can expire while the menu is open. Apply the choice to the displayed request.
-        allow.representedObject = approval
-        decline.representedObject = approval
-    }
-
-    private var codexLauncher: URL? {
-        guard let launcher = Bundle.main.url(forAuxiliaryExecutable: "voiceover-mcp"),
-            FileManager.default.isExecutableFile(atPath: launcher.path)
-        else { return nil }
-        return launcher
-    }
-
-    @objc private func copyMCPSetup() {
-        guard let launcher = codexLauncher else { return }
-        let shellArgument = launcher.path.replacingOccurrences(of: "'", with: "'\\''")
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(
-            "codex mcp add voiceover_companion -- '\(shellArgument)'", forType: .string)
-    }
-
-    @objc private func allowMCP(_ sender: NSMenuItem) {
-        if let id = sender.representedObject as? String { send("allow-mcp \(id)") }
-    }
-
-    @objc private func declineMCP(_ sender: NSMenuItem) {
-        if let id = sender.representedObject as? String { send("decline-mcp \(id)") }
-    }
-
     @objc private func revokeAccess() {
         send("revoke")
     }
@@ -264,8 +201,6 @@ final class Companion: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func workerExited() {
         updates.fileHandleForReading.readabilityHandler = nil
-        approval = nil
-        updateApprovalMenu()
         workerReady = false
         hasAccess = false
         connected = false
@@ -299,7 +234,6 @@ private struct WorkerEvent: Decodable {
     var target: String?
     var active: Bool?
     var access: String?
-    var approval: String?
     var accessActive: Bool?
     var connectedStatus: String?
     var pairingCode: String?
