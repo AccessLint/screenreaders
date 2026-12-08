@@ -39,6 +39,6 @@ export const test = base.extend<VoiceOverFixtures>({
 
   voiceover: [
     async ({ baseURL, voiceoverURL }, use) => withVoiceOver(targetURL(baseURL, voiceoverURL), use),
-    { timeout: 165_000 },
+    { timeout: 240_000 },
   ],
 });

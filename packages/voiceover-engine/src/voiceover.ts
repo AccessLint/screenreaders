@@ -29,7 +29,8 @@ import { createSafariTarget } from './safari-target';
 
 const idleMs = 60_000;
 const lifetimeMs = 300_000;
-const startupMs = 120_000;
+// Startup can include building the signed XCTest runner on a fresh Mac.
+const startupMs = 180_000;
 const commandMs = 20_000;
 const commandLimit = 256;
 

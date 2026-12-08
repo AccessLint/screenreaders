@@ -9,7 +9,7 @@ Open VoiceOver Companion and load its SDK access grant in the shell that starts 
 ```ts
 import { expect, test } from '@accesslint/voiceover-vitest';
 
-test('reads VoiceOver speech', { timeout: 180_000 }, async ({ withVoiceOver }) => {
+test('reads VoiceOver speech', { timeout: 240_000 }, async ({ withVoiceOver }) => {
   await withVoiceOver('https://example.com', async (session) => {
     const initial = await session.currentSpeech();
     const next = await session.move('forward');
