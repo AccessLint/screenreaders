@@ -121,6 +121,7 @@ final class RunnerSocket: Sendable {
     ) async throws {
         try await send(event)
         try await wait(
+            timeout: .seconds(30),
             timeoutMessage: "The host did not acknowledge \(event.name).",
             onCancellation: onCancellation
         ) {
@@ -150,11 +151,12 @@ final class RunnerSocket: Sendable {
     }
 
     private func wait(
-        timeoutMessage: String, onCancellation: CancellationPolicy = .keepWaiting,
+        timeout: Duration = .seconds(10), timeoutMessage: String,
+        onCancellation: CancellationPolicy = .keepWaiting,
         until: (inout State) -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < deadline {
+        let deadline = ContinuousClock.now + timeout
+        while true {
             let done = try state.withLock {
                 if let failure = $0.failure { throw failure }
                 if until(&$0) { return true }
@@ -164,9 +166,9 @@ final class RunnerSocket: Sendable {
                 return false
             }
             if done { return }
+            guard ContinuousClock.now < deadline else { throw RunnerError.timeout(timeoutMessage) }
             try await Task.sleep(for: .milliseconds(25))
         }
-        throw RunnerError.timeout(timeoutMessage)
     }
 
     private func receive() {
@@ -203,8 +205,10 @@ final class RunnerSocket: Sendable {
                         }
                         $0.command = try decoder.decode(RunnerCommand.self, from: data)
                     case .heartbeat:
-                        $0.heartbeat = .now
+                        break
                     }
+                    // A valid host message also confirms that the session owner is alive.
+                    $0.heartbeat = .now
                 }
                 receive()
             } catch {
