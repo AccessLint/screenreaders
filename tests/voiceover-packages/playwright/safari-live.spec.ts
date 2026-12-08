@@ -1,37 +1,11 @@
-import { once } from 'node:events';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
 import type { VoiceOverSession } from '@accesslint/voiceover';
 import { expect, test as base } from '@accesslint/voiceover-playwright';
-
-const headings = ['Cobalt Meridian', 'Amber Switchback'];
-const title = 'Safari VoiceOver fixture';
+import { headings, withSafariFixture } from '../safari-fixture.ts';
 
 const test = base.extend({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object pattern for fixture dependencies.
   baseURL: async ({}, use) => {
-    const server = createServer((_request, response) => {
-      response.setHeader('Content-Type', 'text/html; charset=utf-8');
-      response.end(`
-        <!doctype html>
-        <html lang="en">
-          <title>${title}</title>
-          <main><h1>${headings[0]}</h1><h2>${headings[1]}</h2></main>
-        </html>
-      `);
-    });
-
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-
-    try {
-      await use('http://127.0.0.1:' + (server.address() as AddressInfo).port);
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
+    await withSafariFixture(use);
   },
 });
 

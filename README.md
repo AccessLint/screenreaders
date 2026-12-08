@@ -11,6 +11,10 @@ Test websites with macOS VoiceOver from TypeScript, a test runner, or a coding a
 
 Keep the Safari automation window in the foreground during SDK-backed tests. The runner stops if that window loses focus.
 
+## GitHub Actions examples
+
+Run **VoiceOver examples** from the **Actions** tab to try the SDK, Playwright, and Vitest on GitHub-hosted Apple silicon Macs. Each job starts a local companion and opens a Safari fixture page. The Playwright job uploads `playwright-voiceover.mov` under **Artifacts**. [Example workflow](.github/workflows/voiceover-examples.yml)
+
 ## Development
 
 From the repository root, install dependencies with Bun 1.4.5.

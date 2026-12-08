@@ -3,9 +3,10 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "module": "NodeNext",
     "target": "ES2022",
     "types": ["node"]
   },
-  "include": ["playwright", "vitest"]
+  "include": ["playwright", "vitest", "sdk-live.mts"]
 }
