@@ -29,6 +29,8 @@ jobs:
           bun-version-file: package.json
       - name: Enable Safari WebDriver
         run: sudo -n /usr/bin/safaridriver --enable
+      - name: Suppress the VoiceOver welcome dialog on the runner
+        run: /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
       - name: Build and install the sample packages
         run: |
           bun install --frozen-lockfile --ignore-scripts
@@ -51,30 +53,11 @@ jobs:
       - name: Run the Playwright example and record the screen
         if: matrix.example == 'playwright'
         working-directory: ${{ runner.temp }}/voiceover-examples
-        shell: bash
         run: |
-          recording="$RUNNER_TEMP/playwright-voiceover.mov"
-          # Job control keeps SIGINT available to the background recorder.
-          set -m
-          /usr/sbin/screencapture -x -v -D1 -V240 "$recording" </dev/null &
-          recorder=$!
-          finish_recording() {
-            # SIGINT asks screencapture to finalize the movie before it exits.
-            kill -INT "$recorder" 2>/dev/null || true
-            wait "$recorder" || true
-          }
-          trap finish_recording EXIT
-          sleep 1
-          status=0
-          node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
-            node_modules/.bin/playwright test playwright/safari-live.spec.ts --workers=1 || status=$?
-          finish_recording
-          trap - EXIT
-          if [[ ! -s "$recording" ]]; then
-            echo '::error::macOS did not save the Playwright screen recording.'
-            exit 1
-          fi
-          exit "$status"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/record-screen.py" \
+            "$RUNNER_TEMP/playwright-voiceover.mov" \
+            node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
+            node_modules/.bin/playwright test playwright/safari-live.spec.ts --workers=1
       - name: Upload the Playwright screen recording
         if: ${{ !cancelled() && matrix.example == 'playwright' }}
         uses: actions/upload-artifact@v7.0.2

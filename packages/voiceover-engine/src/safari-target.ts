@@ -14,6 +14,7 @@ type SafariJournal = Pick<
 
 const driverPath = '/usr/bin/safaridriver';
 const requestTimeoutMs = 10_000;
+const sessionCreationTimeoutMs = 30_000;
 const replySchema = z.object({ value: z.unknown() });
 const errorSchema = z.object({ error: z.string(), message: z.string() });
 const statusSchema = z.object({ ready: z.literal(true) });
@@ -169,10 +170,15 @@ export function createSafariTarget(url: string, journal: SafariJournal) {
       sessionRequested = true;
       try {
         // Read the session ID even during cancellation so teardown can delete the session.
+        // A cold Safari launch on a hosted Mac can exceed the regular request deadline.
         const { sessionId } = sessionSchema.parse(
-          await request('POST', '/session', undefined, {
-            capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'macOS' } },
-          }),
+          await request(
+            'POST',
+            '/session',
+            undefined,
+            { capabilities: { alwaysMatch: { browserName: 'safari', platformName: 'macOS' } } },
+            sessionCreationTimeoutMs,
+          ),
         );
         sessionPath = `/session/${encodeURIComponent(sessionId)}`;
       } catch (error) {
