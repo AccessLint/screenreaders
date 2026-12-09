@@ -1,13 +1,16 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import type { RunScript } from './desktop-actions';
+import type { ReadVoiceOverSample, RunDesktopInput } from './desktop-actions';
 
-const scripts = join(__dirname, '../native');
+const inputScript = join(__dirname, '../native/send-key.applescript');
 const voiceOverObserver = join(__dirname, 'voiceover-observer');
-const permissionDeniedExit = 77;
 const maxOutput = 256 * 1024;
 
-function runNative(executable: string, args: string[], signal?: AbortSignal): Promise<string> {
+async function runNative(
+  executable: string,
+  args: string[],
+  signal?: AbortSignal,
+): Promise<string> {
   signal?.throwIfAborted();
 
   return new Promise((resolve, reject) => {
@@ -57,21 +60,8 @@ function runNative(executable: string, args: string[], signal?: AbortSignal): Pr
   });
 }
 
-export const runScript: RunScript = async (script, args, { signal } = {}) => {
-  if (script === 'observe.applescript' && args.length === 1 && args[0] === 'sample') {
-    try {
-      return await runNative(voiceOverObserver, [], signal);
-    } catch (error) {
-      if (
-        !error ||
-        typeof error !== 'object' ||
-        !('code' in error) ||
-        (error.code !== 'ENOENT' && error.code !== permissionDeniedExit)
-      ) {
-        throw error;
-      }
-    }
-  }
+export const runDesktopInput: RunDesktopInput = (args, { signal } = {}) =>
+  runNative('/usr/bin/osascript', [inputScript, ...args], signal);
 
-  return runNative('/usr/bin/osascript', [join(scripts, script), ...args], signal);
-};
+export const readVoiceOverSample: ReadVoiceOverSample = ({ signal } = {}) =>
+  runNative(voiceOverObserver, [], signal);

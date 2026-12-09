@@ -20,8 +20,8 @@ import {
   type VoiceOverTarget,
   type VoiceOverWindow,
 } from '@accesslint/voiceover-protocol';
-import { runScript } from './apple-script';
 import { createVoiceOverActions } from './desktop-actions';
+import { readVoiceOverSample, runDesktopInput } from './desktop-helpers';
 import { acquireDesktopLock } from './desktop-lock';
 import { createDesktopRun, prepareXCTest } from './desktop-runner';
 import type { RunnerFocusLoss, RunnerOperation, RunnerTarget } from './runner-protocol';
@@ -67,7 +67,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
   const launch = prepareXCTest();
   const desktop = createDesktopRun(acquireDesktopLock(), interruptForFocusLoss);
   const { hasEvent } = desktop;
-  const desktopActions = createVoiceOverActions(runScript);
+  const desktopActions = createVoiceOverActions(runDesktopInput, readVoiceOverSample);
   const safari = 'url' in target ? createSafariTarget(target.url, desktop) : undefined;
 
   const stop = new AbortController();

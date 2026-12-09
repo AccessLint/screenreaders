@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openVoiceOver, withVoiceOver } from '../../voiceover/src';
-import * as appleScript from '../src/apple-script';
 import { startCompanion } from '../src/companion-server';
+import * as desktopHelpers from '../src/desktop-helpers';
 import * as desktopLock from '../src/desktop-lock';
 import * as desktopRunner from '../src/desktop-runner';
 import type { RunnerOperation, RunnerTarget, XCTestReply } from '../src/runner-protocol';
@@ -115,22 +115,22 @@ test('the SDK dispatches one guarded key to a foreground app and captures the re
   const applicationId = 'com.apple.TextEdit';
   const window = { bundleId: applicationId, processId: 42, windowTitle: 'Test Document' };
   const keys: string[][] = [];
-  spyOn(appleScript, 'runScript').mockImplementation(async (_script, args) => {
+  spyOn(desktopHelpers, 'runDesktopInput').mockImplementation(async (args) => {
     switch (args[0]) {
       case 'target':
         return String(window.processId);
-      case 'sample': {
-        const label = keys.length === 0 ? 'Test Document' : 'Next control';
-
-        return JSON.stringify({ phrase: label, voiceOverCursor: label, keyboardCursor: label });
-      }
       case 'tab':
         keys.push(args);
 
         return '';
       default:
-        throw new Error(`Unexpected AppleScript operation: ${args[0]}`);
+        throw new Error(`Unexpected desktop input operation: ${args[0]}`);
     }
+  });
+  spyOn(desktopHelpers, 'readVoiceOverSample').mockImplementation(async () => {
+    const label = keys.length === 0 ? 'Test Document' : 'Next control';
+
+    return JSON.stringify({ phrase: label, voiceOverCursor: label, keyboardCursor: label });
   });
 
   await withCompanion(

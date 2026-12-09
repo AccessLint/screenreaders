@@ -21,19 +21,14 @@ private enum ObserveVoiceOver {
     private static let keyboardCursor: OSType = 0x6B62_6375
     private static let textUnderCursor: OSType = 0x766F_7478
     private static let missingValue: OSType = 0x6D73_6E67
-    private static let permissionDeniedExit: Int32 = 77
 
     static func main() {
         do {
             let data = try JSONEncoder().encode(observe())
             FileHandle.standardOutput.write(data)
         } catch {
-            let code = (error as NSError).code
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
-            exit(
-                code == Int(errAEEventNotPermitted)
-                    || code == Int(errAEEventWouldRequireUserConsent)
-                    ? permissionDeniedExit : EXIT_FAILURE)
+            exit(EXIT_FAILURE)
         }
     }
 
@@ -52,7 +47,8 @@ private enum ObserveVoiceOver {
         let events = VoiceOverAppleEvents(processIdentifier: application.processIdentifier)
         let permission = events.permission
         guard permission == noErr else {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(permission))
+            throw ObservationError(
+                message: "VoiceOver Apple Events permission check failed (OSStatus \(permission)).")
         }
 
         return VoiceOverObservation(

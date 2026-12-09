@@ -10,17 +10,12 @@ import {
 } from '@accesslint/voiceover-protocol';
 import type { z } from 'zod';
 
-const inputScript = 'send-key.applescript';
-const observationScript = 'observe.applescript';
 const navigationObservationMs = 500;
 const defaultObservationMs = 1000;
 
 type Options = { signal?: AbortSignal };
-export type RunScript = (
-  script: typeof inputScript | typeof observationScript,
-  args: string[],
-  options?: Options,
-) => Promise<string>;
+export type RunDesktopInput = (args: string[], options?: Options) => Promise<string>;
+export type ReadVoiceOverSample = (options?: Options) => Promise<string>;
 
 function describeError(error: unknown) {
   const stderr =
@@ -39,9 +34,12 @@ function targetArgs({ bundleId, windowTitle, processId }: VoiceOverWindow) {
   return [bundleId, windowTitle, String(processId)];
 }
 
-export function createVoiceOverActions(runScript: RunScript) {
+export function createVoiceOverActions(
+  runDesktopInput: RunDesktopInput,
+  readVoiceOverSample: ReadVoiceOverSample,
+) {
   async function checkTarget(target: VoiceOverWindow, options?: Options) {
-    const output = await runScript(inputScript, ['target', ...targetArgs(target)], options);
+    const output = await runDesktopInput(['target', ...targetArgs(target)], options);
     if (Number(output) !== target.processId) {
       throw new Error('The foreground application process changed.');
     }
@@ -49,7 +47,7 @@ export function createVoiceOverActions(runScript: RunScript) {
 
   async function sample(target: VoiceOverWindow, options?: Options): Promise<Observation> {
     await checkTarget(target, options);
-    const output = await runScript(observationScript, ['sample'], options);
+    const output = await readVoiceOverSample(options);
     const timeMs = Date.now();
     await checkTarget(target, options);
 
@@ -103,7 +101,7 @@ export function createVoiceOverActions(runScript: RunScript) {
       let expectedPhraseObserved = false;
       const samples: Observation[] = [];
       let deadline = Infinity;
-      const input = runScript(inputScript, inputArgs, options).then(
+      const input = runDesktopInput(inputArgs, options).then(
         () => {
           deadline = performance.now() + captureMs;
         },

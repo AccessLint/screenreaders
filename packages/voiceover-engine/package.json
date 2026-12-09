@@ -6,7 +6,7 @@
     "lib/*.js",
     "lib/*.d.ts",
     "lib/voiceover-observer",
-    "native/*.applescript",
+    "native/send-key.applescript",
     "native/*.swift",
     "native/VoiceOverBundleIdentifier.plist",
     "native/VoiceOverRunner.xcodeproj/project.pbxproj",
