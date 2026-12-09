@@ -102,6 +102,18 @@ test('attaches to the checkout window', async ({ safariApp }) => {
 });
 ```
 
+Use `pressTab` to send one real keypress and check that both cursors report new, matching text. Give each control a distinct label. Set `target` to match that label when the keyboard and VoiceOver cursor descriptions include different context. The action receipt includes the initial and final cursor readings and the speech samples. Enable VoiceOver cursor tracking on the test Mac. [Apple’s cursor tracking guide](https://support.apple.com/guide/voiceover/vo15534/mac)
+
+```ts
+import { pressTab, test } from '@accesslint/voiceover-playwright';
+
+test('VoiceOver follows focus through checkout', async ({ safariApp }) => {
+  await pressTab(safariApp);
+  await pressTab(safariApp, { target: 'Shipping address' });
+  await pressTab(safariApp, { direction: 'backward', target: 'Contact email' });
+});
+```
+
 ## Run the package smoke test
 
 From the packed test consumer on a graphical Mac with Safari automation enabled and an SDK access grant, run the live Safari smoke test. It reads the fixture headings in order and verifies cleanup for Safari and VoiceOver. To test another page, set `VOICEOVER_TEST_URL` to its absolute URL and `VOICEOVER_TEST_HEADING` to the heading VoiceOver should announce.
@@ -112,7 +124,7 @@ ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/safari-live.spec.ts --wo
 
 ## Reproduce a WebKit VoiceOver navigation bug
 
-The nested iframe test tabs to equivalent buttons under ordinary and presentational outer frames. It checks the keyboard focus, VoiceOver cursor, and announcement for each button. Quit Safari before running the test so it can open and close its own browser instance. [WebKit bug 327457](https://bugs.webkit.org/show_bug.cgi?id=327457)
+The nested iframe test tabs to equivalent buttons under ordinary and presentational outer frames. It checks the keyboard focus, VoiceOver cursor, and announcement for each button. It then tabs out of the iframe and returns with Shift+Tab. Quit Safari before running the test so it can open and close its own browser instance. [WebKit bug 327457](https://bugs.webkit.org/show_bug.cgi?id=327457)
 
 ```sh
 ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/presentational-iframe.spec.ts --workers=1

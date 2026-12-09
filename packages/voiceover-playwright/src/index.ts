@@ -8,6 +8,7 @@ import { withFixtureURL } from './fixture-url';
 import { withSafariApp } from './safari';
 
 export { expect } from '@playwright/test';
+export { pressTab, type PressTabOptions } from './keyboard';
 export { collectAnnouncements, type CollectAnnouncementsOptions } from './speech';
 
 export type VoiceOverTestOptions = {

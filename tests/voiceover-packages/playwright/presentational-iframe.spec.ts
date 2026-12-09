@@ -1,5 +1,5 @@
 import type { VoiceOverApplicationSession } from '@accesslint/voiceover';
-import { expect, test } from '@accesslint/voiceover-playwright';
+import { expect, pressTab, test } from '@accesslint/voiceover-playwright';
 
 const title = 'Nested content test';
 const before = 'Start of the journey';
@@ -27,7 +27,7 @@ const fixture = `<!doctype html>
     <h1 tabindex="-1" autofocus>${before}</h1>
     ${nestedFrame('Reference section', control)}
     ${nestedFrame('Delivery section', nested, true)}
-    <h2>${after}</h2>
+    <button>${after}</button>
   </body>
 </html>`;
 
@@ -40,26 +40,20 @@ test('VoiceOver announces both nested buttons as keyboard focus reaches them', a
   test.setTimeout(180_000);
 
   await test.step('Reach the button in the ordinary iframe', async () => {
-    await expectFocusedButton(safariApp, 'control', control);
+    await expectFocusedButton(safariApp, control);
   });
   await test.step('Reach the button in the presentational iframe', async () => {
-    await expectFocusedButton(safariApp, 'presentational', nested);
+    await expectFocusedButton(safariApp, nested);
+  });
+  await test.step('Leave the iframe and return with Shift+Tab', async () => {
+    await pressTab(safariApp, { target: after });
+    await pressTab(safariApp, { direction: 'backward', target: nested });
   });
 });
 
-async function expectFocusedButton(
-  voiceover: VoiceOverApplicationSession,
-  id: string,
-  label: string,
-) {
-  const receipt = await voiceover.run({
-    id,
-    command: { kind: 'act', action: 'tab', expectedPhrase: label, observationMs: 5000 },
-  });
-
+async function expectFocusedButton(voiceover: VoiceOverApplicationSession, label: string) {
+  const receipt = await pressTab(voiceover, { target: label });
   expect(receipt, JSON.stringify(receipt)).toMatchObject({
-    outcome: 'observed',
-    actionStatus: 'sent',
     samples: expect.arrayContaining([
       expect.objectContaining({
         keyboardCursor: expect.stringContaining(label),

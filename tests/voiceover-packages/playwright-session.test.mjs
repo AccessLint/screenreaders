@@ -8,6 +8,51 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 
+test('pressTab sends one key in each direction and checks where both cursors land', async () => {
+  const { pressTab } = require('@accesslint/voiceover-playwright');
+  const start = { keyboardCursor: 'Order summary', voiceOverCursor: 'Order summary, group', phrase: '' };
+  const next = { keyboardCursor: 'Shipping address', voiceOverCursor: ' Shipping\naddress ', phrase: '' };
+  const commands = [];
+  let current = start;
+  const safari = {
+    async run(request) {
+      commands.push(request);
+      const baseline = current;
+      current = request.command.action === 'tab' ? next : start;
+      return { outcome: 'observed', actionStatus: 'sent', baseline, after: current };
+    },
+  };
+
+  assert.deepEqual((await pressTab(safari)).after, next);
+  assert.deepEqual(
+    (await pressTab(safari, { direction: 'backward', target: 'Order summary' })).after,
+    start,
+  );
+  assert.deepEqual(commands.map(({ command }) => command), [
+    { kind: 'act', action: 'tab', observationMs: 5000 },
+    { kind: 'act', action: 'shift-tab', observationMs: 5000 },
+  ]);
+  assert.notEqual(commands[0].id, commands[1].id);
+});
+
+test('pressTab rejects a stuck VoiceOver cursor even when it speaks the destination', async () => {
+  const { pressTab } = require('@accesslint/voiceover-playwright');
+  const stuck = { keyboardCursor: 'Shipping address', voiceOverCursor: 'Order summary', phrase: 'Shipping address' };
+  const safari = {
+    async run() {
+      return {
+        outcome: 'observed',
+        actionStatus: 'sent',
+        baseline: { keyboardCursor: 'Order summary', voiceOverCursor: 'Order summary', phrase: '' },
+        samples: [stuck],
+        after: stuck,
+      };
+    },
+  };
+
+  await assert.rejects(pressTab(safari, { target: 'Shipping address' }), /VoiceOver cursor did not follow/);
+});
+
 // Run the packed adapter under Playwright with stubbed desktop operations.
 const spec = `
 const assert = require('node:assert/strict');
