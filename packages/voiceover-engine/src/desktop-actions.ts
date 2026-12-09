@@ -14,6 +14,7 @@ const navigationObservationMs = 500;
 const defaultObservationMs = 1000;
 
 type Options = { signal?: AbortSignal };
+type ActOptions = Options & { sendInput?: () => Promise<void> };
 
 function describeError(error: unknown) {
   const stderr =
@@ -49,7 +50,7 @@ export function createVoiceOverActions(helpers: typeof desktopHelpers) {
     async act(
       target: VoiceOverWindow,
       { action, text, observationMs, expectedPhrase }: z.infer<typeof voiceOverActionInput>,
-      options?: Options,
+      options?: ActOptions,
     ): Promise<ActResult> {
       const blocked = (message: string): ActResult => ({
         outcome: 'blocked',
@@ -79,7 +80,8 @@ export function createVoiceOverActions(helpers: typeof desktopHelpers) {
       let expectedPhraseObserved = false;
       const samples: Observation[] = [];
       let deadline = Infinity;
-      const input = helpers.sendKey(target, { action, text }, options).then(
+      const delivery = options?.sendInput?.() ?? helpers.sendKey(target, { action, text }, options);
+      const input = delivery.then(
         () => {
           deadline = performance.now() + captureMs;
         },

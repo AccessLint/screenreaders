@@ -375,7 +375,18 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
       const observation =
         command.kind === 'observe'
           ? await desktopActions.observe(window, { signal })
-          : await desktopActions.act(window, command, { signal });
+          : await desktopActions.act(window, command, {
+              signal,
+              sendInput:
+                command.action === 'vo-to-keyboard' && window.bundleId === 'com.apple.Safari'
+                  ? async () => {
+                      const receipt = await executeXCTest('recenter', signal);
+                      if (receipt.outcome !== 'completed') {
+                        throw new VoiceOverCommandError(receipt);
+                      }
+                    }
+                  : undefined,
+            });
       if ('actionStatus' in observation) {
         dispatch = observation.actionStatus;
       }

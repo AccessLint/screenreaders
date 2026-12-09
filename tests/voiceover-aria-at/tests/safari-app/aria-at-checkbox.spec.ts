@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import type { VoiceOverApplicationSession } from '@accesslint/voiceover';
+import type { VoiceOverApplicationSession, VoiceOverDesktopCommand } from '@accesslint/voiceover';
 import { expect, test as voiceOverTest } from '@accesslint/voiceover-playwright';
 import type { TestInfo } from '@playwright/test';
-import { type CheckboxPage, withCheckboxPage } from '../../fixtures/aria-at/checkbox-page.js';
+import { checkAnnouncement, isAutomationOverlay } from '../../fixtures/aria-at/announcement.js';
+import {
+  type CheckboxPage,
+  type CheckboxStart,
+  withCheckboxPage,
+} from '../../fixtures/aria-at/checkbox-page.js';
 import { withScreenRecording } from '../../fixtures/screen-recording.js';
 
 const title = 'Checkbox Example (Two State)';
 const checkbox = 'Lettuce';
-type Position = 'before' | 'after' | 'lettuce';
-const startingControl: Record<Position, string> = {
+const startingControl: Record<CheckboxStart, string> = {
   before: 'Navigate forwards from here',
   after: 'Navigate backwards from here',
   lettuce: checkbox,
@@ -38,6 +42,13 @@ const navigationCases = [
   { id: 'navBackToCheckedCheckbox', start: 'after', checked: true },
 ] as const;
 
+type CheckboxCase = {
+  id: string;
+  start: CheckboxStart;
+  checked: boolean;
+  action: 'tab' | 'shift-tab' | 'vo-activate';
+};
+
 test('announces the six ARIA-AT checkbox cases in Safari', async ({
   safariApp,
   checkboxPage,
@@ -47,26 +58,12 @@ test('announces the six ARIA-AT checkbox cases in Safari', async ({
     const state = checked ? 'checked' : 'not checked';
 
     await test.step(`${id}: ${key} announces the ${state} checkbox`, async () => {
-      await checkboxPage.reset(checked);
-      await expectStartingCursor(safariApp, testInfo, id, start);
-      const receipt = await perform(
-        safariApp,
-        testInfo,
-        `${id}: ${key}`,
-        start === 'before' ? 'tab' : 'shift-tab',
-      );
-
-      expect
-        .soft(
-          receipt.samples?.some(
-            ({ phrase }) =>
-              phrase.includes(checkbox) &&
-              /\bcheck\s*box\b/i.test(phrase) &&
-              reportsChecked(phrase) === checked,
-          ),
-          JSON.stringify(receipt),
-        )
-        .toBe(true);
+      await runCase(safariApp, checkboxPage, testInfo, {
+        id,
+        start,
+        checked,
+        action: start === 'before' ? 'tab' : 'shift-tab',
+      });
     });
   }
 
@@ -76,21 +73,12 @@ test('announces the six ARIA-AT checkbox cases in Safari', async ({
   ]) {
     const state = checked ? 'not checked' : 'checked';
     await test.step(`${id}: VO+Space announces the change to ${state}`, async () => {
-      await checkboxPage.reset(checked);
-      await expectStartingCursor(safariApp, testInfo, id, 'lettuce');
-      const receipt = await perform(safariApp, testInfo, `${id}: VO+Space`, 'vo-activate');
-
-      expect
-        .soft(
-          receipt.samples?.some(
-            ({ phrase, voiceOverCursor }) =>
-              voiceOverCursor.includes(checkbox) &&
-              phrase !== receipt.baseline?.phrase &&
-              reportsChecked(phrase) === !checked,
-          ),
-          JSON.stringify(receipt),
-        )
-        .toBe(true);
+      await runCase(safariApp, checkboxPage, testInfo, {
+        id,
+        start: 'lettuce',
+        checked,
+        action: 'vo-activate',
+      });
     });
   }
 });
@@ -105,43 +93,112 @@ function reportsChecked(phrase: string) {
   }
 }
 
-async function expectStartingCursor(
+async function runCase(
   voiceover: VoiceOverApplicationSession,
+  page: CheckboxPage,
   testInfo: TestInfo,
-  scenario: string,
-  start: Position,
+  { id, start, checked, action }: CheckboxCase,
 ) {
-  const stops = ['before', 'lettuce', 'after'] as const;
-  for (const stop of stops.slice(0, stops.indexOf(start) + 1)) {
-    const label = startingControl[stop];
-    const receipt = await perform(voiceover, testInfo, `${scenario}: Tab to ${label}`, 'tab');
-    expect(receipt.after?.voiceOverCursor, JSON.stringify(receipt)).toContain(label);
+  for (const attempt of [1, 2]) {
+    const name = `${id} attempt ${attempt}`;
+    const interrupted = await test.step(`Attempt ${attempt}`, async () => {
+      await page.reset(checked, start);
+
+      if (!(await confirmStartingFocus(voiceover, testInfo, name, startingControl[start]))) {
+        return true;
+      }
+
+      const receipt = await recordCommand(voiceover, testInfo, `${name}: ${action}`, {
+        kind: 'act',
+        action,
+        observationMs: 3500,
+      });
+      if (!('actionStatus' in receipt) || receipt.actionStatus !== 'sent') {
+        throw new Error(`${name}: ${action} was not confirmed. ${JSON.stringify(receipt)}`);
+      }
+
+      const result = checkAnnouncement(receipt, ({ phrase, voiceOverCursor }) =>
+        action === 'vo-activate'
+          ? voiceOverCursor.includes(checkbox) &&
+            phrase !== receipt.baseline?.phrase &&
+            reportsChecked(phrase) === !checked
+          : phrase.includes(checkbox) &&
+            /\bcheck\s*box\b/i.test(phrase) &&
+            reportsChecked(phrase) === checked,
+      );
+
+      if (result === 'interrupted') {
+        return true;
+      }
+
+      if (receipt.outcome !== 'observed') {
+        throw new Error(`${name}: ${action} observation failed. ${JSON.stringify(receipt)}`);
+      }
+
+      expect.soft(result, JSON.stringify(receipt)).toBe('matched');
+
+      return false;
+    });
+
+    if (!interrupted) {
+      return;
+    }
   }
+
+  throw new Error(`${id}: Automation Running interrupted both attempts.`);
 }
 
-async function perform(
+async function confirmStartingFocus(
   voiceover: VoiceOverApplicationSession,
   testInfo: TestInfo,
   name: string,
-  action: 'tab' | 'shift-tab' | 'vo-activate',
+  label: string,
 ) {
-  const receipt = await voiceover.run({
-    id: randomUUID(),
-    command: { kind: 'act', action, observationMs: 3500 },
+  const focus = await recordCommand(voiceover, testInfo, `${name}: starting focus`, {
+    kind: 'observe',
   });
+  let sample = 'observation' in focus ? focus.observation : undefined;
+
+  if (isAutomationOverlay(sample)) {
+    const recovery = await recordCommand(voiceover, testInfo, `${name}: XCTest focus recovery`, {
+      kind: 'act',
+      action: 'vo-to-keyboard',
+      observationMs: 5000,
+    });
+    if (!('actionStatus' in recovery) || recovery.actionStatus !== 'sent') {
+      throw new Error(`${name}: focus recovery was not confirmed. ${JSON.stringify(recovery)}`);
+    }
+
+    sample = recovery.after;
+    if (isAutomationOverlay(sample ?? recovery.baseline)) {
+      return false;
+    }
+
+    if (recovery.outcome !== 'observed') {
+      throw new Error(`${name}: focus recovery observation failed. ${JSON.stringify(recovery)}`);
+    }
+  }
+
+  expect(sample, `${name}: expected both cursors on ${label}`).toMatchObject({
+    voiceOverCursor: expect.stringContaining(label),
+    keyboardCursor: expect.stringContaining(label),
+  });
+
+  return true;
+}
+
+async function recordCommand(
+  voiceover: VoiceOverApplicationSession,
+  testInfo: TestInfo,
+  name: string,
+  command: VoiceOverDesktopCommand,
+) {
+  const receipt = await voiceover.run({ id: randomUUID(), command });
 
   await testInfo.attach(name, {
     body: JSON.stringify(receipt, null, 2),
     contentType: 'application/json',
   });
-
-  if (
-    receipt.outcome !== 'observed' ||
-    !('actionStatus' in receipt) ||
-    receipt.actionStatus !== 'sent'
-  ) {
-    throw new Error(`${name} failed: ${JSON.stringify(receipt)}`);
-  }
 
   return receipt;
 }
