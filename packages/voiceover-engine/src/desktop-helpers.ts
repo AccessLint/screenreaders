@@ -1,10 +1,19 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import type { ReadVoiceOverSample, RunDesktopInput } from './desktop-actions';
+import {
+  type Observation,
+  sampleSchema,
+  type voiceOverActionInput,
+  type VoiceOverWindow,
+} from '@accesslint/voiceover-protocol';
+import type { z } from 'zod';
 
 const inputScript = join(__dirname, '../native/send-key.applescript');
 const voiceOverObserver = join(__dirname, 'voiceover-observer');
 const maxOutput = 256 * 1024;
+
+type Options = { signal?: AbortSignal };
+type KeyInput = Pick<z.infer<typeof voiceOverActionInput>, 'action' | 'text'>;
 
 async function runNative(
   executable: string,
@@ -60,8 +69,36 @@ async function runNative(
   });
 }
 
-export const runDesktopInput: RunDesktopInput = (args, { signal } = {}) =>
-  runNative('/usr/bin/osascript', [inputScript, ...args], signal);
+export async function checkTarget(
+  { bundleId, windowTitle, processId }: VoiceOverWindow,
+  { signal }: Options = {},
+): Promise<void> {
+  const output = await runNative(
+    '/usr/bin/osascript',
+    [inputScript, 'target', bundleId, windowTitle, String(processId)],
+    signal,
+  );
+  if (Number(output) !== processId) {
+    throw new Error('The foreground application process changed.');
+  }
+}
 
-export const readVoiceOverSample: ReadVoiceOverSample = ({ signal } = {}) =>
-  runNative(voiceOverObserver, [], signal);
+export async function sendKey(
+  { bundleId, windowTitle, processId }: VoiceOverWindow,
+  { action, text }: KeyInput,
+  { signal }: Options = {},
+): Promise<void> {
+  const args = [inputScript, action, bundleId, windowTitle];
+  if (action === 'type-test-text' && text !== undefined) {
+    args.push(text);
+  }
+  args.push(String(processId));
+  await runNative('/usr/bin/osascript', args, signal);
+}
+
+export async function sample({ signal }: Options = {}): Promise<Observation> {
+  const output = await runNative(voiceOverObserver, [], signal);
+  const timeMs = Date.now();
+
+  return { timeMs, ...sampleSchema.parse(JSON.parse(output)) };
+}

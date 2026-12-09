@@ -1,21 +1,19 @@
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import {
-  type ActResult,
-  type Observation,
-  type ObserveResult,
-  sampleSchema,
-  type voiceOverActionInput,
-  type VoiceOverWindow,
+import type {
+  ActResult,
+  Observation,
+  ObserveResult,
+  voiceOverActionInput,
+  VoiceOverWindow,
 } from '@accesslint/voiceover-protocol';
 import type { z } from 'zod';
+import type * as desktopHelpers from './desktop-helpers';
 
 const navigationObservationMs = 500;
 const defaultObservationMs = 1000;
 
 type Options = { signal?: AbortSignal };
-export type RunDesktopInput = (args: string[], options?: Options) => Promise<string>;
-export type ReadVoiceOverSample = (options?: Options) => Promise<string>;
 
 function describeError(error: unknown) {
   const stderr =
@@ -30,28 +28,13 @@ function describeError(error: unknown) {
   return reason.trim().replace(/^.*?execution error: /is, '') || 'The macOS helper failed.';
 }
 
-function targetArgs({ bundleId, windowTitle, processId }: VoiceOverWindow) {
-  return [bundleId, windowTitle, String(processId)];
-}
-
-export function createVoiceOverActions(
-  runDesktopInput: RunDesktopInput,
-  readVoiceOverSample: ReadVoiceOverSample,
-) {
-  async function checkTarget(target: VoiceOverWindow, options?: Options) {
-    const output = await runDesktopInput(['target', ...targetArgs(target)], options);
-    if (Number(output) !== target.processId) {
-      throw new Error('The foreground application process changed.');
-    }
-  }
-
+export function createVoiceOverActions(helpers: typeof desktopHelpers) {
   async function sample(target: VoiceOverWindow, options?: Options): Promise<Observation> {
-    await checkTarget(target, options);
-    const output = await readVoiceOverSample(options);
-    const timeMs = Date.now();
-    await checkTarget(target, options);
+    await helpers.checkTarget(target, options);
+    const observation = await helpers.sample(options);
+    await helpers.checkTarget(target, options);
 
-    return { timeMs, ...sampleSchema.parse(JSON.parse(output)) };
+    return observation;
   }
 
   return {
@@ -86,11 +69,6 @@ export function createVoiceOverActions(
       }
 
       const details = { action, baseline };
-      const inputArgs =
-        action === 'type-test-text' && text !== undefined
-          ? [action, target.bundleId, target.windowTitle, text, String(target.processId)]
-          : [action, ...targetArgs(target)];
-
       const sequentialNavigation = action === 'vo-next' || action === 'vo-previous';
       const captureMs =
         observationMs ?? (sequentialNavigation ? navigationObservationMs : defaultObservationMs);
@@ -101,7 +79,7 @@ export function createVoiceOverActions(
       let expectedPhraseObserved = false;
       const samples: Observation[] = [];
       let deadline = Infinity;
-      const input = runDesktopInput(inputArgs, options).then(
+      const input = helpers.sendKey(target, { action, text }, options).then(
         () => {
           deadline = performance.now() + captureMs;
         },
