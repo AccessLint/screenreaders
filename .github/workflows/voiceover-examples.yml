@@ -75,3 +75,11 @@ jobs:
         run: |
           node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
             node_modules/.bin/vitest run vitest/safari-live.test.ts --maxWorkers=1
+      - name: Inspect the reproduction’s XCTest failure
+        if: failure()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for result in "$HOME"/Library/Caches/com.accesslint.voiceover/run-*/VoiceOver.xcresult; do
+            xcrun xcresulttool get test-results summary --path "$result" --compact
+          done
