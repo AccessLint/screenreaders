@@ -1,7 +1,7 @@
 Checkbox Example (Two State)
 Copyright © 2025 W3C®.
 
-Test preparation resolves the latest commit on the ARIA-AT default branch and downloads the checkbox HTML identified by the test plan, along with its JavaScript and CSS. Run npm run fixtures:prepare from tests/voiceover-aria-at to refresh the local snapshot. The server omits the shared APG site assets and W3C site stylesheet from its response so Safari can run against the local snapshot. The reset script restores the existing controls and focuses the heading between cases.
+Test preparation resolves the latest commit on the ARIA-AT default branch and downloads the checkbox HTML identified by the test plan, along with its JavaScript and CSS. Run npm run fixtures:prepare from tests/voiceover-aria-at to refresh the local snapshot. The server omits the shared APG site assets and W3C site stylesheet from its response so Safari can run against the local snapshot. The reset script restores the existing controls and focuses the starting control for each case.
 
 https://github.com/w3c-cg/aria-at/blob/HEAD/tests/apg/checkbox/data/references.csv
 https://www.w3.org/copyright/document-license-2023/
