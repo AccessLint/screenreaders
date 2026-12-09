@@ -5,6 +5,7 @@
   "files": [
     "lib/*.js",
     "lib/*.d.ts",
+    "lib/voiceover-observer",
     "native/*.applescript",
     "native/*.swift",
     "native/VoiceOverBundleIdentifier.plist",
@@ -15,7 +16,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "rimraf lib && tsc",
+    "build": "rimraf lib && tsc && node scripts/build-observer.mjs",
     "prepack": "bun run build",
     "schema:generate": "bun scripts/export-runner-schema.ts",
     "schema:check": "bun scripts/export-runner-schema.ts --check",

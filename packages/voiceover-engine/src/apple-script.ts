@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import type { RunScript } from './desktop-actions';
 
 const scripts = join(__dirname, '../native');
+const voiceOverObserver = join(__dirname, 'voiceover-observer');
+const permissionDeniedExit = 77;
+const reportedObservers = new Set<string>();
 const maxOutput = 256 * 1024;
 
 function runNative(executable: string, args: string[], signal?: AbortSignal): Promise<string> {
@@ -55,5 +58,30 @@ function runNative(executable: string, args: string[], signal?: AbortSignal): Pr
   });
 }
 
-export const runScript: RunScript = (script, args, { signal } = {}) =>
-  runNative('/usr/bin/osascript', [join(scripts, script), ...args], signal);
+export const runScript: RunScript = async (script, args, { signal } = {}) => {
+  if (script === 'observe.applescript' && args.length === 1 && args[0] === 'sample') {
+    try {
+      const sample = await runNative(voiceOverObserver, [], signal);
+      if (!reportedObservers.has('native')) {
+        console.log('VoiceOver sample read through native Apple Events');
+        reportedObservers.add('native');
+      }
+      return sample;
+    } catch (error) {
+      if (
+        !error ||
+        typeof error !== 'object' ||
+        !('code' in error) ||
+        (error.code !== 'ENOENT' && error.code !== permissionDeniedExit)
+      ) {
+        throw error;
+      }
+      if (!reportedObservers.has('fallback')) {
+        console.log('VoiceOver observation fell back to AppleScript', error.code);
+        reportedObservers.add('fallback');
+      }
+    }
+  }
+
+  return runNative('/usr/bin/osascript', [join(scripts, script), ...args], signal);
+};
