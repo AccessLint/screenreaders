@@ -1,0 +1,17 @@
+{
+  "name": "@accesslint/voiceover-aria-at",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --project tsconfig.json",
+    "list": "playwright test --list",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@accesslint/voiceover": "1.2.0",
+    "@accesslint/voiceover-playwright": "1.0.0",
+    "@playwright/test": "1.65.2",
+    "@types/node": "^22",
+    "typescript": "6.0.3"
+  }
+}

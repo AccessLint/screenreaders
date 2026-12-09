@@ -26,6 +26,8 @@ bun run test:voiceover
 
 The test command checks the SDK session lifecycle through the [companion engine](packages/voiceover-engine/README.md), the native runner protocol, and the hosted MCP session workflow. The **VoiceOver tests** workflow also checks packed packages. Run **VoiceOver examples** for live SDK, Playwright, and Vitest checks on a Mac desktop. [VoiceOver setup](packages/voiceover/README.md#requirements)
 
+Run **VoiceOver ARIA-AT** for Safari and macOS VoiceOver interoperability cases. [ARIA-AT suite setup](tests/voiceover-aria-at/README.md)
+
 ### Lint and build
 
 - `bun run lint:ts` checks TypeScript formatting, Biome's recommended rules, and the repository's blank-line rules. `bun run format:ts` fixes blank lines before returns and between consecutive `if` statements.

@@ -1,0 +1,76 @@
+name: VoiceOver ARIA-AT
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/voiceover-aria-at.yml
+      - 'tests/voiceover-aria-at/**'
+
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      ACCESSLINT_SAFARI_LIVE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Prepare Safari and VoiceOver
+        run: |
+          npx --yes --min-release-age=0 --ignore-scripts=false @guidepup/setup@0.29.2 setup --ci
+          /usr/bin/defaults write -g WebKit2GPUProcessForDOMRendering -bool true
+          /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
+          /usr/bin/defaults write com.apple.Safari WebKitTabToLinksPreferenceKey -bool true
+          /usr/bin/defaults write com.apple.Safari com.apple.Safari.ContentPageGroupIdentifier.WebKit2TabsToLinks -bool true
+      - name: Build and install the ARIA-AT suite
+        run: |
+          suite_dir="$RUNNER_TEMP/voiceover-aria-at"
+          printf 'ARIA_AT_DIR=%s\n' "$suite_dir" >> "$GITHUB_ENV"
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build:voiceover-engine
+          archives="$RUNNER_TEMP/voiceover-packages"
+          mkdir "$archives" "$suite_dir"
+          npm pack --workspace @accesslint/voiceover \
+            --workspace @accesslint/voiceover-playwright \
+            --pack-destination "$archives"
+          cp -R tests/voiceover-aria-at/. "$suite_dir/"
+          npm --prefix "$suite_dir" install --ignore-scripts --no-audit --no-fund --no-package-lock "$archives"/*.tgz
+          npm --prefix "$suite_dir" run check
+      - name: Record runner versions
+        run: |
+          plist=/usr/libexec/PlistBuddy
+          {
+            /usr/bin/sw_vers
+            printf 'Safari %s\n' "$("$plist" -c 'Print CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist)"
+            printf 'VoiceOver %s\n' "$("$plist" -c 'Print CFBundleShortVersionString' /System/Library/CoreServices/VoiceOver.app/Contents/Info.plist)"
+          } > "$ARIA_AT_DIR/runner-versions.txt"
+      - name: Run the ARIA-AT suite and record the screen
+        working-directory: ${{ env.ARIA_AT_DIR }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/record-screen.py" \
+            "$ARIA_AT_DIR/safari-voiceover.mov" \
+            node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
+            node_modules/.bin/playwright test
+      - name: Upload the ARIA-AT report and screen recording
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: voiceover-aria-at
+          path: |
+            ${{ env.ARIA_AT_DIR }}/playwright-report/
+            ${{ env.ARIA_AT_DIR }}/test-results/
+            ${{ env.ARIA_AT_DIR }}/runner-versions.txt
+            ${{ env.ARIA_AT_DIR }}/safari-voiceover.mov
