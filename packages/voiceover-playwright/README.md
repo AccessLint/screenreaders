@@ -60,7 +60,7 @@ Once the cursor reaches the item you're testing, use `expect(speech).toEqual(exp
 
 ## Run the package smoke test
 
-From the packed test consumer on a graphical Mac with Safari automation enabled and an SDK access grant, run the two-heading smoke test. It checks speech order and verifies cleanup for Safari and VoiceOver.
+From the packed test consumer on a graphical Mac with Safari automation enabled and an SDK access grant, run the live Safari smoke test. It reads the fixture headings in order and verifies cleanup for Safari and VoiceOver. To test another page, set `VOICEOVER_TEST_URL` to its absolute URL and `VOICEOVER_TEST_HEADING` to the heading VoiceOver should announce.
 
 ```sh
 ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/safari-live.spec.ts --workers=1

@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-export const headings = ['Cobalt Meridian', 'Amber Switchback'];
+export const headings = ['Project overview', 'Project details'] as const;
 
 export async function withSafariFixture<T>(use: (url: string) => Promise<T>): Promise<T> {
   const server = createServer((_request, response) => {
