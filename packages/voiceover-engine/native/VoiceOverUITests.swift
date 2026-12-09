@@ -89,7 +89,7 @@ final class VoiceOverRunnerUITests: XCTestCase {
                 case .backward: voiceOver.moveBackward
                 case .in: voiceOver.moveIn
                 case .out: voiceOver.moveOut
-                case .scope: nil
+                case .scope, .recenter: nil
                 }
             var dispatch: RunnerReply.Dispatch = .notSent
             let text: String?
@@ -98,7 +98,13 @@ final class VoiceOverRunnerUITests: XCTestCase {
 
             do {
                 try target.check(socket: socket)
-                if let operation {
+                if command.operation == .recenter {
+                    dispatch = .unknown
+                    try target.moveVoiceOverToKeyboardFocus()
+                    text = nil
+                    observation = nil
+                    window = nil
+                } else if let operation {
                     dispatch = .unknown
                     text = try speech(from: operation)
                     observation = cursor.observe(
@@ -332,6 +338,11 @@ private final class DesktopTarget {
             throw RunnerError.targetUnavailable("The foreground window has no title.")
         }
         return .init(bundleId: bundleIdentifier, processId: pid, windowTitle: title)
+    }
+
+    func moveVoiceOverToKeyboardFocus() throws {
+        try checkFocus()
+        app.typeKey(.F4, modifierFlags: [.control, .option, .shift])
     }
 
     func reactivateSafari(socket: RunnerSocket) throws {

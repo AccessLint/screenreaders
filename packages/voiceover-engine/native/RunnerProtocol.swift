@@ -72,7 +72,7 @@ struct RunnerBootstrap: Decodable {
 
 struct RunnerCommand: Decodable {
     enum Operation: String, Decodable {
-        case read, forward, backward, `in`, out, scope
+        case read, forward, backward, `in`, out, scope, recenter
     }
 
     let sequence: Int

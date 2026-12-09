@@ -16,6 +16,7 @@ const navigationObservationMs = 500;
 const defaultObservationMs = 1000;
 
 type Options = { signal?: AbortSignal };
+type ActOptions = Options & { sendInput?: () => Promise<void> };
 export type RunScript = (
   script: typeof inputScript | typeof observationScript,
   args: string[],
@@ -68,7 +69,7 @@ export function createVoiceOverActions(runScript: RunScript) {
     async act(
       target: VoiceOverWindow,
       { action, text, observationMs, expectedPhrase }: z.infer<typeof voiceOverActionInput>,
-      options?: Options,
+      options?: ActOptions,
     ): Promise<ActResult> {
       const blocked = (message: string): ActResult => ({
         outcome: 'blocked',
@@ -103,7 +104,7 @@ export function createVoiceOverActions(runScript: RunScript) {
       let expectedPhraseObserved = false;
       const samples: Observation[] = [];
       let deadline = Infinity;
-      const input = runScript(inputScript, inputArgs, options).then(
+      const input = (options?.sendInput?.() ?? runScript(inputScript, inputArgs, options)).then(
         () => {
           deadline = performance.now() + captureMs;
         },

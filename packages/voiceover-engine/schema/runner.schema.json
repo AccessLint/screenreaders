@@ -73,7 +73,8 @@
                 "backward",
                 "in",
                 "out",
-                "scope"
+                "scope",
+                "recenter"
               ]
             }
           },
