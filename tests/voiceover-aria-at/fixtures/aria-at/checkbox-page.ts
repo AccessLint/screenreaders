@@ -5,9 +5,11 @@ import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect } from '@playwright/test';
 
+export type CheckboxStart = 'before' | 'after' | 'lettuce';
+
 export type CheckboxPage = {
   url: string;
-  reset(checked: boolean): Promise<void>;
+  reset(checked: boolean, start: CheckboxStart): Promise<void>;
 };
 
 const snapshot = new URL('../../.cache/aria-at/checkbox.json', import.meta.url);
@@ -66,7 +68,7 @@ export async function withCheckboxPage(
       },
     ],
   ]);
-  let current: { id: string; checked: boolean } | undefined;
+  let current: { id: string; checked: boolean; start: CheckboxStart } | undefined;
   let readyId: string | undefined;
   const subscribers = new Set<ServerResponse>();
   const server = createServer((request, response) => {
@@ -101,9 +103,9 @@ export async function withCheckboxPage(
   try {
     await use({
       url: `http://127.0.0.1:${port}/`,
-      async reset(checked) {
+      async reset(checked, start) {
         const id = randomUUID();
-        current = { id, checked };
+        current = { id, checked, start };
 
         for (const response of subscribers) {
           response.write(`data: ${JSON.stringify(current)}\n\n`);
