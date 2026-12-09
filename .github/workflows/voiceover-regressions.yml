@@ -1,6 +1,10 @@
 name: VoiceOver regressions
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/voiceover-cache-benchmark-20261209
 
 permissions:
   contents: read
