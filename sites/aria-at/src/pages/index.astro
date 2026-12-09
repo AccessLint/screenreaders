@@ -1,5 +1,6 @@
 ---
 import { existsSync, readFileSync } from 'node:fs';
+import '../styles/global.css';
 
 const reportPath = 'playwright-report/';
 const recordingPath = 'voiceover-aria-at.mov';
@@ -24,131 +25,66 @@ const result = outcome === 'success' ? 'Passed' : outcome === 'failure' ? 'Faile
     <meta name="description" content="ARIA-AT test results for Safari with macOS VoiceOver." />
     <title>VoiceOver ARIA-AT results</title>
   </head>
-  <body>
-    <main>
-      <header>
-        <h1>VoiceOver ARIA-AT results</h1>
-        <p>ARIA and Assistive Technologies tests in Safari with macOS VoiceOver.</p>
+  <body class="bg-body-tertiary">
+    <main class="container results-container py-4 py-md-5">
+      <header class="mb-4">
+        <h1 class="display-5 fw-semibold">VoiceOver ARIA-AT results</h1>
+        <p class="text-body-secondary mb-0">ARIA and Assistive Technologies tests in Safari with macOS VoiceOver.</p>
       </header>
 
-      <section aria-labelledby="run-heading">
-        <h2 id="run-heading">Latest published run</h2>
-        {(result || commit || versions.length > 0) && (
-          <dl>
-            {result && <div><dt>Result</dt><dd>{result}</dd></div>}
-            {versions.map(([label, version]) => <div><dt>{label}</dt><dd>{version}</dd></div>)}
-            {commit && <div><dt>Commit</dt><dd><code>{commit.slice(0, 12)}</code></dd></div>}
-          </dl>
-        )}
-        <div class="links">
-          {hasReport ? <a class="primary" href={reportPath}>Open Playwright report</a> : <p>No Playwright report available.</p>}
-          {runUrl && <a href={runUrl}>View GitHub Actions run</a>}
+      <section class="card shadow-sm mb-3" aria-labelledby="run-heading">
+        <div class="card-body p-3 p-sm-4">
+          <h2 id="run-heading" class="card-title h4 mb-3">Latest published run</h2>
+          {(result || commit || versions.length > 0) && (
+            <dl class="d-flex flex-wrap align-items-baseline column-gap-4 row-gap-2 mb-4">
+              {result && (
+                <div>
+                  <dt class="small">Result</dt>
+                  <dd class="mb-0">
+                    <span class:list={['badge', outcome === 'success' ? 'text-bg-success' : 'text-bg-danger']}>
+                      {result}
+                    </span>
+                  </dd>
+                </div>
+              )}
+              {versions.map(([label, version]) => (
+                <div>
+                  <dt class="small">{label}</dt>
+                  <dd class="mb-0">{version}</dd>
+                </div>
+              ))}
+              {commit && (
+                <div>
+                  <dt class="small">Commit</dt>
+                  <dd class="mb-0"><code>{commit.slice(0, 12)}</code></dd>
+                </div>
+              )}
+            </dl>
+          )}
+          <div class="d-flex flex-wrap align-items-baseline column-gap-3 row-gap-2">
+            {hasReport ? (
+              <a class="btn btn-primary" href={reportPath}>Open Playwright report</a>
+            ) : <p class="mb-0">No Playwright report available.</p>}
+            {runUrl && <a href={runUrl}>View GitHub Actions run</a>}
+          </div>
         </div>
       </section>
 
-      <section aria-labelledby="recording-heading">
-        <h2 id="recording-heading">Screen recording</h2>
-        {hasRecording ? (
-          <>
-            <video controls preload="none" aria-labelledby="recording-heading">
-              <source src={recordingPath} />
-            </video>
-            <p><a href={recordingPath} download>Download the original recording (.mov)</a></p>
-          </>
-        ) : <p>Recording unavailable for this run.</p>}
+      <section class="card shadow-sm" aria-labelledby="recording-heading">
+        <div class="card-body p-3 p-sm-4">
+          <h2 id="recording-heading" class="card-title h4 mb-3">Screen recording</h2>
+          {hasRecording ? (
+            <>
+              <div class="ratio ratio-16x9 mb-3">
+                <video class="rounded bg-black" controls preload="none" aria-labelledby="recording-heading">
+                  <source src={recordingPath} />
+                </video>
+              </div>
+              <a href={recordingPath} download>Download the original recording (.mov)</a>
+            </>
+          ) : <p class="mb-0">Recording unavailable for this run.</p>}
+        </div>
       </section>
     </main>
   </body>
 </html>
-
-<style>
-  :global(html) {
-    color-scheme: light dark;
-    font-family: system-ui, sans-serif;
-    line-height: 1.5;
-  }
-
-  :global(body) {
-    margin: 0;
-    background: light-dark(#f5f7f7, #111817);
-    color: light-dark(#182522, #eef5f2);
-  }
-
-  main {
-    max-width: 52rem;
-    margin-inline: auto;
-    padding: clamp(1rem, 4vw, 3rem);
-  }
-
-  header {
-    margin-block-end: 2rem;
-  }
-
-  h1 {
-    font-size: clamp(2rem, 6vw, 3rem);
-    line-height: 1.15;
-  }
-
-  h1, h2 {
-    margin-block: 0 0.5rem;
-  }
-
-  p {
-    margin-block: 0.5rem 0;
-  }
-
-  section {
-    margin-block: 1rem;
-    padding: clamp(1rem, 4vw, 1.5rem);
-    border: 1px solid light-dark(#ccd8d4, #435651);
-    border-radius: 0.75rem;
-    background: light-dark(#fff, #192320);
-  }
-
-  dl, .links {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.75rem 1.5rem;
-  }
-
-  dt {
-    font-size: 0.875rem;
-    font-weight: 600;
-  }
-
-  dd {
-    margin: 0;
-  }
-
-  a {
-    color: light-dark(#00594d, #a0e8d8);
-    text-underline-offset: 0.15em;
-  }
-
-  a:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: 3px;
-  }
-
-  .primary {
-    padding: 0.6rem 0.85rem;
-    border-radius: 0.35rem;
-    background: light-dark(#00594d, #a0e8d8);
-    color: light-dark(#fff, #111817);
-    font-weight: 650;
-  }
-
-  .primary:focus-visible {
-    outline-color: light-dark(#00594d, #a0e8d8);
-  }
-
-  video {
-    display: block;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    margin-block: 0.75rem;
-    border-radius: 0.35rem;
-    background: #000;
-  }
-</style>

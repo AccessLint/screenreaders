@@ -9,5 +9,8 @@
   },
   "devDependencies": {
     "astro": "7.4.14"
+  },
+  "dependencies": {
+    "bootstrap": "5.3.9"
   }
 }
