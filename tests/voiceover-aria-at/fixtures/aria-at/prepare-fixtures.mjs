@@ -1,48 +1,55 @@
-import { hash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import fixture from './upstream-fixtures.json' with { type: 'json' };
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 
-const source = new URL(
-  `https://raw.githubusercontent.com/w3c-cg/aria-at/${fixture.commit}/${fixture.reference}/`,
-);
-const cache = new URL(`../../.cache/aria-at/${fixture.commit}/`, import.meta.url);
+const run = promisify(execFile);
+const repository = 'https://github.com/w3c-cg/aria-at.git';
+const destination = new URL('../../.cache/aria-at/checkbox.json', import.meta.url);
 
-async function prepareFile(path, expectedChecksum) {
-  const destination = new URL(path, cache);
-  const cached = await readFile(destination).catch((error) => {
-    if (error.code !== 'ENOENT') {
-      throw error;
-    }
-  });
-
-  if (cached && hash('sha256', cached) === expectedChecksum) {
-    return;
-  }
-
-  const url = new URL(path, source);
+async function download(url) {
   const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
 
   if (!response.ok) {
     throw new Error(`Could not download ${url} (HTTP ${response.status}).`);
   }
 
-  const contents = Buffer.from(await response.arrayBuffer());
-
-  if (hash('sha256', contents) !== expectedChecksum) {
-    throw new Error(`ARIA-AT fixture checksum mismatch for ${url}.`);
-  }
-
-  await mkdir(new URL('.', destination), { recursive: true });
-  const temporary = new URL(`${destination.href}.${randomUUID()}.tmp`);
-
-  try {
-    await writeFile(temporary, contents, { flag: 'wx' });
-    await rename(temporary, destination);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  return response.text();
 }
 
-await Promise.all(
-  Object.entries(fixture.sha256).map(([path, checksum]) => prepareFile(path, checksum)),
-);
+const { stdout } = await run('git', ['ls-remote', repository, 'HEAD'], { timeout: 30_000 });
+const [commit] = stdout.trim().split(/\s+/);
+
+if (!/^[a-f0-9]{40}$/.test(commit)) {
+  throw new Error('Could not resolve the latest ARIA-AT commit.');
+}
+
+const plan = new URL(`https://raw.githubusercontent.com/w3c-cg/aria-at/${commit}/tests/apg/checkbox/`);
+const references = await download(new URL('data/references.csv', plan));
+const reference = references.match(
+  /^reference,metadata,"?(reference\/(?:[\w.-]+\/)*[\w.-]+\.html)"?(?=,|\r?$)/m,
+)?.[1];
+
+if (!reference || reference.split('/').includes('..')) {
+  throw new Error(`Could not locate the reference HTML for the ARIA-AT checkbox plan at ${commit}.`);
+}
+
+const page = new URL(reference, plan);
+const [html, css, javascript] = await Promise.all([
+  download(page),
+  download(new URL('css/checkbox.css', page)),
+  download(new URL('js/checkbox.js', page)),
+]);
+await mkdir(new URL('.', destination), { recursive: true });
+const temporary = new URL(`${destination.href}.${randomUUID()}.tmp`);
+
+try {
+  await writeFile(temporary, JSON.stringify({ commit, reference, html, css, javascript }), {
+    flag: 'wx',
+  });
+  await rename(temporary, destination);
+} finally {
+  await rm(temporary, { force: true });
+}
+
+console.log(`Prepared the ARIA-AT checkbox fixture from ${commit} (${reference}).`);

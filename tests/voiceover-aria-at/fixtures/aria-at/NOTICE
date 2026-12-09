@@ -1,8 +1,8 @@
 Checkbox Example (Two State)
 Copyright © 2025 W3C®.
 
-The HTML, JavaScript, and CSS are downloaded from the pinned ARIA-AT reference in upstream-fixtures.json. Run npm run fixtures:prepare from tests/voiceover-aria-at to populate the local cache. The server omits the shared APG site assets and W3C site stylesheet from its response so the example can run offline. The reset script restores the existing controls and focuses the heading between cases.
+Test preparation resolves the latest commit on the ARIA-AT default branch and downloads the checkbox HTML identified by the test plan, along with its JavaScript and CSS. Run npm run fixtures:prepare from tests/voiceover-aria-at to refresh the local snapshot. The server omits the shared APG site assets and W3C site stylesheet from its response so Safari can run against the local snapshot. The reset script restores the existing controls and focuses the heading between cases.
 
-https://github.com/w3c-cg/aria-at/tree/7e13515e788f9873fef983185e51d3f7aeca7edd/tests/apg/checkbox/reference/2025-10-2_121011
+https://github.com/w3c-cg/aria-at/blob/HEAD/tests/apg/checkbox/data/references.csv
 https://www.w3.org/copyright/document-license-2023/
 https://www.w3.org/Consortium/Legal/2015/copyright-software-and-document
