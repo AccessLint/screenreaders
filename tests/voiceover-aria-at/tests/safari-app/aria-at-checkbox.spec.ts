@@ -144,5 +144,21 @@ async function perform(
     throw new Error(`${name} failed: ${JSON.stringify(receipt)}`);
   }
 
+  if (
+    receipt.baseline?.voiceOverCursor === 'Automation Running' ||
+    receipt.after?.voiceOverCursor === 'Automation Running'
+  ) {
+    console.log('Automation Mode cursor observed', name, JSON.stringify(receipt));
+    const recovery = await voiceover.run({
+      id: randomUUID(),
+      command: { kind: 'act', action: 'vo-to-keyboard', observationMs: 3500 },
+    });
+    console.log('VoiceOver cursor recovery attempt', name, JSON.stringify(recovery));
+    await testInfo.attach('VoiceOver cursor recovery attempt', {
+      body: JSON.stringify(recovery, null, 2),
+      contentType: 'application/json',
+    });
+  }
+
   return receipt;
 }
