@@ -45,25 +45,36 @@ jobs:
   typescript:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Verify the generated padding rule
         run: |
           bun run --bun biome-padding generate
           git ls-files --error-unmatch .biome/padding-line-between-statements.grit
           git diff --exit-code -- biome.json .biome/padding-line-between-statements.grit
-      - run: bun run lint:ts
+      - name: Check TypeScript style
+        run: bun run lint:ts
 
   swift:
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version-file: package.json
-      - run: bun run lint:swift
+      - name: Check Swift style
+        run: bun run lint:swift

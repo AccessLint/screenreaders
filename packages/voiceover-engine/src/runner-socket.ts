@@ -9,9 +9,11 @@ import { decodeRunnerMessage, type RunnerMessage, type RunnerRequest } from './r
 export async function listenForRunner({
   connected,
   receive,
+  failed,
 }: {
   connected: (send: (message: RunnerRequest) => void) => void;
   receive: (message: RunnerMessage) => void;
+  failed: (error: Error) => void;
 }) {
   const credential = randomBytes(32).toString('hex');
   const expected = Buffer.from(`Bearer ${credential}`);
@@ -27,6 +29,13 @@ export async function listenForRunner({
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let cancellation = false;
   let failure: Error | undefined;
+
+  function fail(error: Error) {
+    if (!failure) {
+      failure = error;
+      failed(error);
+    }
+  }
 
   function send(request: RunnerRequest) {
     if (peer?.readyState !== WebSocket.OPEN) {
@@ -52,9 +61,7 @@ export async function listenForRunner({
 
     server.handleUpgrade(request, socket, head, (websocket) => {
       peer = websocket;
-      websocket.on('error', (error) => {
-        failure ??= error;
-      });
+      websocket.on('error', fail);
       websocket.once('close', () => clearInterval(heartbeat));
       websocket.on('message', (data, binary) => {
         try {
@@ -76,7 +83,7 @@ export async function listenForRunner({
             send({ kind: 'ack', event: message.event });
           }
         } catch (error) {
-          failure = error instanceof Error ? error : new Error(String(error));
+          fail(error instanceof Error ? error : new Error(String(error)));
           websocket.terminate();
         }
       });

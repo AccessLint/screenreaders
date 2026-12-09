@@ -121,3 +121,7 @@ From the packed test consumer on a graphical Mac with Safari automation enabled 
 ```sh
 ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/safari-live.spec.ts --workers=1
 ```
+
+## Run the WebKit VoiceOver regressions
+
+The repository’s WebKit regression package covers iframe navigation and accessible-name announcements. The ARIA-AT suite runs the two-state checkbox interoperability cases. [WebKit regressions](../../tests/voiceover-regressions/README.md) · [ARIA-AT workflow](../../.github/workflows/voiceover-aria-at.yml)

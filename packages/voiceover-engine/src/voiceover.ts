@@ -1,4 +1,3 @@
-import { setTimeout as delay } from 'node:timers/promises';
 import {
   desktopCommandSchema,
   directions,
@@ -20,18 +19,17 @@ import {
   type VoiceOverTarget,
   type VoiceOverWindow,
 } from '@accesslint/voiceover-protocol';
-import { runScript } from './apple-script';
 import { createVoiceOverActions } from './desktop-actions';
-import { acquireDesktopLock } from './desktop-lock';
-import { createDesktopRun, prepareXCTest } from './desktop-runner';
-import type { RunnerFocusLoss, RunnerOperation, RunnerTarget } from './runner-protocol';
+import * as desktopHelpers from './desktop-helpers';
+import { acquireDesktopLock, createDesktopJournal } from './desktop-lock';
+import { createDesktopRunner, prepareXCTest, XCTestCommandError } from './desktop-runner';
+import type { RunnerOperation, RunnerTarget } from './runner-protocol';
 import { createSafariTarget } from './safari-target';
 
 const idleMs = 60_000;
 const lifetimeMs = 300_000;
 // Startup can include building the signed XCTest runner on a fresh Mac.
 const startupMs = 180_000;
-const commandMs = 20_000;
 const commandLimit = 256;
 
 type RunnerReceipt = VoiceOverCommandReceipt & { target?: VoiceOverWindow };
@@ -65,10 +63,10 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
       : 'The target application window lost focus.';
   openingSignal?.throwIfAborted();
   const launch = prepareXCTest();
-  const desktop = createDesktopRun(acquireDesktopLock(), interruptForFocusLoss);
-  const { hasEvent } = desktop;
-  const desktopActions = createVoiceOverActions(runScript);
-  const safari = 'url' in target ? createSafariTarget(target.url, desktop) : undefined;
+  const journal = createDesktopJournal(acquireDesktopLock());
+  const runner = createDesktopRunner(launch, journal, interruptForFocusLoss);
+  const desktopActions = createVoiceOverActions(desktopHelpers);
+  const safari = 'url' in target ? createSafariTarget(target.url, journal) : undefined;
 
   const stop = new AbortController();
   const runnerStop = new AbortController();
@@ -79,15 +77,15 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
   const expiresAt = Date.now() + lifetimeMs;
   const deadline = performance.now() + lifetimeMs;
   const receipts = new Map<string | symbol, CommandRecord>();
+  const queuedCommands = new Set<() => Promise<void>>();
 
   let closeReason: string | undefined;
-  let focusLoss: RunnerFocusLoss | undefined;
+  let focusLost = false;
   let cleanup: VoiceOverCleanup | undefined;
   let idleExpiresAt: number | undefined;
   let idle: NodeJS.Timeout | undefined;
   let busy = false;
   let pendingDesktopCommand: Promise<VoiceOverDesktopCommandReceipt> | undefined;
-  let nextSequence = 1;
   let targetFailure: unknown;
   let keepDiagnostics = false;
 
@@ -109,7 +107,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
       reason += `\nCould not complete Safari teardown: ${errorMessage(error)}`;
       keepDiagnostics = true;
     }
-    cleanup = desktop.finish(reason, keepDiagnostics || preserveFailure);
+    cleanup = journal.finish(reason, keepDiagnostics || preserveFailure);
 
     return cleanup;
   }
@@ -126,7 +124,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
       }
       startupSignal.throwIfAborted();
 
-      return launch(desktop, {
+      return runner.start({
         signal: runnerStop.signal,
         sessionDeadline: deadline,
         target: runnerTarget,
@@ -155,9 +153,9 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     return finished;
   }
 
-  function interruptForFocusLoss(event: RunnerFocusLoss) {
+  function interruptForFocusLoss() {
     if (!closeReason) {
-      focusLoss = event;
+      focusLost = true;
       void close(focusLostReason);
     }
   }
@@ -179,42 +177,21 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     }
   }
 
-  async function waitFor<T>(
-    receive: () => T | undefined,
-    signal?: AbortSignal,
-    timeout?: { deadline: number; message: string },
-  ): Promise<T> {
-    for (;;) {
-      const value = receive();
-
-      if (value !== undefined) {
-        return value;
-      }
-      signal?.throwIfAborted();
-      checkOpen();
-      if (timeout && performance.now() >= timeout.deadline) {
-        throw new Error(timeout.message);
-      }
-
-      await delay(50);
-    }
-  }
-
   let startupTimeoutMessage = safari
     ? 'XCTest could not match the page to a foreground Safari window.'
     : 'XCTest could not match the foreground application window.';
   try {
-    await waitFor(() => (hasEvent('target-matched') ? true : undefined), startupSignal);
+    await runner.waitForTargetMatch(startupSignal);
 
     startupTimeoutMessage = 'Timed out confirming the Safari page.';
     await safari?.confirm(startupSignal);
     startupSignal.throwIfAborted();
     checkOpen();
 
-    desktop.send({ kind: 'ack', event: 'target-matched' });
+    runner.confirmTarget();
 
     startupTimeoutMessage = 'Timed out waiting for macOS VoiceOver to become ready.';
-    await waitFor(() => (hasEvent('ready') ? true : undefined), startupSignal);
+    await runner.waitUntilReady(startupSignal);
 
     startupSignal.throwIfAborted();
     checkOpen();
@@ -237,6 +214,19 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     throw new VoiceOverStartupError(error, receipt);
   }
 
+  function startNextCommand() {
+    const next = queuedCommands.values().next().value;
+    if (next) {
+      queuedCommands.delete(next);
+      void next();
+
+      return;
+    }
+
+    busy = false;
+    armIdle();
+  }
+
   async function runCommand<T extends SessionReceipt>(
     id: string | symbol | undefined,
     key: string,
@@ -244,15 +234,11 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     execute: () => Promise<T>,
   ): Promise<T | RejectedReceipt> {
     if (closeReason || cleanup) {
-      if (focusLoss) {
+      if (focusLost) {
         return { outcome: 'interrupted', dispatch: 'not-sent', reason: focusLostReason };
       }
 
       return blocked('The VoiceOver session is closing or closed.');
-    }
-
-    if (busy) {
-      return blocked('A VoiceOver command is in progress.');
     }
 
     if (id !== undefined && receipts.size >= commandLimit) {
@@ -264,60 +250,66 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
       receipts.set(id, record);
     }
 
-    if (signal?.aborted) {
+    const waiting = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+
+    function interrupt(): RejectedReceipt {
       const receipt: RejectedReceipt = {
         outcome: 'interrupted',
         dispatch: 'not-sent',
-        reason: errorMessage(signal.reason),
+        reason: errorMessage(waiting.reason),
       };
       record.receipt = receipt;
 
       return { ...receipt };
     }
 
-    clearTimeout(idle);
-    idleExpiresAt = undefined;
-    busy = true;
-
-    try {
-      const receipt = await execute();
-      record.receipt = receipt;
-
-      return structuredClone(receipt);
-    } finally {
-      busy = false;
-      armIdle();
+    if (waiting.aborted) {
+      return interrupt();
     }
+
+    return new Promise<T | RejectedReceipt>((resolve, reject) => {
+      function cancel() {
+        queuedCommands.delete(start);
+        resolve(interrupt());
+      }
+
+      async function start() {
+        waiting.removeEventListener('abort', cancel);
+        try {
+          const receipt = await execute();
+          record.receipt = receipt;
+          resolve(structuredClone(receipt));
+        } catch (error) {
+          reject(error);
+        } finally {
+          startNextCommand();
+        }
+      }
+
+      if (busy) {
+        queuedCommands.add(start);
+        waiting.addEventListener('abort', cancel, { once: true });
+      } else {
+        clearTimeout(idle);
+        idleExpiresAt = undefined;
+        busy = true;
+        void start();
+      }
+    });
   }
 
-  async function executeXCTest(op: RunnerOperation, signal?: AbortSignal): Promise<RunnerReceipt> {
-    const sequence = nextSequence++;
+  async function executeXCTest(
+    op: RunnerOperation,
+    commandSignal?: AbortSignal,
+  ): Promise<RunnerReceipt> {
+    const signal = commandSignal ? AbortSignal.any([stop.signal, commandSignal]) : stop.signal;
     let dispatch: VoiceOverCommandReceipt['dispatch'] = 'not-sent';
     let window: VoiceOverWindow | undefined;
 
     try {
       await safari?.verify(signal);
       checkOpen();
-      signal?.throwIfAborted();
-      desktop.send({ kind: 'command', sequence, operation: op });
-      dispatch = 'unknown';
-
-      const reply = await waitFor(
-        () => {
-          const value = desktop.latestReply();
-
-          if (value && value.sequence > sequence) {
-            throw new Error('XCTest returned an out-of-order VoiceOver reply.');
-          }
-
-          return value?.sequence === sequence ? value : undefined;
-        },
-        signal,
-        {
-          deadline: performance.now() + commandMs,
-          message: 'Timed out waiting for the VoiceOver command.',
-        },
-      );
+      const reply = await runner.request(op, signal);
 
       if (reply.reason === undefined) {
         dispatch = 'sent';
@@ -348,14 +340,12 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
 
       return { outcome: 'blocked', dispatch: reply.dispatch, reason: reply.reason };
     } catch (error) {
-      const interruptedCommand = focusLoss?.command;
-      const reason = focusLoss ? focusLostReason : errorMessage(error);
-      void close(reason, !focusLoss);
+      const reason = focusLost ? focusLostReason : errorMessage(error);
+      void close(reason, !focusLost);
 
       return {
         outcome: 'interrupted',
-        dispatch:
-          interruptedCommand?.sequence === sequence ? interruptedCommand.dispatch : dispatch,
+        dispatch: error instanceof XCTestCommandError ? error.dispatch : dispatch,
         reason,
       };
     }
@@ -385,7 +375,18 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
       const observation =
         command.kind === 'observe'
           ? await desktopActions.observe(window, { signal })
-          : await desktopActions.act(window, command, { signal });
+          : await desktopActions.act(window, command, {
+              signal,
+              sendInput:
+                command.action === 'vo-to-keyboard' && window.bundleId === 'com.apple.Safari'
+                  ? async () => {
+                      const receipt = await executeXCTest('recenter', signal);
+                      if (receipt.outcome !== 'completed') {
+                        throw new VoiceOverCommandError(receipt);
+                      }
+                    }
+                  : undefined,
+            });
       if ('actionStatus' in observation) {
         dispatch = observation.actionStatus;
       }
@@ -405,7 +406,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
 
       return { ...observation, dispatch, reason: observation.message };
     } catch (error) {
-      const reason = focusLoss ? focusLostReason : errorMessage(error);
+      const reason = focusLost ? focusLostReason : errorMessage(error);
       void close(reason);
 
       return { outcome: 'interrupted', dispatch, reason, scopeLost: true };
@@ -518,5 +519,5 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     },
   };
 
-  return { session, close, finished, lostFocus: () => focusLoss && focusLostReason };
+  return { session, close, finished, lostFocus: () => (focusLost ? focusLostReason : undefined) };
 }

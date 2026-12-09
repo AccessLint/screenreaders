@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 
+// Run the packed adapter under Playwright with the SDK session stubbed.
 const spec = `
 const { appendFileSync } = require('node:fs');
 const sdkPath = require.resolve('@accesslint/voiceover');

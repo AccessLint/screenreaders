@@ -1,22 +1,28 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openVoiceOver, withVoiceOver } from '../../voiceover/src';
-import * as appleScript from '../src/apple-script';
 import { startCompanion } from '../src/companion-server';
+import * as desktopHelpers from '../src/desktop-helpers';
 import * as desktopLock from '../src/desktop-lock';
 import * as desktopRunner from '../src/desktop-runner';
-import type { RunnerOperation, RunnerTarget, XCTestReply } from '../src/runner-protocol';
+import type {
+  RunnerMessage,
+  RunnerOperation,
+  RunnerRequest,
+  RunnerTarget,
+} from '../src/runner-protocol';
 import * as safari from '../src/safari-target';
 
 afterEach(() => mock.restore());
 
 async function withCompanion(
   target: RunnerTarget,
-  reply: (operation: RunnerOperation) => Pick<XCTestReply, 'speech' | 'target'>,
+  respond: (command: Extract<RunnerRequest, { kind: 'command' }>) => RunnerMessage | undefined,
   use: (lock: string) => Promise<void>,
+  { restore = true } = {},
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'accesslint-session-test-'));
   const lock = join(directory, 'desktop.lock');
@@ -28,15 +34,17 @@ async function withCompanion(
   });
   spyOn(desktopRunner, 'prepareXCTest').mockReturnValue(async (run, options) => {
     expect(options.target).toEqual(target);
+    let owned = false;
     run.connect((message) => {
       if (message.kind === 'ack' && message.event === 'target-matched') {
+        owned = true;
         run.receive({ kind: 'event', event: 'voiceover-owned', initiallyEnabled: false });
         run.receive({ kind: 'event', event: 'ready' });
       } else if (message.kind === 'command') {
-        run.receive({
-          kind: 'reply',
-          reply: { sequence: message.sequence, dispatch: 'sent', ...reply(message.operation) },
-        });
+        const response = respond(message);
+        if (response) {
+          run.receive(response);
+        }
       }
     });
     run.receive({ kind: 'event', event: 'target-matched' });
@@ -44,7 +52,10 @@ async function withCompanion(
     if (options.signal && !options.signal.aborted) {
       await once(options.signal, 'abort');
     }
-    run.receive({ kind: 'event', event: 'restored' });
+
+    if (owned && restore) {
+      run.receive({ kind: 'event', event: 'restored' });
+    }
   });
 
   const previousAccess = process.env.ACCESSLINT_VOICEOVER_COMPANION;
@@ -85,10 +96,17 @@ test('the SDK reads and moves in Safari, then restores VoiceOver and releases th
   const operations: RunnerOperation[] = [];
   await withCompanion(
     { kind: 'safari', titleMarker },
-    (operation) => {
+    ({ operation, sequence }) => {
       operations.push(operation);
 
-      return { speech: operation === 'read' ? 'First heading' : 'Second heading' };
+      return {
+        kind: 'reply',
+        reply: {
+          sequence,
+          dispatch: 'sent',
+          speech: operation === 'read' ? 'First heading' : 'Second heading',
+        },
+      };
     },
     async (lock) => {
       const session = await withVoiceOver(url, async (session) => {
@@ -114,31 +132,22 @@ test('the SDK reads and moves in Safari, then restores VoiceOver and releases th
 test('the SDK dispatches one guarded key to a foreground app and captures the result', async () => {
   const applicationId = 'com.apple.TextEdit';
   const window = { bundleId: applicationId, processId: 42, windowTitle: 'Test Document' };
-  const keys: string[][] = [];
-  spyOn(appleScript, 'runScript').mockImplementation(async (_script, args) => {
-    switch (args[0]) {
-      case 'target':
-        return String(window.processId);
-      case 'sample': {
-        const label = keys.length === 0 ? 'Test Document' : 'Next control';
+  spyOn(desktopHelpers, 'checkTarget').mockImplementation(async (target) => {
+    expect(target).toEqual(window);
+  });
+  const sendKey = spyOn(desktopHelpers, 'sendKey').mockResolvedValue(undefined);
+  spyOn(desktopHelpers, 'sample').mockImplementation(async () => {
+    const label = sendKey.mock.calls.length === 0 ? 'Test Document' : 'Next control';
 
-        return JSON.stringify({ phrase: label, voiceOverCursor: label, keyboardCursor: label });
-      }
-      case 'tab':
-        keys.push(args);
-
-        return '';
-      default:
-        throw new Error(`Unexpected AppleScript operation: ${args[0]}`);
-    }
+    return { timeMs: Date.now(), phrase: label, voiceOverCursor: label, keyboardCursor: label };
   });
 
   await withCompanion(
     { kind: 'application', applicationId },
-    (operation) => {
+    ({ operation, sequence }) => {
       expect(operation).toBe('scope');
 
-      return { target: window };
+      return { kind: 'reply', reply: { sequence, dispatch: 'sent', target: window } };
     },
     async () => {
       const session = await openVoiceOver({ applicationId });
@@ -155,7 +164,8 @@ test('the SDK dispatches one guarded key to a foreground app and captures the re
           baseline: { phrase: 'Test Document' },
           after: { phrase: 'Next control', keyboardCursor: 'Next control' },
         });
-        expect(keys).toEqual([['tab', applicationId, window.windowTitle, '42']]);
+        expect(sendKey).toHaveBeenCalledTimes(1);
+        expect(sendKey).toHaveBeenCalledWith(window, { action: 'tab' }, expect.any(Object));
       } finally {
         expect(await session.close()).toMatchObject({
           status: 'verified',
@@ -164,5 +174,208 @@ test('the SDK dispatches one guarded key to a foreground app and captures the re
         });
       }
     },
+  );
+});
+
+test('the SDK queues commands in order and skips commands cancelled while waiting', async () => {
+  const applicationId = 'com.apple.TextEdit';
+  const window = { bundleId: applicationId, processId: 42, windowTitle: 'Test Document' };
+  const input = new EventEmitter();
+  const keyStarted = once(input, 'started');
+  const keyReleased = once(input, 'release');
+  spyOn(desktopHelpers, 'checkTarget').mockResolvedValue(undefined);
+  const sendKey = spyOn(desktopHelpers, 'sendKey').mockImplementation(async () => {
+    input.emit('started');
+    await keyReleased;
+  });
+  spyOn(desktopHelpers, 'sample').mockImplementation(async () => {
+    const label = sendKey.mock.calls.length === 0 ? 'Test Document' : 'Next control';
+
+    return { timeMs: Date.now(), phrase: label, voiceOverCursor: label, keyboardCursor: label };
+  });
+
+  const operations: RunnerOperation[] = [];
+  await withCompanion(
+    { kind: 'application', applicationId },
+    ({ operation, sequence }) => {
+      operations.push(operation);
+
+      return {
+        kind: 'reply',
+        reply: {
+          sequence,
+          dispatch: 'sent',
+          ...(operation === 'scope' ? { target: window } : { speech: operation }),
+        },
+      };
+    },
+    async () => {
+      const session = await openVoiceOver({ applicationId });
+      try {
+        const tab = session.run({
+          id: 'tab',
+          command: { kind: 'act', action: 'tab', expectedPhrase: 'Next control' },
+        });
+        await keyStarted;
+
+        const readRequest = { id: 'read', command: { kind: 'read' } } as const;
+        const read = session.run(readRequest);
+        const cancel = new AbortController();
+        const cancelled = session.run(
+          { id: 'back', command: { kind: 'move', direction: 'backward' } },
+          { signal: cancel.signal },
+        );
+        const results = Promise.allSettled([tab, read, session.move('forward')]);
+
+        expect(await session.run(readRequest)).toEqual({ outcome: 'pending', dispatch: 'unknown' });
+        cancel.abort(new Error('Cancelled before dispatch.'));
+        expect(await cancelled).toEqual({
+          outcome: 'interrupted',
+          dispatch: 'not-sent',
+          reason: 'Cancelled before dispatch.',
+        });
+        expect(operations).toEqual(['scope']);
+
+        input.emit('release');
+        expect(await results).toMatchObject([
+          { status: 'fulfilled', value: { outcome: 'observed' } },
+          { status: 'fulfilled', value: { outcome: 'completed', speech: 'read' } },
+          { status: 'fulfilled', value: 'forward' },
+        ]);
+        expect(await session.run(readRequest)).toMatchObject({
+          outcome: 'completed',
+          speech: 'read',
+        });
+        expect(operations).toEqual(['scope', 'scope', 'read', 'forward']);
+      } finally {
+        input.emit('release');
+        await session.close();
+      }
+    },
+  );
+});
+
+test('closing the session interrupts queued commands before dispatch', async () => {
+  const applicationId = 'com.apple.TextEdit';
+  const runner = new EventEmitter();
+  const started = once(runner, 'command');
+  const operations: RunnerOperation[] = [];
+
+  await withCompanion(
+    { kind: 'application', applicationId },
+    ({ operation }) => {
+      operations.push(operation);
+      runner.emit('command');
+
+      return undefined;
+    },
+    async () => {
+      const session = await openVoiceOver({ applicationId });
+      try {
+        const read = session.run({ id: 'read', command: { kind: 'read' } });
+        await started;
+        const moveRequest = {
+          id: 'move',
+          command: { kind: 'move', direction: 'forward' },
+        } as const;
+        const move = session.run(moveRequest);
+        expect(await session.run(moveRequest)).toEqual({ outcome: 'pending', dispatch: 'unknown' });
+
+        const cleanup = session.close();
+        expect(await move).toMatchObject({ outcome: 'interrupted', dispatch: 'not-sent' });
+        expect(await read).toMatchObject({ outcome: 'interrupted', dispatch: 'unknown' });
+        expect(await cleanup).toMatchObject({ status: 'verified', voiceover: 'restored' });
+        expect(operations).toEqual(['read']);
+      } finally {
+        await session.close();
+      }
+    },
+  );
+});
+
+test('cancelling Safari confirmation closes the browser before releasing the desktop', async () => {
+  const titleMarker = 'AccessLint Safari test page';
+  const confirming = new EventEmitter();
+  const cancel = new AbortController();
+  spyOn(safari, 'createSafariTarget').mockImplementation((_url, journal) => ({
+    async identify() {
+      journal.recordSafariStarting();
+
+      return titleMarker;
+    },
+    async confirm(signal) {
+      confirming.emit('started');
+      await once(signal, 'abort');
+      signal.throwIfAborted();
+    },
+    async verify() {},
+    async close() {
+      journal.recordSafariClosed();
+    },
+  }));
+
+  await withCompanion(
+    { kind: 'safari', titleMarker },
+    () => {
+      throw new Error('XCTest received a command during startup.');
+    },
+    async (lock) => {
+      const started = once(confirming, 'started');
+      const opening = openVoiceOver('https://example.com/', { signal: cancel.signal });
+      await started;
+      expect(existsSync(lock)).toBe(true);
+      cancel.abort(new Error('Cancelled Safari startup.'));
+      await expect(opening).rejects.toMatchObject({
+        message: expect.stringContaining('Cancelled Safari startup.'),
+        cleanup: { status: 'verified', browser: 'closed', voiceover: 'unchanged' },
+      });
+      expect(existsSync(lock)).toBe(false);
+    },
+  );
+});
+
+test('focus loss interrupts a command with the dispatch reported by XCTest', async () => {
+  const applicationId = 'com.apple.TextEdit';
+
+  await withCompanion(
+    { kind: 'application', applicationId },
+    ({ sequence }) => ({
+      kind: 'event',
+      event: 'focus-lost',
+      command: { sequence, dispatch: 'sent' },
+    }),
+    async (lock) => {
+      const session = await openVoiceOver({ applicationId });
+      try {
+        expect(await session.run({ id: 'read', command: { kind: 'read' } })).toMatchObject({
+          outcome: 'interrupted',
+          dispatch: 'sent',
+          reason: 'The target application window lost focus.',
+        });
+      } finally {
+        expect(await session.close()).toMatchObject({ status: 'verified', voiceover: 'restored' });
+      }
+      expect(existsSync(lock)).toBe(false);
+    },
+  );
+});
+
+test('closing without a VoiceOver restoration receipt retains the desktop lock', async () => {
+  const applicationId = 'com.apple.TextEdit';
+
+  await withCompanion(
+    { kind: 'application', applicationId },
+    () => {
+      throw new Error('XCTest received a command before closing.');
+    },
+    async (lock) => {
+      const session = await openVoiceOver({ applicationId });
+      expect(await session.close()).toMatchObject({
+        status: 'unverified',
+        voiceover: 'unverified',
+      });
+      expect(existsSync(lock)).toBe(true);
+    },
+    { restore: false },
   );
 });

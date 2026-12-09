@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "module": "NodeNext",
+    "target": "ES2022",
+    "types": ["node"]
+  },
+  "include": ["playwright.config.ts", "tests"]
+}

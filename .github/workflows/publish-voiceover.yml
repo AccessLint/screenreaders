@@ -1,6 +1,7 @@
 name: Publish VoiceOver SDK
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,22 +13,30 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
-      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run lint:ts
-      - run: bun run test:voiceover
-      - run: bun run --filter @accesslint/voiceover-engine schema:check
-      - run: bun run --filter @accesslint/voiceover-mcp check
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Check TypeScript style
+        run: bun run lint:ts
+      - name: Run the VoiceOver tests
+        run: bun run test:voiceover
+      - name: Verify the VoiceOver protocol schema
+        run: bun run --filter @accesslint/voiceover-engine schema:check
+      - name: Type-check the VoiceOver MCP server
+        run: bun run --filter @accesslint/voiceover-mcp check
       - name: Stage SDK on npm with provenance
         working-directory: packages/voiceover
         run: npm stage publish . --access public --provenance

@@ -59,15 +59,11 @@ final class VoiceOverCursor {
 
 @MainActor
 private struct VoiceOverCursorSampler {
-    // Apple Event property code "vocu" in VoiceOver.sdef.
-    private static let cursorProperty: OSType = 0x766F_6375
-    private static let eventClass = AEEventClass(kAECoreSuite)
-    private static let getData = AEEventID(kAEGetData)
     private static let observationTimeout = 0.25
     private static let logger = Logger(subsystem: "com.accesslint.voiceover", category: "cursor")
 
     private let browser: AXUIElement
-    private let voiceOver: NSAppleEventDescriptor
+    private let voiceOver: VoiceOverAppleEvents
     private let boundsProperty: NSAppleEventDescriptor
 
     init?(browserPID: pid_t, voiceOverBundleIdentifier: String) {
@@ -83,13 +79,11 @@ private struct VoiceOverCursorSampler {
             ).first
         else { return nil }
 
-        let target = NSAppleEventDescriptor(processIdentifier: voiceOver.processIdentifier)
+        let events = VoiceOverAppleEvents(processIdentifier: voiceOver.processIdentifier)
         guard
-            AEDeterminePermissionToAutomateTarget(
-                target.aeDesc, Self.eventClass, Self.getData, false)
-                == noErr,
-            let cursor = Self.property(Self.cursorProperty, of: .null()),
-            let bounds = Self.property(OSType(pBounds), of: cursor)
+            events.permission == noErr,
+            let cursor = VoiceOverAppleEvents.property(VoiceOverAppleEvents.voiceOverCursor),
+            let bounds = VoiceOverAppleEvents.property(OSType(pBounds), of: cursor)
         else { return nil }
 
         let browser = AXUIElementCreateApplication(browserPID)
@@ -97,21 +91,13 @@ private struct VoiceOverCursorSampler {
         else { return nil }
 
         self.browser = browser
-        self.voiceOver = target
+        self.voiceOver = events
         self.boundsProperty = bounds
     }
 
     func sample(in window: CGRect) -> VoiceOverCursor.Sample? {
-        let request = NSAppleEventDescriptor(
-            eventClass: Self.eventClass, eventID: Self.getData, targetDescriptor: voiceOver,
-            returnID: AEReturnID(kAutoGenerateReturnID),
-            transactionID: AETransactionID(kAnyTransactionID))
-        request.setParam(boundsProperty, forKeyword: AEKeyword(keyDirectObject))
-
         guard
-            let reply = try? request.sendEvent(
-                options: [.waitForReply, .neverInteract], timeout: Self.observationTimeout),
-            let value = reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)),
+            let value = try? voiceOver.read(boundsProperty, timeout: Self.observationTimeout),
             let bounds = Self.decodeBounds(value)
         else {
             Self.logger.debug("VoiceOver returned no usable cursor bounds.")
@@ -133,22 +119,6 @@ private struct VoiceOverCursorSampler {
         }
 
         return .init(bounds: bounds, element: hit)
-    }
-
-    private static func property(_ code: OSType, of container: NSAppleEventDescriptor)
-        -> NSAppleEventDescriptor?
-    {
-        let record = NSAppleEventDescriptor.record()
-        record.setDescriptor(
-            NSAppleEventDescriptor(typeCode: OSType(cProperty)),
-            forKeyword: AEKeyword(keyAEDesiredClass))
-        record.setDescriptor(
-            NSAppleEventDescriptor(enumCode: OSType(formPropertyID)),
-            forKeyword: AEKeyword(keyAEKeyForm))
-        record.setDescriptor(
-            NSAppleEventDescriptor(typeCode: code), forKeyword: AEKeyword(keyAEKeyData))
-        record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
-        return record.coerce(toDescriptorType: DescType(typeObjectSpecifier))
     }
 
     static func decodeBounds(_ value: NSAppleEventDescriptor) -> CGRect? {

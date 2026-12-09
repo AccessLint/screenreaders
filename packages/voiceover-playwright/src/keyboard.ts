@@ -5,8 +5,11 @@ import type {
 } from '@accesslint/voiceover';
 
 export type PressTabOptions = {
+  /** Use Shift+Tab for backward navigation. Defaults to forward. */
   direction?: 'forward' | 'backward';
+  /** Distinct text that both cursors must contain. By default their cursor text must match. */
   target?: string;
+  /** Time to observe the cursors after input, from 100 to 5000 ms. Defaults to 5000. */
   observationMs?: number;
 };
 
