@@ -9,6 +9,7 @@ on:
       - '.github/actions/setup-voiceover-ci/**'
       - .github/scripts/cache-xctest-runner.mjs
       - .github/scripts/record-screen.py
+      - .github/scripts/with-voiceover-companion.mjs
       - .github/workflows/voiceover-aria-at.yml
       - 'tests/voiceover-aria-at/**'
 
