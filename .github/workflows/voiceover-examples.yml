@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [sdk, playwright, vitest]
+        example: [sdk, playwright, playwright-regressions, vitest]
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       ACCESSLINT_SAFARI_LIVE: '1'
@@ -68,6 +68,13 @@ jobs:
         with:
           path: ${{ runner.temp }}/playwright-voiceover.mov
           archive: false
+      - name: Run the Safari regression tests
+        if: matrix.example == 'playwright-regressions'
+        working-directory: ${{ runner.temp }}/voiceover-examples
+        run: |
+          node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
+            node_modules/.bin/playwright test --workers=1 --reporter=list \
+            playwright/accessible-names.spec.ts playwright/presentational-iframe.spec.ts
       - name: Run the Vitest example
         if: matrix.example == 'vitest'
         working-directory: ${{ runner.temp }}/voiceover-examples
