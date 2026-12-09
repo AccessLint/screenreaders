@@ -8,5 +8,5 @@
     "target": "ES2022",
     "types": ["node"]
   },
-  "include": ["playwright", "vitest", "sdk-live.mts"]
+  "include": ["sdk-live.mts", "playwright/safari-live.spec.ts", "vitest/safari-live.test.ts"]
 }

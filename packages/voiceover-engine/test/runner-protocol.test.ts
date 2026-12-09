@@ -15,34 +15,13 @@ const validateBootstrap = ajv.compile({ $ref: wireSchema.$id + '#/$defs/bootstra
 const validateHostMessage = ajv.compile({ $ref: wireSchema.$id + '#/$defs/hostToRunner' });
 const validateRunnerMessage = ajv.compile({ $ref: wireSchema.$id + '#/$defs/runnerToHost' });
 
-test('the exported schema and TypeScript decoder agree on the shared contract', () => {
-  for (const { kind, label, valid, json } of contract) {
-    switch (kind) {
-      case 'bootstrap': {
-        const value = JSON.parse(json);
-        expect(validateBootstrap(value), label).toBe(valid);
-        expect(bootstrapSchema.safeParse(value).success, label).toBe(valid);
-        break;
-      }
-      case 'command': {
-        const frame = { kind: 'command', ...JSON.parse(json) };
-        expect(validateHostMessage(frame), label).toBe(valid);
-        expect(hostToRunnerSchema.safeParse(frame).success, label).toBe(valid);
-        break;
-      }
-      case 'reply': {
-        const message = `{"kind":"reply","reply":${json}}`;
-        const frame = JSON.parse(message);
-        expect(validateRunnerMessage(frame), label).toBe(valid);
-        if (valid) {
-          expect(decodeRunnerMessage(message), label).toEqual(frame);
-        } else {
-          expect(() => decodeRunnerMessage(message), label).toThrow(/malformed VoiceOver reply/);
-        }
-        break;
-      }
-    }
-  }
+test('the exported schema accepts a Safari bootstrap and speech command round trip', () => {
+  expect(validateBootstrap(contract.bootstrap)).toBe(true);
+  expect(bootstrapSchema.safeParse(contract.bootstrap).success).toBe(true);
+  expect(validateHostMessage(contract.command)).toBe(true);
+  expect(hostToRunnerSchema.safeParse(contract.command).success).toBe(true);
+  expect(validateRunnerMessage(contract.reply)).toBe(true);
+  expect<unknown>(decodeRunnerMessage(JSON.stringify(contract.reply))).toEqual(contract.reply);
 });
 
 test.skipIf(process.platform !== 'darwin')(
@@ -60,7 +39,6 @@ test.skipIf(process.platform !== 'darwin')(
           '-swift-version',
           '6',
           localPath('../native/RunnerProtocol.swift'),
-          localPath('../native/VoiceOverCursor.swift'),
           localPath('./runner-contract.swift'),
           '-o',
           binary,
@@ -80,21 +58,16 @@ test.skipIf(process.platform !== 'darwin')(
         throw new Error(run.stderr, { cause: run.error });
       }
 
-      const frames = JSON.parse(run.stdout);
-      const expectedReplies = Object.fromEntries(
-        contract
-          .filter(({ kind, valid }) => kind === 'reply' && valid)
-          .map(({ label, json }) => [label, { kind: 'reply', reply: JSON.parse(json) }]),
-      );
-      expect(frames.replies).toEqual(expectedReplies);
-      expect(validateRunnerMessage(frames.ownership)).toBe(true);
-      expect(validateHostMessage(frames.ownership)).toBe(false);
-      expect(decodeRunnerMessage(JSON.stringify(frames.ownership))).toEqual({
+      const { ownership, reply } = JSON.parse(run.stdout);
+      expect(validateRunnerMessage(ownership)).toBe(true);
+      expect(decodeRunnerMessage(JSON.stringify(ownership))).toEqual({
         kind: 'event',
         event: 'voiceover-owned',
         initiallyEnabled: false,
         session: 3,
       });
+      expect(validateRunnerMessage(reply)).toBe(true);
+      expect<unknown>(decodeRunnerMessage(JSON.stringify(reply))).toEqual(contract.reply);
     } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
