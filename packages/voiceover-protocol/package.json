@@ -8,7 +8,7 @@
     "lib"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && tsc",
+    "build": "rimraf lib && tsc",
     "prepack": "bun run build"
   },
   "dependencies": {

@@ -14,8 +14,14 @@
     "test:voiceover": "bun run build:voiceover-engine && bun run --filter @accesslint/voiceover-engine test && bun run --filter @accesslint/voiceover build && bun run --filter @accesslint/voiceover-mcp test"
   },
   "devDependencies": {
+    "@accesslint/voiceover": "workspace:*",
+    "@accesslint/voiceover-playwright": "workspace:*",
+    "@accesslint/voiceover-vitest": "workspace:*",
     "@biomejs/biome": "2.6.10",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22",
     "biome-plugin-padding": "0.4.2",
+    "rimraf": "6.1.4",
     "typescript": "6.0.3"
   }
 }

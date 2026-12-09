@@ -15,7 +15,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && tsc",
+    "build": "rimraf lib && tsc",
     "prepack": "bun run build",
     "schema:generate": "bun scripts/export-runner-schema.ts",
     "schema:check": "bun scripts/export-runner-schema.ts --check",

@@ -14,7 +14,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && esbuild src/connected-worker.ts --bundle --platform=node --target=node22 --format=cjs --external:@accesslint/voiceover-protocol --minify --line-limit=120 --outdir=lib --out-extension:.js=.cjs",
+    "build": "rimraf lib && esbuild src/connected-worker.ts --bundle --platform=node --target=node22 --format=cjs --external:@accesslint/voiceover-protocol --minify --line-limit=120 --outdir=lib --out-extension:.js=.cjs",
     "check": "tsc --noEmit",
     "test": "bun run build && tsx --test test/*.test.ts"
   },
