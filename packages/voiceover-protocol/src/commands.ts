@@ -28,6 +28,7 @@ const actionSchema = z.enum([
   'vo-interact',
   'vo-stop-interacting',
   'vo-to-keyboard',
+  'probe-toggle-vo-tracking',
   'vo-activate',
   'vo-rotor',
   'left',

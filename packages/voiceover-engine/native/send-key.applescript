@@ -190,6 +190,7 @@ on shortcutFor(actionName)
             {"vo-interact", 125, {control down, option down, shift down}}, ¬
             {"vo-stop-interacting", 126, {control down, option down, shift down}}, ¬
             {"vo-to-keyboard", 118, {control down, option down, shift down}}, ¬
+            {"probe-toggle-vo-tracking", 99, {control down, option down, shift down}}, ¬
             {"vo-activate", 49, {control down, option down}}, ¬
             {"vo-rotor", 32, {control down, option down}}, ¬
             {"vo-activity-chooser", 7, {control down, option down}}, ¬
