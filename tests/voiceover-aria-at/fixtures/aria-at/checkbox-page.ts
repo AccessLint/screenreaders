@@ -4,18 +4,17 @@ import { readFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect } from '@playwright/test';
-import fixture from './upstream-fixtures.json' with { type: 'json' };
 
 export type CheckboxPage = {
   url: string;
   reset(checked: boolean): Promise<void>;
 };
 
-const upstream = new URL(`../../.cache/aria-at/${fixture.commit}/`, import.meta.url);
+const snapshot = new URL('../../.cache/aria-at/checkbox.json', import.meta.url);
 
-function readUpstreamFile(path: string) {
+function readFixture(): { html: string; css: string; javascript: string } {
   try {
-    return readFileSync(new URL(path, upstream));
+    return JSON.parse(readFileSync(snapshot, 'utf8'));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new Error('Run npm run fixtures:prepare in tests/voiceover-aria-at first.', {
@@ -31,10 +30,10 @@ export async function withCheckboxPage(
   fixtureMarkup: string | undefined,
   use: (page: CheckboxPage) => Promise<void>,
 ) {
+  const fixture = readFixture();
   const markup =
     fixtureMarkup ??
-    readUpstreamFile('checkbox.html')
-      .toString('utf8')
+    fixture.html
       .split(/\r?\n/)
       .filter(
         (line) =>
@@ -49,14 +48,14 @@ export async function withCheckboxPage(
       '/css/checkbox.css',
       {
         type: 'text/css',
-        body: readUpstreamFile('css/checkbox.css'),
+        body: fixture.css,
       },
     ],
     [
       '/js/checkbox.js',
       {
         type: 'text/javascript',
-        body: readUpstreamFile('js/checkbox.js'),
+        body: fixture.javascript,
       },
     ],
     [
