@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect } from '@playwright/test';
@@ -9,12 +10,52 @@ export type CheckboxPage = {
   reset(checked: boolean): Promise<void>;
 };
 
-export async function withCheckboxPage(markup: string, use: (page: CheckboxPage) => Promise<void>) {
+export async function withCheckboxPage(
+  fixtureMarkup: string | undefined,
+  use: (page: CheckboxPage) => Promise<void>,
+) {
+  const upstreamHtml = readFileSync(new URL('./upstream/checkbox.html', import.meta.url), 'utf8');
+  const markup =
+    fixtureMarkup ??
+    upstreamHtml
+      .split(/\r?\n/)
+      .filter(
+        (line) =>
+          !line.includes('="../../../shared/') &&
+          !line.includes('="https://www.w3.org/StyleSheets/TR/2016/base.css"'),
+      )
+      .join('\n')
+      .replace('  </head>', '    <script defer src="/checkbox-reset.js"></script>\n  </head>');
+  const assets = new Map([
+    ['/', { type: 'text/html', body: markup }],
+    [
+      '/css/checkbox.css',
+      {
+        type: 'text/css',
+        body: readFileSync(new URL('./upstream/css/checkbox.css', import.meta.url)),
+      },
+    ],
+    [
+      '/js/checkbox.js',
+      {
+        type: 'text/javascript',
+        body: readFileSync(new URL('./upstream/js/checkbox.js', import.meta.url)),
+      },
+    ],
+    [
+      '/checkbox-reset.js',
+      {
+        type: 'text/javascript',
+        body: readFileSync(new URL('./checkbox-reset.js', import.meta.url)),
+      },
+    ],
+  ]);
   let current: { id: string; checked: boolean } | undefined;
   let readyId: string | undefined;
   const subscribers = new Set<ServerResponse>();
   const server = createServer((request, response) => {
-    const [pathname, search] = request.url?.split('?', 2) ?? [];
+    const [pathname = '', search] = request.url?.split('?', 2) ?? [];
+    const asset = assets.get(pathname);
 
     if (pathname === '/updates') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
@@ -31,9 +72,8 @@ export async function withCheckboxPage(markup: string, use: (page: CheckboxPage)
         readyId = id;
       }
       response.writeHead(204).end();
-    } else if (pathname === '/') {
-      response.setHeader('Content-Type', 'text/html; charset=utf-8');
-      response.end(markup);
+    } else if (asset) {
+      response.writeHead(200, { 'Content-Type': `${asset.type}; charset=utf-8` }).end(asset.body);
     } else {
       response.writeHead(404).end();
     }
