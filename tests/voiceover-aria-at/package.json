@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --project tsconfig.json",
+    "fixtures:prepare": "node fixtures/aria-at/prepare-fixtures.mjs",
     "list": "playwright test --list",
     "test": "playwright test"
   },
