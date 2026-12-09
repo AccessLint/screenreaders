@@ -20,7 +20,7 @@ For live tests, use a dedicated graphical Mac with an [SDK access grant](../../p
 ACCESSLINT_SAFARI_LIVE=1 npm --prefix tests/voiceover-aria-at test
 ```
 
-The [VoiceOver ARIA-AT workflow](../../.github/workflows/voiceover-aria-at.yml) installs the SDK and adapter built from the checkout into a standalone copy of the suite. It runs one worker on a dedicated Mac and archives the Playwright report, per-step receipts, runner versions, and screen recording. It runs on pull requests that touch the suite and supports manual dispatch.
+The [VoiceOver ARIA-AT workflow](../../.github/workflows/voiceover-aria-at.yml) installs the SDK and adapter built from the checkout into a standalone copy of the suite. It runs one worker on a dedicated Mac and archives the Playwright report, per-step receipts, and runner versions. The job summary links to the standalone screen recording. It runs on pull requests that touch the suite and supports manual dispatch.
 
 ## Fixture source
 
