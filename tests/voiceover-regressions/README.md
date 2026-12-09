@@ -24,8 +24,6 @@ ACCESSLINT_SAFARI_LIVE=1 npm --prefix tests/voiceover-regressions run test:safar
 
 Run the app project first when running both on one desktop. Safari WebDriver can leave the Safari process running after closing the automation window. Playwright writes the HTML report and test output in the package directory.
 
-The [VoiceOver regressions workflow](../../.github/workflows/voiceover-regressions.yml) installs the SDK and adapter tarballs from the checkout into a standalone copy of this package. Each job has its own macOS desktop and archives the report, cursor receipts or transcripts, and runner versions. The job summary links to the standalone screen recording. The regressions, examples, and ARIA-AT workflows share the Safari and VoiceOver CI setup. [Shared CI setup](../../.github/actions/setup-voiceover-ci/action.yml)
-
 ## Cases and sources
 
 | Case | Expected behavior |

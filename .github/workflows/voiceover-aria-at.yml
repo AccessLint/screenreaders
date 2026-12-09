@@ -6,10 +6,9 @@ on:
     branches: [main]
     paths:
       - '.github/actions/cache-xctest-runner/**'
-      - '.github/actions/prepare-voiceover-suite/**'
       - '.github/actions/setup-voiceover-ci/**'
-      - '.github/actions/upload-voiceover-recording/**'
       - .github/scripts/cache-xctest-runner.mjs
+      - .github/scripts/record-screen.py
       - .github/workflows/voiceover-aria-at.yml
       - 'tests/voiceover-aria-at/**'
 
@@ -46,10 +45,16 @@ jobs:
         run: bun run build:voiceover-engine
       - name: Prepare the packed test suite
         id: suite
-        uses: ./.github/actions/prepare-voiceover-suite
-        with:
-          suite: tests/voiceover-aria-at
-          directory: ${{ runner.temp }}/voiceover-aria-at
+        run: |
+          suite_dir="$RUNNER_TEMP/voiceover-aria-at"
+          archives="$RUNNER_TEMP/voiceover-packages"
+          mkdir "$archives" "$suite_dir"
+          npm pack --workspace @accesslint/voiceover \
+            --workspace @accesslint/voiceover-playwright \
+            --pack-destination "$archives"
+          cp -R tests/voiceover-aria-at/. "$suite_dir/"
+          npm --prefix "$suite_dir" install --ignore-scripts --no-audit --no-fund --no-package-lock "$archives"/*.tgz
+          printf 'directory=%s\n' "$suite_dir" >> "$GITHUB_OUTPUT"
       - name: Type-check the test suite
         working-directory: ${{ steps.suite.outputs.directory }}
         run: npm run check
@@ -81,7 +86,16 @@ jobs:
             ${{ runner.temp }}/voiceover-aria-at/test-results/
             ${{ runner.temp }}/voiceover-aria-at/runner-versions.txt
       - name: Upload the screen recording
+        id: recording
         if: ${{ !cancelled() }}
-        uses: ./.github/actions/upload-voiceover-recording
+        uses: actions/upload-artifact@v7.0.2
         with:
           path: ${{ runner.temp }}/voiceover-aria-at.mov
+          archive: false
+      - name: Link the recording in the job summary
+        if: ${{ !cancelled() && steps.recording.outputs.artifact-url != '' }}
+        env:
+          RECORDING_URL: ${{ steps.recording.outputs.artifact-url }}
+        run: |
+          printf '### VoiceOver screen recording\n\n[Download the screen recording (.mov)](%s)\n' \
+            "$RECORDING_URL" >> "$GITHUB_STEP_SUMMARY"
