@@ -27,6 +27,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version-file: package.json
+      - name: Enable GPU-process rendering in Safari
+        run: /usr/bin/defaults write -g WebKit2GPUProcessForDOMRendering -bool true
       - name: Enable Safari WebDriver
         run: sudo -n /usr/bin/safaridriver --enable
       - name: Suppress the VoiceOver welcome dialog on the runner
@@ -52,6 +54,9 @@ jobs:
       - name: Run the Playwright example and record the screen
         if: matrix.example == 'playwright'
         working-directory: ${{ runner.temp }}/voiceover-examples
+        env:
+          VOICEOVER_TEST_URL: https://demo.accesslint.com/
+          VOICEOVER_TEST_HEADING: CI Pipeline Build Times
         run: |
           python3 "$GITHUB_WORKSPACE/.github/scripts/record-screen.py" \
             "$RUNNER_TEMP/playwright-voiceover.mov" \
@@ -69,11 +74,3 @@ jobs:
         run: |
           node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
             node_modules/.bin/vitest run vitest/safari-live.test.ts --maxWorkers=1
-      - name: Report XCTest failures
-        if: failure()
-        shell: bash
-        run: |
-          shopt -s nullglob
-          for result in "$HOME"/Library/Caches/com.accesslint.voiceover/run-*/VoiceOver.xcresult; do
-            xcrun xcresulttool get test-results summary --path "$result" --compact
-          done
