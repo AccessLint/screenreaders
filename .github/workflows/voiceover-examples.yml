@@ -14,11 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         example: [sdk, playwright, vitest]
-        include:
-          - example: playwright-accessible-names
-            spec: playwright/accessible-names.spec.ts
-          - example: playwright-presentational-iframe
-            spec: playwright/presentational-iframe.spec.ts
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       ACCESSLINT_SAFARI_LIVE: '1'
@@ -52,6 +47,7 @@ jobs:
           cp -R tests/voiceover-packages/. "$consumer/"
           cd "$consumer"
           npm install --ignore-scripts --no-audit --no-fund --no-package-lock "$packages"/*.tgz
+      - uses: ./.github/actions/cache-xctest-runner
       - name: Run the SDK example
         if: matrix.example == 'sdk'
         working-directory: ${{ runner.temp }}/voiceover-examples
@@ -72,23 +68,6 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           path: ${{ runner.temp }}/playwright-voiceover.mov
-          archive: false
-      - name: Run the Safari regression tests and record the screen
-        if: matrix.spec != ''
-        working-directory: ${{ runner.temp }}/voiceover-examples
-        env:
-          PLAYWRIGHT_SPEC: ${{ matrix.spec }}
-          PLAYWRIGHT_RECORDING: ${{ matrix.example }}.mov
-        run: |
-          python3 "$GITHUB_WORKSPACE/.github/scripts/record-screen.py" \
-            "$RUNNER_TEMP/$PLAYWRIGHT_RECORDING" \
-            node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
-            node_modules/.bin/playwright test --workers=1 --reporter=list "$PLAYWRIGHT_SPEC"
-      - name: Upload the regression screen recording
-        if: ${{ !cancelled() && matrix.spec != '' }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          path: ${{ runner.temp }}/${{ matrix.example }}.mov
           archive: false
       - name: Run the Vitest example
         if: matrix.example == 'vitest'

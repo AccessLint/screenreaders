@@ -149,6 +149,8 @@ final class VoiceOverRunnerUITests: XCTestCase {
 
 @MainActor
 private final class DesktopTarget {
+    private static let safariBundleIdentifier = "com.apple.Safari"
+
     let pid: pid_t
     private let bundleIdentifier: String
     private let app: XCUIApplication
@@ -210,7 +212,7 @@ private final class DesktopTarget {
     private static func attachSafari(titleMarker: String, socket: RunnerSocket) async throws
         -> DesktopTarget
     {
-        let bundleIdentifier = "com.apple.Safari"
+        let bundleIdentifier = safariBundleIdentifier
 
         let applications = NSRunningApplication.runningApplications(
             withBundleIdentifier: bundleIdentifier)
@@ -332,9 +334,9 @@ private final class DesktopTarget {
         return .init(bundleId: bundleIdentifier, processId: pid, windowTitle: title)
     }
 
-    func activate(socket: RunnerSocket) throws {
+    func reactivateSafari(socket: RunnerSocket) throws {
         try check(socket: socket)
-        if requiresWebView {
+        if bundleIdentifier == Self.safariBundleIdentifier {
             app.activate()
         }
     }
@@ -432,8 +434,8 @@ private final class VoiceOverSession {
             .voiceOverSettled, onCancellation: .keepWaiting)
 
         if launch.wasRequested {
-            // Give the attached window focus in VoiceOver after startup.
-            try target.activate(socket: socket)
+            // XCTest's automation overlay can take the VoiceOver cursor while Safari stays foreground.
+            try target.reactivateSafari(socket: socket)
             try await waitForStartupSpeech(in: target, socket: socket)
         }
     }

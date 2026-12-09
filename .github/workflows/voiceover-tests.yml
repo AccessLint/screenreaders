@@ -4,6 +4,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - .github/actions/cache-xctest-runner/action.yml
+      - .github/scripts/cache-xctest-runner.mjs
       - .github/workflows/voiceover-tests.yml
       - package.json
       - bun.lock
@@ -11,9 +13,12 @@ on:
       - tsconfig.voiceover.json
       - 'packages/voiceover*/**'
       - 'tests/voiceover-packages/**'
+      - 'tests/voiceover-regressions/**'
   push:
     branches: [main]
     paths:
+      - .github/actions/cache-xctest-runner/action.yml
+      - .github/scripts/cache-xctest-runner.mjs
       - .github/workflows/voiceover-tests.yml
       - package.json
       - bun.lock
@@ -21,6 +26,7 @@ on:
       - tsconfig.voiceover.json
       - 'packages/voiceover*/**'
       - 'tests/voiceover-packages/**'
+      - 'tests/voiceover-regressions/**'
 
 permissions:
   contents: read
@@ -55,6 +61,12 @@ jobs:
             --pack-destination "$RUNNER_TEMP/voiceover-packages"
       - name: Type-check the VoiceOver tests in the workspace
         run: node_modules/.bin/tsc --project tests/voiceover-packages/tsconfig.json
+      - name: Check the VoiceOver regression package
+        working-directory: tests/voiceover-regressions
+        run: |
+          npm run check
+          npm run list
+          npm test
       - name: Import the packed library and run both adapters
         working-directory: ${{ runner.temp }}/voiceover-packages
         run: |
@@ -88,10 +100,4 @@ jobs:
             ' "$bundle/Contents/Resources/connected-worker.cjs"
           test ! -e "$bundle/Contents/MacOS/voiceover-mcp"
           test ! -e "$bundle/Contents/Resources/voiceover-mcp.cjs"
-      - name: Build the XCTest runner
-        run: |
-          xcodebuild build-for-testing -quiet \
-            -project packages/voiceover-engine/native/VoiceOverRunner.xcodeproj \
-            -scheme VoiceOverRunner -configuration Debug -sdk macosx \
-            -destination 'platform=macOS,arch=arm64' \
-            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/voiceover-xcode"
+      - uses: ./.github/actions/cache-xctest-runner

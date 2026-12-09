@@ -1,0 +1,116 @@
+name: VoiceOver regressions
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    name: Safari VoiceOver (${{ matrix.case }})
+    runs-on: xcode-27
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: cross-site iframe
+            project: safari-app
+            spec: iframe-focus.spec.ts
+          - case: presentational iframe
+            project: safari-app
+            spec: presentational-iframe.spec.ts
+          - case: ARIA-AT checkbox
+            project: safari-app
+            spec: aria-at-checkbox.spec.ts
+          - case: accessible names
+            project: safari-webdriver
+            spec: accessible-names.spec.ts
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      ACCESSLINT_SAFARI_LIVE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Prepare VoiceOver automation on the hosted runner
+        if: matrix.project == 'safari-app'
+        run: npx --yes --min-release-age=0 --ignore-scripts=false @guidepup/setup@0.29.2 setup --ci
+      - name: Configure Safari and VoiceOver on the runner
+        run: |
+          /usr/bin/defaults write -g WebKit2GPUProcessForDOMRendering -bool true
+          /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
+      - name: Enable Tab navigation to all Safari controls
+        if: matrix.project == 'safari-app'
+        run: |
+          /usr/bin/defaults write com.apple.Safari WebKitTabToLinksPreferenceKey -bool true
+          /usr/bin/defaults write com.apple.Safari com.apple.Safari.ContentPageGroupIdentifier.WebKit2TabsToLinks -bool true
+      - name: Enable WebKit site isolation
+        if: matrix.spec == 'iframe-focus.spec.ts'
+        run: /usr/bin/defaults write -g WebKitDebugSiteIsolationEnabled -bool true
+      - name: Enable Safari WebDriver
+        if: matrix.project == 'safari-webdriver'
+        run: sudo -n /usr/bin/safaridriver --enable
+      - name: Build and install the regression package
+        run: |
+          REGRESSION_DIR="$RUNNER_TEMP/voiceover-regressions"
+          printf 'REGRESSION_DIR=%s\n' "$REGRESSION_DIR" >> "$GITHUB_ENV"
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build:voiceover-engine
+          archives="$RUNNER_TEMP/voiceover-packages"
+          mkdir "$archives" "$REGRESSION_DIR"
+          npm pack --workspace @accesslint/voiceover \
+            --workspace @accesslint/voiceover-playwright \
+            --pack-destination "$archives"
+          cp -R tests/voiceover-regressions/. "$REGRESSION_DIR/"
+          npm --prefix "$REGRESSION_DIR" install --ignore-scripts --no-audit --no-fund --no-package-lock "$archives"/*.tgz
+          npm --prefix "$REGRESSION_DIR" run check
+      - name: Record runner versions
+        run: |
+          plist=/usr/libexec/PlistBuddy
+          {
+            /usr/bin/sw_vers
+            printf 'Safari %s\n' "$("$plist" -c 'Print CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist)"
+            printf 'VoiceOver %s\n' "$("$plist" -c 'Print CFBundleShortVersionString' /System/Library/CoreServices/VoiceOver.app/Contents/Info.plist)"
+          } > "$REGRESSION_DIR/runner-versions.txt"
+      - name: Check macOS desktop permissions
+        if: matrix.project == 'safari-app'
+        run: |
+          if ! /usr/bin/osascript <<'APPLESCRIPT'; then
+          with timeout of 5 seconds
+              tell application id "com.apple.systemevents"
+                  set activeProcess to first application process whose frontmost is true
+                  get name of every window of activeProcess
+              end tell
+          end timeout
+          APPLESCRIPT
+            echo '::error::Grant the test runner Accessibility and Automation access to System Events on the macOS desktop.'
+            exit 1
+          fi
+      - uses: ./.github/actions/cache-xctest-runner
+      - name: Run the Safari tests and record the screen
+        working-directory: ${{ env.REGRESSION_DIR }}
+        env:
+          PLAYWRIGHT_PROJECT: ${{ matrix.project }}
+          PLAYWRIGHT_SPEC: ${{ matrix.spec }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/record-screen.py" \
+            "$REGRESSION_DIR/safari-voiceover.mov" \
+            node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
+            node_modules/.bin/playwright test --project="$PLAYWRIGHT_PROJECT" "$PLAYWRIGHT_SPEC"
+      - name: Upload the Playwright report and screen recording
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: voiceover-${{ matrix.spec }}
+          path: |
+            ${{ env.REGRESSION_DIR }}/playwright-report/
+            ${{ env.REGRESSION_DIR }}/test-results/
+            ${{ env.REGRESSION_DIR }}/runner-versions.txt
+            ${{ env.REGRESSION_DIR }}/safari-voiceover.mov

@@ -1,0 +1,27 @@
+name: Cache the VoiceOver XCTest runner
+description: Restore or build the signed runner and its test manifest
+runs:
+  using: composite
+  steps:
+    - id: runner
+      name: Identify the XCTest build
+      shell: bash
+      run: node "$GITHUB_WORKSPACE/.github/scripts/cache-xctest-runner.mjs" locate
+    - id: cache
+      continue-on-error: true
+      uses: actions/cache/restore@v6.1.0
+      with:
+        key: ${{ steps.runner.outputs.key }}
+        path: |
+          ${{ steps.runner.outputs.directory }}/Build/Products
+          ${{ steps.runner.outputs.directory }}/complete.json
+    - name: Validate or build the XCTest runner
+      shell: bash
+      run: node "$GITHUB_WORKSPACE/.github/scripts/cache-xctest-runner.mjs" prepare
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6.1.0
+      with:
+        key: ${{ steps.runner.outputs.key }}
+        path: |
+          ${{ steps.runner.outputs.directory }}/Build/Products
+          ${{ steps.runner.outputs.directory }}/complete.json
