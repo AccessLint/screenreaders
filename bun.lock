@@ -4,7 +4,12 @@
   "workspaces": {
     "": {
       "devDependencies": {
+        "@accesslint/voiceover": "workspace:*",
+        "@accesslint/voiceover-playwright": "workspace:*",
+        "@accesslint/voiceover-vitest": "workspace:*",
         "@biomejs/biome": "2.6.10",
+        "@playwright/test": "^1.65.2",
+        "@types/node": "^22",
         "biome-plugin-padding": "0.4.2",
         "typescript": "6.0.3",
       },

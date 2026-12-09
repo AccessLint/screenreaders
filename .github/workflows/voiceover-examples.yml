@@ -44,7 +44,6 @@ jobs:
             --pack-destination "$packages"
           cp -R tests/voiceover-packages/. "$consumer/"
           cd "$consumer"
-          printf '{"private":true,"type":"module"}\n' > package.json
           npm install --ignore-scripts --no-audit --no-fund --no-package-lock "$packages"/*.tgz
       - name: Run the SDK example
         if: matrix.example == 'sdk'

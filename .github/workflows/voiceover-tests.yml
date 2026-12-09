@@ -53,13 +53,14 @@ jobs:
             --workspace @accesslint/voiceover-playwright \
             --workspace @accesslint/voiceover-vitest \
             --pack-destination "$RUNNER_TEMP/voiceover-packages"
+      - name: Type-check the VoiceOver tests in the workspace
+        run: node_modules/.bin/tsc --project tests/voiceover-packages/tsconfig.json
       - name: Import the packed library and run both adapters
         working-directory: ${{ runner.temp }}/voiceover-packages
         run: |
           mkdir consumer
           cp -R "$GITHUB_WORKSPACE/tests/voiceover-packages/." consumer/
           cd consumer
-          printf '{"private":true,"type":"module"}\n' > package.json
           npm install --ignore-scripts --no-audit --no-fund --no-package-lock ../*.tgz @types/node@22
           "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --project tsconfig.json
           node --test core.test.mjs playwright-session.test.mjs
