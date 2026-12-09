@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '.github/actions/setup-voiceover-ci/**'
       - .github/workflows/voiceover-aria-at.yml
       - 'tests/voiceover-aria-at/**'
 
@@ -28,13 +29,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version-file: package.json
-      - name: Prepare Safari and VoiceOver
-        run: |
-          npx --yes --min-release-age=0 --ignore-scripts=false @guidepup/setup@0.29.2 setup --ci
-          /usr/bin/defaults write -g WebKit2GPUProcessForDOMRendering -bool true
-          /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
-          /usr/bin/defaults write com.apple.Safari WebKitTabToLinksPreferenceKey -bool true
-          /usr/bin/defaults write com.apple.Safari com.apple.Safari.ContentPageGroupIdentifier.WebKit2TabsToLinks -bool true
+      - name: Set up Safari and VoiceOver
+        uses: ./.github/actions/setup-voiceover-ci
+        with:
+          safari-mode: safari-app
       - name: Build and install the ARIA-AT suite
         run: |
           suite_dir="$RUNNER_TEMP/voiceover-aria-at"
