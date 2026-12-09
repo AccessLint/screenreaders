@@ -13,7 +13,7 @@ Keep the Safari automation window in the foreground during SDK-backed tests. The
 
 ## GitHub Actions examples
 
-Run **VoiceOver examples** from the **Actions** tab to try the SDK, Playwright, and Vitest on GitHub-hosted Apple silicon Macs. Each job starts a local companion and opens a Safari fixture page. The Playwright job uploads `playwright-voiceover.mov` under **Artifacts**. [Example workflow](.github/workflows/voiceover-examples.yml)
+Run **VoiceOver examples** from the **Actions** tab to try the SDK, Playwright, and Vitest on GitHub-hosted Apple silicon Macs. Each job starts a local companion. The Playwright job opens the AccessLint demo in Safari and uploads `playwright-voiceover.mov` under **Artifacts**. [AccessLint demo](https://demo.accesslint.com/) · [Example workflow](.github/workflows/voiceover-examples.yml)
 
 ## Development
 
@@ -24,7 +24,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun run test:voiceover
 ```
 
-The test command runs the VoiceOver SDK, [companion engine](packages/voiceover-engine/README.md), and MCP server suites. For tests that drive Safari on a Mac desktop, see the [VoiceOver setup instructions](packages/voiceover/README.md#requirements).
+The test command checks the SDK session lifecycle through the [companion engine](packages/voiceover-engine/README.md), the native runner protocol, and the hosted MCP session workflow. The **VoiceOver tests** workflow also checks packed packages. Run **VoiceOver examples** for live SDK, Playwright, and Vitest checks on a Mac desktop. [VoiceOver setup](packages/voiceover/README.md#requirements)
 
 ### Lint and build
 

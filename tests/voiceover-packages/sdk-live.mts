@@ -10,6 +10,5 @@ await withSafariFixture(async (url) => {
     return { initial, next };
   });
 
-  console.log(speech);
   assert.ok(speech.initial?.trim() || speech.next?.trim(), 'Expected speech from VoiceOver');
 });

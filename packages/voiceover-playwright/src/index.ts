@@ -1,18 +1,33 @@
-import { withVoiceOver, type VoiceOverSession } from '@accesslint/voiceover';
+import {
+  withVoiceOver,
+  type VoiceOverApplicationSession,
+  type VoiceOverSession,
+} from '@accesslint/voiceover';
 import { test as base } from '@playwright/test';
+import { withFixtureURL } from './fixture-url';
+import { withSafariApp } from './safari';
 
 export { expect } from '@playwright/test';
+export { pressTab, type PressTabOptions } from './keyboard';
+export { collectAnnouncements, type CollectAnnouncementsOptions } from './speech';
 
-type VoiceOverFixtures = {
-  voiceover: VoiceOverSession;
+export type VoiceOverTestOptions = {
   voiceoverURL?: string;
+  fixtureMarkup?: string;
+  safariWindowTitle?: string;
+};
+
+type VoiceOverFixtures = VoiceOverTestOptions & {
+  fixtureURL: string | undefined;
+  voiceover: VoiceOverSession;
+  safariApp: VoiceOverApplicationSession;
 };
 
 function targetURL(baseURL: string | undefined, voiceoverURL: string | undefined): URL {
   const target = voiceoverURL ?? baseURL;
 
   if (!target) {
-    throw new Error('Configure Playwright baseURL or provide an absolute voiceoverURL.');
+    throw new Error('Configure Playwright baseURL, fixtureMarkup, or an absolute voiceoverURL.');
   }
 
   const url = baseURL ? new URL(target, baseURL) : new URL(target);
@@ -26,6 +41,18 @@ function targetURL(baseURL: string | undefined, voiceoverURL: string | undefined
 
 export const test = base.extend<VoiceOverFixtures>({
   voiceoverURL: [undefined, { option: true }],
+  fixtureMarkup: [undefined, { option: true }],
+  safariWindowTitle: [undefined, { option: true }],
+
+  fixtureURL: async ({ fixtureMarkup }, use) => {
+    if (fixtureMarkup === undefined) {
+      await use(undefined);
+
+      return;
+    }
+
+    await withFixtureURL(fixtureMarkup, use);
+  },
 
   browser: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright requires an object pattern for fixture dependencies.
@@ -38,7 +65,14 @@ export const test = base.extend<VoiceOverFixtures>({
   ],
 
   voiceover: [
-    async ({ baseURL, voiceoverURL }, use) => withVoiceOver(targetURL(baseURL, voiceoverURL), use),
+    async ({ baseURL, fixtureURL, voiceoverURL }, use) =>
+      withVoiceOver(targetURL(fixtureURL ?? baseURL, voiceoverURL), use),
+    { timeout: 240_000 },
+  ],
+
+  safariApp: [
+    async ({ baseURL, fixtureURL, voiceoverURL, safariWindowTitle }, use) =>
+      withSafariApp(targetURL(fixtureURL ?? baseURL, voiceoverURL), safariWindowTitle, use),
     { timeout: 240_000 },
   ],
 });
