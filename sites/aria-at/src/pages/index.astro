@@ -1,0 +1,154 @@
+---
+import { existsSync, readFileSync } from 'node:fs';
+
+const reportPath = 'playwright-report/';
+const recordingPath = 'voiceover-aria-at.mov';
+const runnerVersionsPath = 'public/runner-versions.txt';
+const hasReport = existsSync(`public/${reportPath}index.html`);
+const hasRecording = existsSync(`public/${recordingPath}`);
+const runnerVersions = existsSync(runnerVersionsPath) ? readFileSync(runnerVersionsPath, 'utf8') : '';
+const versions = [
+  ['macOS', runnerVersions.match(/^ProductVersion:[ \t]+(.+)$/m)?.[1]],
+  ['Safari', runnerVersions.match(/^Safari (.+)$/m)?.[1]],
+  ['VoiceOver', runnerVersions.match(/^VoiceOver (.+)$/m)?.[1]],
+].filter(([, version]) => version);
+const { ARIA_AT_TEST_OUTCOME: outcome, ARIA_AT_COMMIT: commit, ARIA_AT_RUN_URL: runUrl } = process.env;
+const result = outcome === 'success' ? 'Passed' : outcome === 'failure' ? 'Failed' : undefined;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="ARIA-AT test results for Safari with macOS VoiceOver." />
+    <title>VoiceOver ARIA-AT results</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>VoiceOver ARIA-AT results</h1>
+        <p>ARIA and Assistive Technologies tests in Safari with macOS VoiceOver.</p>
+      </header>
+
+      <section aria-labelledby="run-heading">
+        <h2 id="run-heading">Latest published run</h2>
+        {(result || commit || versions.length > 0) && (
+          <dl>
+            {result && <div><dt>Result</dt><dd>{result}</dd></div>}
+            {versions.map(([label, version]) => <div><dt>{label}</dt><dd>{version}</dd></div>)}
+            {commit && <div><dt>Commit</dt><dd><code>{commit.slice(0, 12)}</code></dd></div>}
+          </dl>
+        )}
+        <div class="links">
+          {hasReport ? <a class="primary" href={reportPath}>Open Playwright report</a> : <p>No Playwright report available.</p>}
+          {runUrl && <a href={runUrl}>View GitHub Actions run</a>}
+        </div>
+      </section>
+
+      <section aria-labelledby="recording-heading">
+        <h2 id="recording-heading">Screen recording</h2>
+        {hasRecording ? (
+          <>
+            <video controls preload="none" aria-labelledby="recording-heading">
+              <source src={recordingPath} />
+            </video>
+            <p><a href={recordingPath} download>Download the original recording (.mov)</a></p>
+          </>
+        ) : <p>Recording unavailable for this run.</p>}
+      </section>
+    </main>
+  </body>
+</html>
+
+<style>
+  :global(html) {
+    color-scheme: light dark;
+    font-family: system-ui, sans-serif;
+    line-height: 1.5;
+  }
+
+  :global(body) {
+    margin: 0;
+    background: light-dark(#f5f7f7, #111817);
+    color: light-dark(#182522, #eef5f2);
+  }
+
+  main {
+    max-width: 52rem;
+    margin-inline: auto;
+    padding: clamp(1rem, 4vw, 3rem);
+  }
+
+  header {
+    margin-block-end: 2rem;
+  }
+
+  h1 {
+    font-size: clamp(2rem, 6vw, 3rem);
+    line-height: 1.15;
+  }
+
+  h1, h2 {
+    margin-block: 0 0.5rem;
+  }
+
+  p {
+    margin-block: 0.5rem 0;
+  }
+
+  section {
+    margin-block: 1rem;
+    padding: clamp(1rem, 4vw, 1.5rem);
+    border: 1px solid light-dark(#ccd8d4, #435651);
+    border-radius: 0.75rem;
+    background: light-dark(#fff, #192320);
+  }
+
+  dl, .links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.75rem 1.5rem;
+  }
+
+  dt {
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  dd {
+    margin: 0;
+  }
+
+  a {
+    color: light-dark(#00594d, #a0e8d8);
+    text-underline-offset: 0.15em;
+  }
+
+  a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+
+  .primary {
+    padding: 0.6rem 0.85rem;
+    border-radius: 0.35rem;
+    background: light-dark(#00594d, #a0e8d8);
+    color: light-dark(#fff, #111817);
+    font-weight: 650;
+  }
+
+  .primary:focus-visible {
+    outline-color: light-dark(#00594d, #a0e8d8);
+  }
+
+  video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    margin-block: 0.75rem;
+    border-radius: 0.35rem;
+    background: #000;
+  }
+</style>
