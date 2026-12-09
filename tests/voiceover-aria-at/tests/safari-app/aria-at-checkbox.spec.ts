@@ -4,6 +4,7 @@ import type { VoiceOverApplicationSession } from '@accesslint/voiceover';
 import { expect, test as voiceOverTest } from '@accesslint/voiceover-playwright';
 import type { TestInfo } from '@playwright/test';
 import { type CheckboxPage, withCheckboxPage } from '../../fixtures/aria-at/checkbox-page.js';
+import { withScreenRecording } from '../../fixtures/screen-recording.js';
 
 const title = 'Checkbox Example (Two State)';
 const checkbox = 'Lettuce';
@@ -21,6 +22,7 @@ const startingControl: Record<Position, string> = {
 const test = voiceOverTest.extend<{ checkboxPage: CheckboxPage }>({
   checkboxPage: ({ fixtureMarkup }, use) => withCheckboxPage(fixtureMarkup ?? fixture, use),
   fixtureURL: ({ checkboxPage }, use) => use(checkboxPage.url),
+  safariApp: ({ safariApp }, use, testInfo) => withScreenRecording(testInfo, () => use(safariApp)),
 });
 
 test.use({ safariWindowTitle: title });
@@ -120,6 +122,10 @@ async function perform(
   name: string,
   action: 'tab' | 'shift-tab' | 'vo-activate',
 ) {
+  if (process.env.ARIA_AT_SCREEN_RECORDER) {
+    console.log(`Sending keyboard action ${name}`);
+  }
+
   const receipt = await voiceover.run({
     id: randomUUID(),
     command: { kind: 'act', action, observationMs: 3500 },

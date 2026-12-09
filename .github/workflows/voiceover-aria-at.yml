@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/voiceover-aria-at.yml
+      - .github/scripts/record-screen.swift
       - 'tests/voiceover-aria-at/**'
 
 permissions:
@@ -57,12 +58,15 @@ jobs:
             printf 'Safari %s\n' "$("$plist" -c 'Print CFBundleShortVersionString' /Applications/Safari.app/Contents/Info.plist)"
             printf 'VoiceOver %s\n' "$("$plist" -c 'Print CFBundleShortVersionString' /System/Library/CoreServices/VoiceOver.app/Contents/Info.plist)"
           } > "$ARIA_AT_DIR/runner-versions.txt"
+      - name: Build the ScreenCaptureKit recorder
+        run: |
+          recorder="$RUNNER_TEMP/aria-at-screen-recorder"
+          xcrun swiftc -swift-version 6 -parse-as-library .github/scripts/record-screen.swift -o "$recorder"
+          printf 'ARIA_AT_SCREEN_RECORDER=%s\n' "$recorder" >> "$GITHUB_ENV"
       - name: Run the ARIA-AT suite and record the screen
         working-directory: ${{ env.ARIA_AT_DIR }}
         run: |
-          python3 "$GITHUB_WORKSPACE/.github/scripts/record-screen.py" \
-            "$ARIA_AT_DIR/safari-voiceover.mov" \
-            node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
+          node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
             node_modules/.bin/playwright test
       - name: Upload the ARIA-AT report and screen recording
         if: ${{ !cancelled() }}
@@ -73,4 +77,3 @@ jobs:
             ${{ env.ARIA_AT_DIR }}/playwright-report/
             ${{ env.ARIA_AT_DIR }}/test-results/
             ${{ env.ARIA_AT_DIR }}/runner-versions.txt
-            ${{ env.ARIA_AT_DIR }}/safari-voiceover.mov
