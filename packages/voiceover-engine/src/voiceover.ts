@@ -65,7 +65,19 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
   const launch = prepareXCTest();
   const journal = createDesktopJournal(acquireDesktopLock());
   const runner = createDesktopRunner(launch, journal, interruptForFocusLoss);
-  const desktopActions = createVoiceOverActions(desktopHelpers);
+  const desktopActions = createVoiceOverActions({
+    ...desktopHelpers,
+    async sendKey(window, key, options) {
+      if (key.action !== 'vo-to-keyboard' || process.env.ACCESSLINT_XCTEST_RECOVERY !== '1') {
+        return desktopHelpers.sendKey(window, key, options);
+      }
+
+      const receipt = await executeXCTest('recenter', options?.signal);
+      if (receipt.outcome !== 'completed') {
+        throw new VoiceOverCommandError(receipt);
+      }
+    },
+  });
   const safari = 'url' in target ? createSafariTarget(target.url, journal) : undefined;
 
   const stop = new AbortController();

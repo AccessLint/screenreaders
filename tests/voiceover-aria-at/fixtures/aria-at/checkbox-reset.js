@@ -1,10 +1,9 @@
 window.addEventListener('load', () => {
-  const heading = document.getElementById('id-group-label');
+  const beforeLink = document.getElementById('beforelink');
   const checkboxes = Array.from(document.querySelectorAll('#ex1 [role="checkbox"]'));
   const initialStates = checkboxes.map((checkbox) => checkbox.getAttribute('aria-checked'));
   const [lettuce] = checkboxes;
 
-  heading.tabIndex = -1;
   const updates = new EventSource('/updates');
   let activeId;
 
@@ -19,7 +18,7 @@ window.addEventListener('load', () => {
         );
       }
 
-      heading.focus();
+      beforeLink.focus();
       activeId = id;
     }
 

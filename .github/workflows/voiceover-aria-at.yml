@@ -1,16 +1,9 @@
-name: VoiceOver ARIA-AT
+name: VoiceOver XCTest cursor recovery probe
 
 on:
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/actions/cache-xctest-runner/**'
-      - '.github/actions/setup-voiceover-ci/**'
-      - .github/scripts/cache-xctest-runner.mjs
-      - .github/scripts/with-voiceover-companion.mjs
-      - .github/workflows/voiceover-aria-at.yml
-      - 'tests/voiceover-aria-at/**'
+  push:
+    branches: [codex/aria-at-xctest-recovery-probe]
 
 permissions:
   contents: read
@@ -19,7 +12,16 @@ jobs:
   safari:
     runs-on: xcode-27
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: xctest-1, native: '1' }
+          - { name: xctest-2, native: '1' }
+          - { name: system-events, native: '0' }
+    name: ${{ matrix.name }}
     env:
+      ACCESSLINT_XCTEST_RECOVERY: ${{ matrix.native }}
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       ACCESSLINT_SAFARI_LIVE: '1'
     steps:
@@ -74,31 +76,15 @@ jobs:
         uses: ./.github/actions/cache-xctest-runner
       - name: Run the ARIA-AT suite
         working-directory: ${{ steps.suite.outputs.directory }}
-        env:
-          ACCESSLINT_SCREEN_RECORDING: ${{ runner.temp }}/voiceover-aria-at.mov
         run: |
           node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
-            node_modules/.bin/playwright test
+            node_modules/.bin/playwright test xctest-cursor-recovery --reporter=list,html
       - name: Upload the Playwright report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: voiceover-aria-at
+          name: recovery-${{ matrix.name }}
           path: |
             ${{ runner.temp }}/voiceover-aria-at/playwright-report/
             ${{ runner.temp }}/voiceover-aria-at/test-results/
             ${{ runner.temp }}/voiceover-aria-at/runner-versions.txt
-      - name: Upload the screen recording
-        id: recording
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          path: ${{ runner.temp }}/voiceover-aria-at.mov
-          archive: false
-      - name: Link the recording in the job summary
-        if: ${{ !cancelled() && steps.recording.outputs.artifact-url != '' }}
-        env:
-          RECORDING_URL: ${{ steps.recording.outputs.artifact-url }}
-        run: |
-          printf '### VoiceOver screen recording\n\n[Download the screen recording (.mov)](%s)\n' \
-            "$RECORDING_URL" >> "$GITHUB_STEP_SUMMARY"
