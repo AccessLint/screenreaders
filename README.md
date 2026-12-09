@@ -13,7 +13,7 @@ Keep the Safari automation window in the foreground during SDK-backed tests. The
 
 ## GitHub Actions examples
 
-Run **VoiceOver examples** from the **Actions** tab to try the SDK, Playwright, and Vitest on GitHub-hosted Apple silicon Macs. Each job starts a local companion and opens a Safari fixture page. The Playwright job uploads `playwright-voiceover.mov` under **Artifacts**. [Example workflow](.github/workflows/voiceover-examples.yml)
+Run **VoiceOver examples** from the **Actions** tab to try the SDK, Playwright, and Vitest on GitHub-hosted Apple silicon Macs. Each job starts a local companion. The Playwright job opens the AccessLint demo in Safari and uploads `playwright-voiceover.mov` under **Artifacts**. [AccessLint demo](https://demo.accesslint.com/) · [Example workflow](.github/workflows/voiceover-examples.yml)
 
 ## Development
 
