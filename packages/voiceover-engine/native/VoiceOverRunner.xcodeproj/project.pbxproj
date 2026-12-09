@@ -4,7 +4,7 @@
   objectVersion = 56;
   objects = {
     A00000000000000000000001 = {isa = PBXProject; buildConfigurationList = A00000000000000000000050; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = A00000000000000000000002; productRefGroup = A00000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000011);};
-    A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000021, A00000000000000000000026, A00000000000000000000028, A00000000000000000000030, A00000000000000000000034, A00000000000000000000003); sourceTree = "<group>";};
+    A00000000000000000000002 = {isa = PBXGroup; children = (A00000000000000000000021, A00000000000000000000026, A00000000000000000000028, A00000000000000000000030, A00000000000000000000034, A00000000000000000000036, A00000000000000000000003); sourceTree = "<group>";};
     A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000023); name = Products; sourceTree = "<group>";};
     A00000000000000000000011 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000052; buildPhases = (A00000000000000000000031, A00000000000000000000032); buildRules = (); dependencies = (); name = "AccessLint Test Runner"; productName = "AccessLint Test Runner"; productReference = A00000000000000000000023; productType = "com.apple.product-type.bundle.ui-testing";};
     A00000000000000000000021 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceOverUITests.swift; sourceTree = "<group>";};
@@ -19,7 +19,9 @@
     A00000000000000000000032 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000033); runOnlyForDeploymentPostprocessing = 0;};
     A00000000000000000000034 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceOverCursor.swift; sourceTree = "<group>";};
     A00000000000000000000035 = {isa = PBXBuildFile; fileRef = A00000000000000000000034;};
-    A00000000000000000000031 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000025, A00000000000000000000027, A00000000000000000000029, A00000000000000000000035); runOnlyForDeploymentPostprocessing = 0;};
+    A00000000000000000000036 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceOverAppleEvents.swift; sourceTree = "<group>";};
+    A00000000000000000000037 = {isa = PBXBuildFile; fileRef = A00000000000000000000036;};
+    A00000000000000000000031 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000025, A00000000000000000000027, A00000000000000000000029, A00000000000000000000035, A00000000000000000000037); runOnlyForDeploymentPostprocessing = 0;};
     A00000000000000000000050 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000060); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;};
     A00000000000000000000052 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000062); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;};
     A00000000000000000000060 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 27.0; ALWAYS_SEARCH_USER_PATHS = NO; SWIFT_VERSION = 6.0; CODE_SIGN_IDENTITY = "-"; CODE_SIGN_STYLE = Manual;};};

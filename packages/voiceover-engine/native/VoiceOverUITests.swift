@@ -434,6 +434,7 @@ private final class VoiceOverSession {
             .voiceOverSettled, onCancellation: .keepWaiting)
 
         if launch.wasRequested {
+            // XCTest's automation overlay can take the VoiceOver cursor while Safari stays foreground.
             try target.reactivateSafari(socket: socket)
             try await waitForStartupSpeech(in: target, socket: socket)
         }
