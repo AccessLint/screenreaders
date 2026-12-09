@@ -1,0 +1,9 @@
+{
+  "commit": "7e13515e788f9873fef983185e51d3f7aeca7edd",
+  "reference": "tests/apg/checkbox/reference/2025-10-2_121011",
+  "sha256": {
+    "checkbox.html": "82d88929d738fc3be13e46ea897b7b53c3840c21a4005db0cd65bdfb3cfeef21",
+    "css/checkbox.css": "ee4c2207e3ff6c0f4399dba4012e7ad715e51e8518fa97f1951297dc19bb9d4c",
+    "js/checkbox.js": "cac2ee505252f9c47969c90b455364e1663c84b31edebb6f8c1d1907da034bc5"
+  }
+}

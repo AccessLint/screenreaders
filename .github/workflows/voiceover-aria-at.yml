@@ -47,6 +47,7 @@ jobs:
             --workspace @accesslint/voiceover-playwright \
             --pack-destination "$archives"
           cp -R tests/voiceover-aria-at/. "$suite_dir/"
+          npm --prefix "$suite_dir" run fixtures:prepare
           npm --prefix "$suite_dir" install --ignore-scripts --no-audit --no-fund --no-package-lock "$archives"/*.tgz
           npm --prefix "$suite_dir" run check
       - name: Record runner versions
