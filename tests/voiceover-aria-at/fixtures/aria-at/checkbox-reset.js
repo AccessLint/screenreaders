@@ -1,15 +1,18 @@
 window.addEventListener('load', () => {
-  const heading = document.getElementById('id-group-label');
   const checkboxes = Array.from(document.querySelectorAll('#ex1 [role="checkbox"]'));
   const initialStates = checkboxes.map((checkbox) => checkbox.getAttribute('aria-checked'));
   const [lettuce] = checkboxes;
 
-  heading.tabIndex = -1;
+  const startControls = {
+    before: document.getElementById('beforelink'),
+    after: document.getElementById('afterlink'),
+    lettuce,
+  };
   const updates = new EventSource('/updates');
   let activeId;
 
   updates.addEventListener('message', (event) => {
-    const { id, checked } = JSON.parse(event.data);
+    const { id, checked, start } = JSON.parse(event.data);
 
     if (activeId !== id) {
       for (const [index, checkbox] of checkboxes.entries()) {
@@ -19,7 +22,12 @@ window.addEventListener('load', () => {
         );
       }
 
-      heading.focus();
+      const control = startControls[start];
+      control.focus();
+      if (document.activeElement !== control) {
+        return;
+      }
+
       activeId = id;
     }
 

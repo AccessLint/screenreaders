@@ -2,7 +2,7 @@ import { applicationIdSchema } from '@accesslint/voiceover-protocol';
 import * as z from 'zod';
 
 const sequence = z.int().positive();
-const operation = z.enum(['read', 'forward', 'backward', 'in', 'out', 'scope']);
+const operation = z.enum(['read', 'forward', 'backward', 'in', 'out', 'scope', 'recenter']);
 
 const pidEvent = z.literal('runner-started');
 const ownershipEvent = z.literal('voiceover-owned');
