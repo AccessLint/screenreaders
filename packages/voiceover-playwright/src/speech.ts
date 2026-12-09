@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { VoiceOverCommand, VoiceOverDirection, VoiceOverSession } from '@accesslint/voiceover';
 
 export type CollectAnnouncementsOptions = {
+  /** Maximum cursor moves after reading the current announcement. */
   maxMoves: number;
+  /** Choose a direction after each sample, or return undefined to stop. Defaults to forward. */
   next?: (
     speech: string | null,
   ) => VoiceOverDirection | undefined | Promise<VoiceOverDirection | undefined>;

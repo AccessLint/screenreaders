@@ -26,7 +26,7 @@ bun run test:voiceover
 
 The test command checks the SDK session lifecycle through the [companion engine](packages/voiceover-engine/README.md), the native runner protocol, and the hosted MCP session workflow. The **VoiceOver tests** workflow also checks packed packages. Run **VoiceOver examples** for live SDK, Playwright, and Vitest checks on a Mac desktop. [VoiceOver setup](packages/voiceover/README.md#requirements)
 
-Run **VoiceOver ARIA-AT** for Safari and macOS VoiceOver interoperability cases. [ARIA-AT suite setup](tests/voiceover-aria-at/README.md)
+Run **VoiceOver regressions** for WebKit bug cases and **VoiceOver ARIA-AT** for the assistive technology compatibility cases. [WebKit regressions](tests/voiceover-regressions/README.md) · [ARIA-AT suite](tests/voiceover-aria-at/README.md)
 
 ### Lint and build
 
