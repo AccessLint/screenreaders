@@ -1,0 +1,40 @@
+name: Prepare the packed VoiceOver test suite
+description: Install a test suite against packages built from the checkout
+
+inputs:
+  suite:
+    description: Path to the test suite relative to the checkout
+    required: true
+  directory:
+    description: Destination directory for the installed suite
+    required: true
+  include-vitest:
+    description: Pack the Vitest adapter along with the SDK and Playwright adapter
+    default: 'false'
+
+outputs:
+  directory:
+    description: Directory containing the installed suite
+    value: ${{ steps.install.outputs.directory }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install the packed packages
+      id: install
+      shell: bash
+      env:
+        SUITE: ${{ inputs.suite }}
+        SUITE_DIR: ${{ inputs.directory }}
+        INCLUDE_VITEST: ${{ inputs.include-vitest }}
+      run: |
+        archives="$(mktemp -d "$RUNNER_TEMP/voiceover-packages.XXXXXX")"
+        workspaces=(--workspace @accesslint/voiceover --workspace @accesslint/voiceover-playwright)
+        if [[ "$INCLUDE_VITEST" == 'true' ]]; then
+          workspaces+=(--workspace @accesslint/voiceover-vitest)
+        fi
+        npm pack "${workspaces[@]}" --pack-destination "$archives"
+        mkdir "$SUITE_DIR"
+        cp -R "$GITHUB_WORKSPACE/$SUITE/." "$SUITE_DIR/"
+        npm --prefix "$SUITE_DIR" install --ignore-scripts --no-audit --no-fund --no-package-lock "$archives"/*.tgz
+        printf 'directory=%s\n' "$SUITE_DIR" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,22 @@
+name: Set up Safari and VoiceOver for CI
+description: Prepare a GitHub-hosted macOS desktop for live Safari tests
+inputs:
+  safari-mode:
+    description: Use safari-app for desktop automation or safari-webdriver for WebDriver
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Configure Safari rendering and suppress the VoiceOver welcome dialog
+      shell: bash
+      run: |
+        /usr/bin/defaults write -g WebKit2GPUProcessForDOMRendering -bool true
+        /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
+    - name: Enable Safari WebDriver
+      if: inputs.safari-mode == 'safari-webdriver'
+      shell: bash
+      run: sudo -n /usr/bin/safaridriver --enable
+    - name: Prepare desktop automation and Safari keyboard navigation
+      if: inputs.safari-mode == 'safari-app'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/prepare-desktop.sh"

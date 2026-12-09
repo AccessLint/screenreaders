@@ -1,6 +1,7 @@
 name: VoiceOver examples
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,40 +19,42 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       ACCESSLINT_SAFARI_LIVE: '1'
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
-      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version-file: package.json
-      - name: Enable Safari WebDriver
-        run: sudo -n /usr/bin/safaridriver --enable
-      - name: Suppress the VoiceOver welcome dialog on the runner
-        run: /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
-      - name: Build and install the sample packages
-        run: |
-          bun install --frozen-lockfile --ignore-scripts
-          bun run build:voiceover-engine
-          packages="$RUNNER_TEMP/voiceover-packages"
-          consumer="$RUNNER_TEMP/voiceover-examples"
-          mkdir "$packages" "$consumer"
-          npm pack --workspace @accesslint/voiceover \
-            --workspace @accesslint/voiceover-playwright \
-            --workspace @accesslint/voiceover-vitest \
-            --pack-destination "$packages"
-          cp -R tests/voiceover-packages/. "$consumer/"
-          cd "$consumer"
-          npm install --ignore-scripts --no-audit --no-fund --no-package-lock "$packages"/*.tgz
+      - name: Set up Safari and VoiceOver
+        uses: ./.github/actions/setup-voiceover-ci
+        with:
+          safari-mode: safari-webdriver
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the VoiceOver engine
+        run: bun run build:voiceover-engine
+      - name: Prepare the packed test suite
+        id: suite
+        uses: ./.github/actions/prepare-voiceover-suite
+        with:
+          suite: tests/voiceover-packages
+          directory: ${{ runner.temp }}/voiceover-examples
+          include-vitest: 'true'
+      - name: Prepare the XCTest runner
+        uses: ./.github/actions/cache-xctest-runner
       - name: Run the SDK example
-        if: matrix.example == 'sdk'
-        working-directory: ${{ runner.temp }}/voiceover-examples
+        if: ${{ matrix.example == 'sdk' }}
+        working-directory: ${{ steps.suite.outputs.directory }}
         run: node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" node sdk-live.mts
       - name: Run the Playwright example and record the screen
-        if: matrix.example == 'playwright'
-        working-directory: ${{ runner.temp }}/voiceover-examples
+        if: ${{ matrix.example == 'playwright' }}
+        working-directory: ${{ steps.suite.outputs.directory }}
         env:
           VOICEOVER_TEST_URL: https://demo.accesslint.com/
           VOICEOVER_TEST_HEADING: CI Pipeline Build Times
@@ -60,15 +63,14 @@ jobs:
             "$RUNNER_TEMP/playwright-voiceover.mov" \
             node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
             node_modules/.bin/playwright test playwright/safari-live.spec.ts --workers=1
-      - name: Upload the Playwright screen recording
-        if: ${{ !cancelled() && matrix.example == 'playwright' }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          path: ${{ runner.temp }}/playwright-voiceover.mov
-          archive: false
       - name: Run the Vitest example
-        if: matrix.example == 'vitest'
-        working-directory: ${{ runner.temp }}/voiceover-examples
+        if: ${{ matrix.example == 'vitest' }}
+        working-directory: ${{ steps.suite.outputs.directory }}
         run: |
           node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
             node_modules/.bin/vitest run vitest/safari-live.test.ts --maxWorkers=1
+      - name: Upload the screen recording
+        if: ${{ !cancelled() && matrix.example == 'playwright' }}
+        uses: ./.github/actions/upload-voiceover-recording
+        with:
+          path: ${{ runner.temp }}/playwright-voiceover.mov

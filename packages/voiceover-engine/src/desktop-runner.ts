@@ -31,6 +31,14 @@ import {
 
 const xcodebuild = '/usr/bin/xcodebuild';
 const xcrun = '/usr/bin/xcrun';
+const timeoutOptions = [
+  '-test-timeouts-enabled',
+  'YES',
+  '-default-test-execution-time-allowance',
+  '360',
+  '-maximum-test-execution-time-allowance',
+  '360',
+];
 
 interface XCTestBuild {
   project: string;
@@ -38,7 +46,7 @@ interface XCTestBuild {
   env: NodeJS.ProcessEnv;
 }
 
-export function prepareXCTest(): XCTestRunner {
+export function resolveXCTestBuild(): XCTestBuild {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') {
     throw new Error('VoiceOver Companion requires an Apple silicon Mac.');
   }
@@ -99,11 +107,37 @@ export function prepareXCTest(): XCTestRunner {
     throw new Error('Could not identify the selected Xcode toolchain and macOS SDK.', { cause });
   }
 
-  const build: XCTestBuild = {
+  return {
     project: path.join(native, 'VoiceOverRunner.xcodeproj'),
     derivedData: path.join(cacheDirectory(), 'xcode', key),
     env,
   };
+}
+
+export function xcodeBuildArguments({ project, derivedData }: XCTestBuild): string[] {
+  return [
+    'build-for-testing',
+    '-quiet',
+    '-project',
+    project,
+    '-scheme',
+    scheme,
+    '-configuration',
+    configuration,
+    '-sdk',
+    'macosx',
+    '-destination',
+    destination,
+    '-parallel-testing-enabled',
+    'NO',
+    '-derivedDataPath',
+    derivedData,
+    ...timeoutOptions,
+  ];
+}
+
+export function prepareXCTest(): XCTestRunner {
+  const build = resolveXCTestBuild();
 
   return (run, options) => runXCTest(build, run, options);
 }
@@ -133,39 +167,13 @@ async function runXCTest(
   options: XCTestOptions,
 ) {
   options.signal?.throwIfAborted();
-  const timeoutOptions = [
-    '-test-timeouts-enabled',
-    'YES',
-    '-default-test-execution-time-allowance',
-    '360',
-    '-maximum-test-execution-time-allowance',
-    '360',
-  ];
   const xctestrun = await ensureXCTestProducts(build.derivedData, async () => {
     const [code, exitSignal] = await runXcodeProcess(
       run,
       'xcodebuild-build.log',
       build.env,
       options,
-      [
-        'build-for-testing',
-        '-quiet',
-        '-project',
-        build.project,
-        '-scheme',
-        scheme,
-        '-configuration',
-        configuration,
-        '-sdk',
-        'macosx',
-        '-destination',
-        destination,
-        '-parallel-testing-enabled',
-        'NO',
-        '-derivedDataPath',
-        build.derivedData,
-        ...timeoutOptions,
-      ],
+      xcodeBuildArguments(build),
     );
     if (code !== 0) {
       throw new Error(

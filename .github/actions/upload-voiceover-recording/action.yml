@@ -1,0 +1,25 @@
+name: Upload the VoiceOver screen recording
+description: Upload the movie as a single file and link it from the job summary
+
+inputs:
+  path:
+    description: Path to the screen recording
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Upload the recording
+      id: recording
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        path: ${{ inputs.path }}
+        archive: false
+    - name: Link the recording in the job summary
+      if: ${{ steps.recording.outputs.artifact-url != '' }}
+      shell: bash
+      env:
+        RECORDING_URL: ${{ steps.recording.outputs.artifact-url }}
+      run: |
+        printf '### VoiceOver screen recording\n\n[Download the screen recording (.mov)](%s)\n' \
+          "$RECORDING_URL" >> "$GITHUB_STEP_SUMMARY"
