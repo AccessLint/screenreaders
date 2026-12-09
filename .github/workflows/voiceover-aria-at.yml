@@ -58,6 +58,9 @@ jobs:
       - name: Type-check the test suite
         working-directory: ${{ steps.suite.outputs.directory }}
         run: npm run check
+      - name: Prepare the W3C fixtures
+        working-directory: ${{ steps.suite.outputs.directory }}
+        run: npm run fixtures:prepare
       - name: Record runner versions
         working-directory: ${{ steps.suite.outputs.directory }}
         run: |
