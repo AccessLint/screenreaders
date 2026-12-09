@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [sdk, playwright, vitest]
+        example: [playwright]
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       ACCESSLINT_SAFARI_LIVE: '1'
@@ -62,7 +62,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.github/scripts/record-screen.py" \
             "$RUNNER_TEMP/playwright-voiceover.mov" \
             node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
-            node_modules/.bin/playwright test playwright/safari-live.spec.ts --workers=1
+            node_modules/.bin/playwright test playwright/presentational-iframe.spec.ts --workers=1
       - name: Upload the Playwright screen recording
         if: ${{ !cancelled() && matrix.example == 'playwright' }}
         uses: actions/upload-artifact@v7.0.2

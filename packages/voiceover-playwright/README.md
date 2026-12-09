@@ -65,3 +65,11 @@ From the packed test consumer on a graphical Mac with Safari automation enabled 
 ```sh
 ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/safari-live.spec.ts --workers=1
 ```
+
+## Reproduce a WebKit VoiceOver navigation bug
+
+The nested iframe test exercises [WebKit bug 327457](https://bugs.webkit.org/show_bug.cgi?id=327457). It checks that VoiceOver can reach equivalent buttons through both ordinary and presentational outer frames. Affected Safari builds skip the button inside the presentational frame.
+
+```sh
+ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/presentational-iframe.spec.ts --workers=1
+```
