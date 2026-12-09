@@ -8,7 +8,6 @@ on:
       - '.github/actions/cache-xctest-runner/**'
       - '.github/actions/setup-voiceover-ci/**'
       - .github/scripts/cache-xctest-runner.mjs
-      - .github/scripts/record-screen.py
       - .github/scripts/with-voiceover-companion.mjs
       - .github/workflows/voiceover-aria-at.yml
       - 'tests/voiceover-aria-at/**'
@@ -70,12 +69,12 @@ jobs:
           } > runner-versions.txt
       - name: Prepare the XCTest runner
         uses: ./.github/actions/cache-xctest-runner
-      - name: Run the ARIA-AT suite and record the screen
+      - name: Run the ARIA-AT suite
         working-directory: ${{ steps.suite.outputs.directory }}
+        env:
+          ACCESSLINT_SCREEN_RECORDING: ${{ runner.temp }}/voiceover-aria-at.mov
         run: |
-          python3 "$GITHUB_WORKSPACE/.github/scripts/record-screen.py" \
-            "$RUNNER_TEMP/voiceover-aria-at.mov" \
-            node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
+          node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
             node_modules/.bin/playwright test
       - name: Upload the Playwright report
         if: ${{ !cancelled() }}
