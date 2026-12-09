@@ -6,6 +6,7 @@
     "check": "tsc --project tsconfig.json",
     "fixtures:prepare": "node fixtures/aria-at/prepare-fixtures.mjs",
     "list": "playwright test --list",
+    "pretest": "npm run fixtures:prepare",
     "test": "playwright test"
   },
   "devDependencies": {
