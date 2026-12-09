@@ -1,0 +1,8 @@
+Checkbox Example (Two State)
+Copyright © 2025 W3C®.
+
+The HTML, JavaScript, and CSS come from the ARIA-AT two-state checkbox reference at commit 7e13515e788f9873fef983185e51d3f7aeca7edd. The test server omits the APG site assets and W3C site stylesheet from its response for offline use. The local reset script restores the existing controls and focuses the heading between cases.
+
+https://github.com/w3c-cg/aria-at/tree/7e13515e788f9873fef983185e51d3f7aeca7edd/tests/apg/checkbox/reference/2025-10-2_121011
+https://www.w3.org/copyright/document-license-2023/
+https://www.w3.org/Consortium/Legal/2015/copyright-software-and-document

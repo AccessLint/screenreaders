@@ -1,20 +1,14 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { errorMessage } from '@accesslint/voiceover-protocol';
 
-import {
-  cacheDirectory,
-  createDesktopJournal,
-  hasErrorCode,
-  type DesktopLease,
-} from './desktop-lock';
+import { cacheDirectory, hasErrorCode, type createDesktopJournal } from './desktop-lock';
 import {
   bootstrapVersion,
-  type RunnerEvent,
-  type RunnerFocusLoss,
   type RunnerMessage,
+  type RunnerOperation,
   type RunnerRequest,
   type RunnerTarget,
   type XCTestBootstrap,
@@ -31,6 +25,7 @@ import {
 
 const xcodebuild = '/usr/bin/xcodebuild';
 const xcrun = '/usr/bin/xcrun';
+const commandMs = 20_000;
 const timeoutOptions = [
   '-test-timeouts-enabled',
   'YES',
@@ -156,16 +151,17 @@ interface XCTestOptions {
   target: RunnerTarget;
 }
 
-export type XCTestRunner = (
-  run: ReturnType<typeof createDesktopRun>,
-  options: XCTestOptions,
-) => Promise<void>;
+type DesktopJournal = ReturnType<typeof createDesktopJournal>;
 
-async function runXCTest(
-  build: XCTestBuild,
-  run: ReturnType<typeof createDesktopRun>,
-  options: XCTestOptions,
-) {
+interface XCTestRun extends Pick<DesktopJournal, 'file' | 'recordXCTest'> {
+  connect(send: (message: RunnerRequest) => void): void;
+  receive(message: RunnerMessage): void;
+  fail(error: Error): void;
+}
+
+type XCTestRunner = (run: XCTestRun, options: XCTestOptions) => Promise<void>;
+
+async function runXCTest(build: XCTestBuild, run: XCTestRun, options: XCTestOptions) {
   options.signal?.throwIfAborted();
   const xctestrun = await ensureXCTestProducts(build.derivedData, async () => {
     const [code, exitSignal] = await runXcodeProcess(
@@ -183,7 +179,17 @@ async function runXCTest(
   });
 
   options.signal?.throwIfAborted();
-  const transport = await listenForRunner({ connected: run.connect, receive: run.receive });
+  let enableFailed = false;
+  const transport = await listenForRunner({
+    connected: run.connect,
+    failed: run.fail,
+    receive(message) {
+      if (message.kind === 'event' && message.event === 'enable-failed') {
+        enableFailed = true;
+      }
+      run.receive(message);
+    },
+  });
   const bootstrapPath = run.file('session.json');
 
   try {
@@ -222,7 +228,7 @@ async function runXCTest(
     }
 
     if (code !== 0) {
-      if (run.hasEvent('enable-failed')) {
+      if (enableFailed) {
         throw new Error(
           'LaunchServices could not start macOS VoiceOver in this graphical session.',
         );
@@ -236,7 +242,7 @@ async function runXCTest(
 }
 
 async function runXcodeProcess(
-  run: ReturnType<typeof createDesktopRun>,
+  run: Pick<XCTestRun, 'file' | 'recordXCTest'>,
   logName: string,
   env: NodeJS.ProcessEnv,
   { signal, sessionDeadline }: XCTestOptions,
@@ -324,43 +330,143 @@ async function runXcodeProcess(
   }
 }
 
-export function createDesktopRun(
-  lease: DesktopLease,
-  onFocusLost?: (event: RunnerFocusLoss) => void,
+type ReadinessEvent = 'target-matched' | 'ready';
+
+interface PendingCommand {
+  sequence: number;
+  focusDispatch?: XCTestReply['dispatch'];
+  resolve(reply: XCTestReply): void;
+  reject(cause: unknown): void;
+}
+
+export class XCTestCommandError extends Error {
+  constructor(
+    cause: unknown,
+    readonly dispatch: XCTestReply['dispatch'],
+  ) {
+    super(errorMessage(cause), { cause });
+  }
+}
+
+export function createDesktopRunner(
+  launch: XCTestRunner,
+  journal: DesktopJournal,
+  onFocusLost: () => void,
 ) {
-  const { recordEvent, ...journal } = createDesktopJournal(lease);
-  const events = new Set<RunnerEvent>();
-  let reply: XCTestReply | undefined;
+  const ready = new Set<ReadinessEvent>();
+  const events = new EventEmitter();
+  const disconnected = new AbortController();
+  let nextSequence = 1;
+  let pending: PendingCommand | undefined;
   let sender: ((message: RunnerRequest) => void) | undefined;
 
   function receive(message: RunnerMessage) {
-    switch (message.kind) {
-      case 'event':
-        recordEvent(message);
-        events.add(message.event);
-        if (message.event === 'focus-lost') {
-          onFocusLost?.(message);
-        }
-        break;
-      case 'reply':
-        reply = message.reply;
-        break;
+    if (message.kind === 'reply') {
+      if (pending && message.reply.sequence === pending.sequence) {
+        pending.resolve(message.reply);
+      } else if (message.reply.sequence >= nextSequence) {
+        throw new Error('XCTest returned an out-of-order VoiceOver reply.');
+      }
+
+      return;
+    }
+
+    journal.recordEvent(message);
+    if (message.event === 'target-matched' || message.event === 'ready') {
+      ready.add(message.event);
+      events.emit(message.event);
+    } else if (message.event === 'focus-lost') {
+      if (pending && message.command?.sequence === pending.sequence) {
+        pending.focusDispatch = message.command.dispatch;
+      }
+      onFocusLost();
+    }
+  }
+
+  function send(message: RunnerRequest) {
+    if (!sender) {
+      throw new Error('The XCTest runner did not connect.');
+    }
+    sender(message);
+  }
+
+  async function waitFor(event: ReadinessEvent, signal: AbortSignal) {
+    const waiting = AbortSignal.any([signal, disconnected.signal]);
+    waiting.throwIfAborted();
+    if (ready.has(event)) {
+      return;
+    }
+
+    try {
+      await once(events, event, { signal: waiting });
+    } catch (error) {
+      waiting.throwIfAborted();
+      throw error;
+    }
+  }
+
+  async function request(operation: RunnerOperation, signal: AbortSignal): Promise<XCTestReply> {
+    const timeout = AbortSignal.timeout(commandMs);
+    const waiting = AbortSignal.any([signal, disconnected.signal, timeout]);
+    let dispatch: XCTestReply['dispatch'] = 'not-sent';
+    let command: PendingCommand | undefined;
+    const abort = () => {
+      const reason =
+        waiting.reason === timeout.reason
+          ? new Error('Timed out waiting for the VoiceOver command.')
+          : waiting.reason;
+      command?.reject(reason);
+    };
+
+    try {
+      waiting.throwIfAborted();
+      if (pending) {
+        throw new Error('An XCTest command is already in progress.');
+      }
+      const sequence = nextSequence++;
+
+      return await new Promise<XCTestReply>((resolve, reject) => {
+        command = { sequence, resolve, reject };
+        pending = command;
+        waiting.addEventListener('abort', abort, { once: true });
+        send({ kind: 'command', sequence, operation });
+        dispatch = 'unknown';
+      });
+    } catch (error) {
+      throw new XCTestCommandError(error, command?.focusDispatch ?? dispatch);
+    } finally {
+      waiting.removeEventListener('abort', abort);
+      if (command) {
+        pending = undefined;
+      }
     }
   }
 
   return {
-    ...journal,
-    receive,
-    hasEvent: (event: RunnerEvent) => events.has(event),
-    latestReply: () => reply,
-    connect(send: (message: RunnerRequest) => void) {
-      sender = send;
-    },
-    send(message: RunnerRequest) {
-      if (!sender) {
-        throw new Error('The XCTest runner did not connect.');
+    async start(options: XCTestOptions) {
+      try {
+        await launch(
+          {
+            file: journal.file,
+            recordXCTest: journal.recordXCTest,
+            connect(send) {
+              sender = send;
+            },
+            receive,
+            fail: (error) => disconnected.abort(error),
+          },
+          options,
+        );
+      } catch (error) {
+        disconnected.abort(error);
+        throw error;
+      } finally {
+        disconnected.abort(new Error('XCTest ended the session.'));
       }
-      sender(message);
     },
+    waitForTargetMatch: (signal: AbortSignal) => waitFor('target-matched', signal),
+    confirmTarget: () => send({ kind: 'ack', event: 'target-matched' }),
+    waitUntilReady: (signal: AbortSignal) => waitFor('ready', signal),
+    request,
   };
 }
