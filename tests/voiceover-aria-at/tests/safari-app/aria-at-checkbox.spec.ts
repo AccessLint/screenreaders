@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import type { VoiceOverApplicationSession } from '@accesslint/voiceover';
 import { expect, test as voiceOverTest } from '@accesslint/voiceover-playwright';
 import type { TestInfo } from '@playwright/test';
@@ -7,10 +6,6 @@ import { type CheckboxPage, withCheckboxPage } from '../../fixtures/aria-at/chec
 
 const title = 'Checkbox Example (Two State)';
 const checkbox = 'Lettuce';
-const fixture = readFileSync(
-  new URL('../../fixtures/aria-at/checkbox.html', import.meta.url),
-  'utf8',
-);
 type Position = 'before' | 'after' | 'lettuce';
 const startingControl: Record<Position, string> = {
   before: 'Navigate forwards from here',
@@ -19,7 +14,7 @@ const startingControl: Record<Position, string> = {
 };
 
 const test = voiceOverTest.extend<{ checkboxPage: CheckboxPage }>({
-  checkboxPage: ({ fixtureMarkup }, use) => withCheckboxPage(fixtureMarkup ?? fixture, use),
+  checkboxPage: ({ fixtureMarkup }, use) => withCheckboxPage(fixtureMarkup, use),
   fixtureURL: ({ checkboxPage }, use) => use(checkboxPage.url),
 });
 
