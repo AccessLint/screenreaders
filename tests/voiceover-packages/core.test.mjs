@@ -1,4 +1,4 @@
-import { openVoiceOver, withVoiceOver } from '@accesslint/voiceover';
+import { openVoiceOver, voiceOverActions, withVoiceOver } from '@accesslint/voiceover';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
@@ -11,4 +11,27 @@ test('the packed SDK loads its session APIs from ESM and CommonJS', () => {
   assert.equal(typeof withVoiceOver, 'function');
   assert.equal(sdk.openVoiceOver, openVoiceOver);
   assert.equal(sdk.withVoiceOver, withVoiceOver);
+});
+
+test('the packed SDK exports the labelled actions from ESM and CommonJS', () => {
+  const sdk = require('@accesslint/voiceover');
+  assert.equal(sdk.voiceOverActions, voiceOverActions);
+  assert.deepEqual(voiceOverActions, {
+    Tab: 'tab',
+    'Shift+Tab': 'shift-tab',
+    'Left Arrow': 'left',
+    'Right Arrow': 'right',
+    'Up Arrow': 'up',
+    'Down Arrow': 'down',
+    Return: 'return',
+    Escape: 'escape',
+    'VO+Space': 'vo-activate',
+    'VO+Left Arrow': 'vo-previous',
+    'VO+Right Arrow': 'vo-next',
+    'VO+Shift+Down Arrow': 'vo-interact',
+    'VO+Shift+Up Arrow': 'vo-stop-interacting',
+    'VO+Shift+F4': 'vo-to-keyboard',
+    'VO+U': 'vo-rotor',
+    'Type test text': 'type-test-text',
+  });
 });

@@ -7,7 +7,12 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const recorderTimeout = 15_000;
 
-export async function withScreenRecording(movie: string, use: () => Promise<void>) {
+export default async function setupScreenRecording() {
+  const movie = process.env.ACCESSLINT_SCREEN_RECORDING;
+  if (!movie || process.env.ACCESSLINT_SAFARI_LIVE !== '1') {
+    return;
+  }
+
   await rm(movie, { force: true });
   const recording = run('/bin/bash', [
     '-c',
@@ -26,18 +31,19 @@ export async function withScreenRecording(movie: string, use: () => Promise<void
   );
   child.stdin?.on('error', () => child.kill('SIGKILL'));
 
-  if (!child.stdout || !(await waitForRecording(child.stdout))) {
+  try {
+    if (!child.stdout || !(await waitForRecording(child.stdout))) {
+      throw new Error('The screen recorder did not report readiness.');
+    }
+  } catch (error) {
     child.kill('SIGKILL');
     child.stdin?.end();
-    const error = await finished;
+    const failure = await finished;
     await rm(movie, { force: true });
-    throw new Error('macOS did not start the screen recording.', { cause: error });
+    throw new Error('macOS did not start the screen recording.', { cause: failure ?? error });
   }
 
-  let recordingFailure: Error | undefined;
-  try {
-    await use();
-  } finally {
+  return async () => {
     const stopTimer = setTimeout(() => child.kill('SIGKILL'), recorderTimeout);
     child.stdin?.end('\n');
     const error = await finished;
@@ -45,15 +51,11 @@ export async function withScreenRecording(movie: string, use: () => Promise<void
 
     if (error || !(await stat(movie).catch(() => undefined))?.size) {
       await rm(movie, { force: true });
-      recordingFailure = new Error('macOS did not save the Playwright screen recording.', {
+      throw new Error('macOS did not save the Playwright screen recording.', {
         cause: error,
       });
     }
-  }
-
-  if (recordingFailure) {
-    throw recordingFailure;
-  }
+  };
 }
 
 async function waitForRecording(output: Readable) {

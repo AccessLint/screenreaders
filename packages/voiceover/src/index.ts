@@ -15,4 +15,5 @@ export {
   type VoiceOverTarget,
   type VoiceOverWindow,
 } from '../../voiceover-protocol/src/session';
+export { type VoiceOverActionLabel, voiceOverActions } from './actions';
 export { openVoiceOver, withVoiceOver } from './voiceover';
