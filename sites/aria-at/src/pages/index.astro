@@ -14,6 +14,7 @@ const versions = [
   ['VoiceOver', runnerVersions.match(/^VoiceOver (.+)$/m)?.[1]],
 ].filter(([, version]) => version);
 const { ARIA_AT_TEST_OUTCOME: outcome, ARIA_AT_COMMIT: commit, ARIA_AT_RUN_URL: runUrl } = process.env;
+const recordingUrl = commit ? `${recordingPath}?v=${commit}` : recordingPath;
 const result = outcome === 'success' ? 'Passed' : outcome === 'failure' ? 'Failed' : undefined;
 ---
 
@@ -77,10 +78,10 @@ const result = outcome === 'success' ? 'Passed' : outcome === 'failure' ? 'Faile
             <>
               <div class="ratio ratio-16x9 mb-3">
                 <video class="rounded bg-black" controls preload="none" aria-labelledby="recording-heading">
-                  <source src={recordingPath} />
+                  <source src={recordingUrl} />
                 </video>
               </div>
-              <a href={recordingPath} download>Download the original recording (.mov)</a>
+              <a href={recordingUrl} download>Download the original recording (.mov)</a>
             </>
           ) : <p class="mb-0">Recording unavailable for this run.</p>}
         </div>
