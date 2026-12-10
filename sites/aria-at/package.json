@@ -1,0 +1,16 @@
+{
+  "name": "@accesslint/aria-at-results-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "devDependencies": {
+    "astro": "7.4.14"
+  },
+  "dependencies": {
+    "bootstrap": "5.3.9"
+  }
+}
