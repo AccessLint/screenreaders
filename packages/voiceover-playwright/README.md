@@ -2,6 +2,8 @@
 
 Use the `voiceover` fixture from `@accesslint/voiceover-playwright` to move the VoiceOver cursor and assert what it says. Import `test` and `expect` from the adapter in VoiceOver test files.
 
+The `voiceover`, `safariApp`, and `safariAppContext` fixtures attach the JSON receipt from each `session.run()` call to the Playwright report. The attachment name includes the command or action and its ID.
+
 ## Set up a VoiceOver project
 
 Use a logged-in Mac desktop, enable Safari WebDriver, and run the VoiceOver project with one worker. Keep the Safari automation window in the foreground. The runner stops the session and starts cleanup if that window loses focus, even between commands. [Safari setup and system requirements](../voiceover/README.md#requirements)
@@ -102,6 +104,8 @@ test('attaches to the checkout window', async ({ safariApp }) => {
 });
 ```
 
+Use `await safariAppContext(async (session) => { ... })` to open and close Safari around a single attempt. Await each callback before starting another session in the same test.
+
 Use `pressTab` to send one real keypress and check that both cursors report new, matching text. Give each control a distinct label. Set `target` to match that label when the keyboard and VoiceOver cursor descriptions include different context. The action receipt includes the initial and final cursor readings and the speech samples. Enable VoiceOver cursor tracking on the test Mac. [Apple’s cursor tracking guide](https://support.apple.com/guide/voiceover/vo15534/mac)
 
 ```ts
@@ -124,4 +128,4 @@ ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/safari-live.spec.ts --wo
 
 ## Run the WebKit VoiceOver regressions
 
-The repository’s WebKit regression package covers iframe navigation and accessible-name announcements. The ARIA-AT suite runs the two-state checkbox interoperability cases. [WebKit regressions](../../tests/voiceover-regressions/README.md) · [ARIA-AT workflow](../../.github/workflows/voiceover-aria-at.yml)
+The repository’s WebKit regression package covers iframe navigation and accessible-name announcements. The ARIA-AT suite runs the two-state checkbox interoperability cases. [WebKit regressions](../../tests/voiceover-regressions/README.md) · [ARIA-AT suite](../../tests/voiceover-aria-at/README.md)

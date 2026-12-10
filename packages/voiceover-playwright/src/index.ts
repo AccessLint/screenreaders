@@ -5,6 +5,7 @@ import {
 } from '@accesslint/voiceover';
 import { test as base } from '@playwright/test';
 import { withFixtureURL } from './fixture-url';
+import { withReceiptAttachments } from './receipt-attachments';
 import { withSafariApp } from './safari';
 
 export { expect } from '@playwright/test';
@@ -21,6 +22,9 @@ type VoiceOverFixtures = VoiceOverTestOptions & {
   fixtureURL: string | undefined;
   voiceover: VoiceOverSession;
   safariApp: VoiceOverApplicationSession;
+  safariAppContext: (
+    body: (session: VoiceOverApplicationSession) => Promise<void>,
+  ) => Promise<void>;
 };
 
 function targetURL(baseURL: string | undefined, voiceoverURL: string | undefined): URL {
@@ -65,14 +69,40 @@ export const test = base.extend<VoiceOverFixtures>({
   ],
 
   voiceover: [
-    async ({ baseURL, fixtureURL, voiceoverURL }, use) =>
-      withVoiceOver(targetURL(fixtureURL ?? baseURL, voiceoverURL), use),
+    async ({ baseURL, fixtureURL, voiceoverURL }, use, testInfo) =>
+      withVoiceOver(targetURL(fixtureURL ?? baseURL, voiceoverURL), (session) =>
+        use(withReceiptAttachments(session, testInfo)),
+      ),
     { timeout: 240_000 },
   ],
 
-  safariApp: [
-    async ({ baseURL, fixtureURL, voiceoverURL, safariWindowTitle }, use) =>
-      withSafariApp(targetURL(fixtureURL ?? baseURL, voiceoverURL), safariWindowTitle, use),
+  safariAppContext: [
+    async ({ baseURL, fixtureURL, voiceoverURL, safariWindowTitle }, use, testInfo) => {
+      const url = targetURL(fixtureURL ?? baseURL, voiceoverURL);
+      let active: Promise<void> | undefined;
+
+      try {
+        await use(async (body) => {
+          if (active) {
+            throw new Error('Finish the current Safari session before opening another.');
+          }
+
+          active = withSafariApp(url, safariWindowTitle, (session) =>
+            body(withReceiptAttachments(session, testInfo)),
+          );
+
+          try {
+            await active;
+          } finally {
+            active = undefined;
+          }
+        });
+      } finally {
+        await active?.catch(() => undefined);
+      }
+    },
     { timeout: 240_000 },
   ],
+
+  safariApp: [({ safariAppContext }, use) => safariAppContext(use), { timeout: 240_000 }],
 });

@@ -104,6 +104,8 @@ Commands in a session run one at a time, in the order the companion receives the
 
 ### Guarded actions and observations
 
+The SDK exports `voiceOverActions`, a map from labels to every supported `act` action. Use `session.run({ id, command: { kind: 'act', action: voiceOverActions['VO+Space'] } })` to activate the item under the VoiceOver cursor. For `voiceOverActions['Type test text']`, include a `text` field containing printable ASCII in the command.
+
 Use `session.run({ id, command: { kind: 'act', action: 'vo-rotor' } })` to open the rotor. Send rotor navigation or selection as separate actions, such as `right`, `down`, `return`, or `escape`. Use `session.run({ id, command: { kind: 'observe' } })` to sample the last spoken phrase, VoiceOver cursor text, and keyboard cursor text. Actions can return a baseline and subsequent samples. Observations describe what VoiceOver last spoke and what the cursors point to at the time of sampling.
 
 The companion verifies the original window before and after each command and holds the session's command guard while input and sampling are in flight. These commands use Accessibility and Automation permissions for the companion process. Enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility. Safari can intercept keyboard input in WebDriver automation windows. For a test that needs keyboard input delivered to Safari, attach to a regular foreground window with `{ applicationId: 'com.apple.Safari' }`.

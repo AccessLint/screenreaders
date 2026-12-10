@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 // Run the packed adapter under Playwright with the SDK session stubbed.
 const spec = `
 const { appendFileSync } = require('node:fs');
+const { dirname, join } = require('node:path');
 const sdkPath = require.resolve('@accesslint/voiceover');
 const sdk = require(sdkPath);
 
@@ -30,6 +31,20 @@ require.cache[sdkPath].exports = {
         async move() {
           return headings[++position];
         },
+        async run({ command }, { signal } = {}) {
+          if (signal?.aborted) {
+            return { outcome: 'interrupted', dispatch: 'not-sent', reason: signal.reason };
+          }
+          if (command.kind === 'observe') {
+            return { outcome: 'pending', dispatch: 'unknown' };
+          }
+          return {
+            outcome: 'completed',
+            dispatch: 'sent',
+            source: 'current-speech',
+            speech: headings[position],
+          };
+        },
       });
     } finally {
       appendFileSync(log, 'close\\n');
@@ -37,20 +52,79 @@ require.cache[sdkPath].exports = {
   },
 };
 
+const safariPath = join(dirname(require.resolve('@accesslint/voiceover-playwright')), 'safari.js');
+require(safariPath).withSafariApp = async (target, windowTitle, use) => {
+  const log = process.env.VOICEOVER_FIXTURE_LOG;
+  appendFileSync(log, 'app open\\n');
+  try {
+    await use({
+      applicationId: 'com.apple.Safari',
+      async run() {
+        return { outcome: 'blocked', dispatch: 'not-sent', reason: 'Input unavailable' };
+      },
+    });
+  } finally {
+    appendFileSync(log, 'app close\\n');
+  }
+};
+
 const { expect, test } = require('@accesslint/voiceover-playwright');
 const html = '<h1>First heading</h1><h2>Second heading</h2>';
 test.use({ fixtureMarkup: html });
 
-test('serves a fixture and reads headings through one Safari session', async ({ voiceover, fixtureURL }) => {
+function attachments(testInfo) {
+  return testInfo.attachments.map(({ name, body, contentType }) => ({
+    name,
+    receipt: JSON.parse(body.toString()),
+    contentType,
+  }));
+}
+
+test('serves a fixture and reads headings through one Safari session', async ({ voiceover, fixtureURL }, testInfo) => {
   expect(voiceover.url).toBe(new URL(fixtureURL).href);
   const response = await fetch(voiceover.url);
   expect(await response.text()).toBe(html);
   expect(await voiceover.currentSpeech()).toBe('First heading');
   expect(await voiceover.move('forward')).toBe('Second heading');
+
+  const read = await voiceover.run({ id: 'heading', command: { kind: 'read' } });
+  const pending = await voiceover.run({ id: 'observation', command: { kind: 'observe' } });
+  const interrupted = await voiceover.run(
+    { id: 'cancelled', command: { kind: 'read' } },
+    { signal: AbortSignal.abort('Cancelled by the test') },
+  );
+
+  expect(read).toMatchObject({ outcome: 'completed', speech: 'Second heading' });
+  expect(pending).toMatchObject({ outcome: 'pending' });
+  expect(interrupted).toMatchObject({ outcome: 'interrupted', reason: 'Cancelled by the test' });
+  expect(attachments(testInfo)).toEqual([
+    { name: 'VoiceOver read (heading)', receipt: read, contentType: 'application/json' },
+    { name: 'VoiceOver observe (observation)', receipt: pending, contentType: 'application/json' },
+    { name: 'VoiceOver read (cancelled)', receipt: interrupted, contentType: 'application/json' },
+  ]);
+});
+
+test('attaches a receipt for a blocked Safari app command', async ({ safariApp }, testInfo) => {
+  expect(safariApp.applicationId).toBe('com.apple.Safari');
+  const blocked = await safariApp.run({ id: 'activation', command: { kind: 'act', action: 'vo-activate' } });
+
+  expect(blocked).toMatchObject({ outcome: 'blocked' });
+  expect(attachments(testInfo)).toEqual([
+    { name: 'VoiceOver vo-activate (activation)', receipt: blocked, contentType: 'application/json' },
+  ]);
+});
+
+test('opens a fresh Safari app session after a context throws', async ({ safariAppContext }) => {
+  const firstAttempt = new Error('Interrupted');
+
+  await expect(safariAppContext(async () => { throw firstAttempt; })).rejects.toBe(firstAttempt);
+  await safariAppContext(async (session) => {
+    expect(session.applicationId).toBe('com.apple.Safari');
+  });
 });
 `;
 
-test('the packed Playwright fixture opens and closes one Safari session', (t) => {
+test('the packed Playwright fixtures close each Safari session', (t) => {
   const directory = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '.playwright-session-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const log = join(directory, 'voiceover.events');
@@ -76,5 +150,5 @@ test('the packed Playwright fixture opens and closes one Safari session', (t) =>
 
   assert.ifError(child.error);
   assert.equal(child.status, 0, child.stdout + child.stderr);
-  assert.equal(readFileSync(log, 'utf8'), 'open\nclose\n');
+  assert.equal(readFileSync(log, 'utf8'), 'open\nclose\n' + 'app open\napp close\n'.repeat(3));
 });
