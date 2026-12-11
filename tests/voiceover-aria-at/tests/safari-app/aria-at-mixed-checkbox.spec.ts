@@ -32,3 +32,16 @@ test('operateMixedCheckbox — VO+Space announces each state in the cycle', asyn
     await press('VO+Space', announcesCheckboxStateChange(checkbox, 'mixed'));
   });
 });
+
+test('repeats the mixed checkbox cycle in one Safari session', async ({ safari }) => {
+  await safari.context(async ({ tabTo, press }) => {
+    for (const cycle of [1, 2]) {
+      await test.step(`Mixed checkbox cycle ${cycle}`, async () => {
+        await tabTo(checkbox);
+        await press('VO+Space', announcesCheckboxStateChange(checkbox, 'checked'));
+        await press('VO+Space', announcesCheckboxStateChange(checkbox, 'not checked'));
+        await press('VO+Space', announcesCheckboxStateChange(checkbox, 'mixed'));
+      });
+    }
+  });
+});

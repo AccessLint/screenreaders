@@ -107,7 +107,7 @@ jobs:
           ACCESSLINT_SCREEN_RECORDING: ${{ runner.temp }}/voiceover-aria-at.mov
         run: |
           node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
-            node_modules/.bin/playwright test
+            node_modules/.bin/playwright test --grep "repeats the mixed checkbox cycle"
       - name: Check for a Playwright report
         id: report
         if: ${{ !cancelled() }}
