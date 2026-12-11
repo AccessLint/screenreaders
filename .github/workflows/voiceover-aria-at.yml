@@ -42,11 +42,10 @@ jobs:
   safari:
     runs-on: xcode-27
     timeout-minutes: 15
-    outputs:
-      report-ready: ${{ steps.report.outputs.ready }}
-      report-id: ${{ steps.report-upload.outputs.artifact-id }}
-      test-outcome: ${{ steps.tests.outcome }}
-      recording-id: ${{ steps.recording.outputs.artifact-id }}
+    strategy:
+      fail-fast: false
+      matrix:
+        plan: [checkbox, disclosure-faq, mixed-checkbox, switch]
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       ACCESSLINT_SAFARI_LIVE: '1'
@@ -104,115 +103,49 @@ jobs:
         id: tests
         working-directory: ${{ steps.suite.outputs.directory }}
         env:
-          ACCESSLINT_SCREEN_RECORDING: ${{ runner.temp }}/voiceover-aria-at.mov
+          ACCESSLINT_SCREEN_RECORDING: ${{ runner.temp }}/voiceover-aria-at-${{ matrix.plan }}.mov
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: report-${{ matrix.plan }}.zip
+          ARIA_AT_PLAN: ${{ matrix.plan }}
         run: |
-          node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
-            node_modules/.bin/playwright test
-      - name: Check for a Playwright report
-        id: report
-        if: ${{ !cancelled() }}
-        run: |
-          if [[ -s "$RUNNER_TEMP/voiceover-aria-at/playwright-report/index.html" ]]; then
-            printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+          tests=("tests/safari-app/aria-at-${ARIA_AT_PLAN}.spec.ts")
+          if [[ "$ARIA_AT_PLAN" == checkbox ]]; then
+            tests+=(tests/unit)
           fi
-      - name: Upload the Playwright report
-        id: report-upload
+          node "$GITHUB_WORKSPACE/.github/scripts/with-voiceover-companion.mjs" \
+            node_modules/.bin/playwright test --reporter=list,blob "${tests[@]}"
+      - name: Upload the shard report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: voiceover-aria-at
-          path: |
-            ${{ runner.temp }}/voiceover-aria-at/playwright-report/
-            ${{ runner.temp }}/voiceover-aria-at/test-results/
-            ${{ runner.temp }}/voiceover-aria-at/runner-versions.txt
+          name: aria-at-blob-${{ matrix.plan }}
+          path: ${{ steps.suite.outputs.directory }}/blob-report/
+          if-no-files-found: error
       - name: Upload the screen recording
-        id: recording
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          path: ${{ runner.temp }}/voiceover-aria-at.mov
+          path: ${{ runner.temp }}/voiceover-aria-at-${{ matrix.plan }}.mov
           archive: false
-      - name: Link the recording in the job summary
-        if: ${{ !cancelled() && steps.recording.outputs.artifact-url != '' }}
-        env:
-          RECORDING_URL: ${{ steps.recording.outputs.artifact-url }}
-        run: |
-          printf '### VoiceOver screen recording\n\n[Download the screen recording (.mov)](%s)\n' \
-            "$RECORDING_URL" >> "$GITHUB_STEP_SUMMARY"
 
-  build-pages:
+  merge-reports:
     needs: safari
-    if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
-      github.run_attempt == 1 && needs.safari.outputs.report-ready == 'true' &&
-      needs.safari.outputs.report-id != '' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: sites/aria-at
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
-      - name: Download the Playwright report
-        uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@v8.0.2
         with:
-          artifact-ids: ${{ needs.safari.outputs.report-id }}
-          path: ${{ runner.temp }}/aria-at-report
-      - name: Download the original screen recording
-        if: ${{ needs.safari.outputs.recording-id != '' }}
-        uses: actions/download-artifact@v8.0.2
+          pattern: aria-at-blob-*
+          merge-multiple: true
+          path: blob-reports
+      - name: Merge the four Playwright reports
+        run: |
+          test "$(find blob-reports -name '*.zip' | wc -l)" -eq 4
+          npx --yes --package @playwright/test@1.65.2 playwright merge-reports --reporter html ./blob-reports
+          test -s playwright-report/index.html
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          artifact-ids: ${{ needs.safari.outputs.recording-id }}
-          path: sites/aria-at/public
-          skip-decompress: true
-      - name: Stage the Playwright report and runner versions
-        run: |
-          mkdir -p public
-          cp -R "$RUNNER_TEMP/aria-at-report/playwright-report" public/
-          cp "$RUNNER_TEMP/aria-at-report/runner-versions.txt" public/
-      - name: Install Astro dependencies
-        run: npm ci --ignore-scripts
-      - name: Build the results site
-        env:
-          ARIA_AT_COMMIT: ${{ github.sha }}
-          ARIA_AT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          ARIA_AT_TEST_OUTCOME: ${{ needs.safari.outputs.test-outcome }}
-        run: npm run build
-      - name: Check the Pages site size
-        run: |
-          site_bytes=$(du --apparent-size --summarize --block-size=1 dist | cut -f1)
-          if (( site_bytes >= 1000000000 )); then
-            echo '::error::The results site exceeds the GitHub Pages 1 GB size limit.'
-            exit 1
-          fi
-      - name: Upload the GitHub Pages site
-        uses: actions/upload-pages-artifact@v5.0.0
-        with:
-          path: sites/aria-at/dist
-
-  deploy-pages:
-    needs: build-pages
-    if: ${{ github.run_attempt == 1 }}
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy the results site
-        id: deployment
-        uses: actions/deploy-pages@v5.0.1
-      - name: Link the results site in the job summary
-        env:
-          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
-        run: |
-          printf '### VoiceOver ARIA-AT results\n\n[Open the hosted results](%s)\n' \
-            "$PAGE_URL" >> "$GITHUB_STEP_SUMMARY"
+          name: aria-at-sharded-report
+          path: playwright-report
