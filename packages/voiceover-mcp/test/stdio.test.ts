@@ -10,17 +10,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { createGatewayLeases } from '../src/gateway-leases.ts';
 import { runStdio } from '../src/stdio.ts';
 
-test('stdio reserves the desktop until cleanup on client EOF', { timeout: 8000 }, async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'voiceover-stdio-'));
-  const target = 'https://fixture.test/';
-  const cleanup = {
-    status: 'verified',
-    browser: 'closed',
-    voiceover: 'unchanged',
-    reason: 'Closed',
-  } as const;
-  let closes = 0;
-  const open = async (): Promise<VoiceOverSession> => ({
+function fixtureSession(target: string, close: VoiceOverSession['close']): VoiceOverSession {
+  return {
     url: target,
     signal: new AbortController().signal,
     capabilities: ['read', 'move'],
@@ -40,12 +31,26 @@ test('stdio reserves the desktop until cleanup on client EOF', { timeout: 8000 }
     status() {
       return { phase: 'ready', expiresAt: Date.now() + 60_000 };
     },
-    async close() {
+    close,
+  };
+}
+
+test('stdio reserves the desktop until cleanup on client EOF', { timeout: 8000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'voiceover-stdio-'));
+  const target = 'https://fixture.test/';
+  const cleanup = {
+    status: 'verified',
+    browser: 'closed',
+    voiceover: 'unchanged',
+    reason: 'Closed',
+  } as const;
+  let closes = 0;
+  const open = async () =>
+    fixtureSession(target, async () => {
       closes++;
 
       return cleanup;
-    },
-  });
+    });
   const connections: Array<() => Promise<void>> = [];
   t.after(async () => {
     await Promise.all(connections.map((close) => close()));
@@ -113,4 +118,39 @@ test('stdio reserves the desktop until cleanup on client EOF', { timeout: 8000 }
   assert.equal((await second.call('open', { url: target })).outcome, 'opened');
   await second.close();
   assert.equal(closes, 2);
+});
+
+test('the gateway distinguishes startup and retries of a pending SDK command', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'voiceover-lease-'));
+  const target = 'https://fixture.test/';
+  const session = fixtureSession(target, async () => ({
+    status: 'verified',
+    browser: 'closed',
+    voiceover: 'unchanged',
+    reason: 'Closed',
+  }));
+  const leases = createGatewayLeases(dir, target, async () => session);
+  t.after(async () => {
+    await leases.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const signal = new AbortController().signal;
+  const opening = leases.open('owner', target, signal, 'session');
+  const input = {
+    sessionId: 'session',
+    commandId: 'move',
+    command: { kind: 'move', direction: 'forward' },
+  } as const;
+  const status = leases.status('owner', 'session');
+  assert.ok('phase' in status && status.phase === 'opening');
+  assert.equal((await leases.command('owner', input, signal)).outcome, 'busy');
+  await opening;
+  session.status = () => ({ phase: 'busy', expiresAt: Date.now() + 60_000 });
+  session.receipt = (id) => (id === 'move' ? { outcome: 'pending' } : undefined);
+  session.run = async () => ({ outcome: 'pending', dispatch: 'unknown' }) as const;
+  const retry = await leases.command('owner', input, signal);
+  assert.equal(retry.outcome, 'pending');
+  assert.equal(retry.dispatch, 'unknown');
+  const other = await leases.command('owner', { ...input, commandId: 'other' }, signal);
+  assert.equal(other.outcome, 'busy');
 });

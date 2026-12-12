@@ -14,7 +14,6 @@ export async function runNative(
   executable: string,
   args: string[],
   signal?: AbortSignal,
-  timeoutMs = 5000,
 ): Promise<string> {
   signal?.throwIfAborted();
 
@@ -32,7 +31,7 @@ export async function runNative(
       child.kill('SIGKILL');
     }
 
-    const timeout = setTimeout(() => terminate('The macOS helper timed out.'), timeoutMs);
+    const timeout = setTimeout(() => terminate('The macOS helper timed out.'), 5000);
 
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
       if (stdout.length + chunk.length <= maxOutput) {

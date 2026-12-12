@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import * as z from 'zod';
 import { sampleSchema } from './commands';
 import { runNative } from './desktop-helpers';
+import type { createDesktopJournal } from './desktop-lock';
 import { type createDesktopRunner, XCTestCommandError } from './desktop-runner';
 import type { RunnerOperation, RunnerTarget, XCTestReply } from './runner-protocol';
 import type { VoiceOverWindow } from './session';
@@ -90,13 +91,15 @@ export async function checkAppleEvents({
 
 export function createAppleEventsRunner(
   observer: string,
+  journal: Pick<
+    ReturnType<typeof createDesktopJournal>,
+    'recordMovePending' | 'recordMoveComplete'
+  >,
   focusLost: () => void,
   native = runObserver,
 ) {
   const events = new EventEmitter();
   let target: Extract<RunnerTarget, { kind: 'safari' }> | undefined;
-  let markedWindow: VoiceOverWindow | undefined;
-  let windowTitle: string | undefined;
   let window: VoiceOverWindow | undefined;
   let active: Promise<XCTestReply> | undefined;
   let sequence = 0;
@@ -112,15 +115,12 @@ export function createAppleEventsRunner(
     }
   }
 
-  async function match(title: string, signal: AbortSignal, processId?: number) {
+  async function match(title: string, signal: AbortSignal) {
     const deadline = performance.now() + 10_000;
     do {
       try {
         const candidate = await foreground(signal);
-        if (
-          candidate.windowTitle === title &&
-          (processId === undefined || candidate.processId === processId)
-        ) {
+        if (candidate.windowTitle === title) {
           return candidate;
         }
       } catch (error) {
@@ -166,9 +166,13 @@ export function createAppleEventsRunner(
         return { ...reply, speech: before.voiceOverCursor.trim() || undefined };
       }
 
+      signal.throwIfAborted();
+      journal.recordMovePending();
       dispatch = 'unknown';
-      await native(observer, ['move', operation, ...targetArguments], signal);
+      await native(observer, ['move', operation, ...targetArguments]);
       dispatch = 'sent';
+      journal.recordMoveComplete();
+      signal.throwIfAborted();
       let cursorChanged = false;
       for (let sampleIndex = 0; sampleIndex < 8; sampleIndex++) {
         await delay(125, undefined, { signal });
@@ -201,6 +205,7 @@ export function createAppleEventsRunner(
         focusLost();
         if (nativeExit(error, 2) && dispatch === 'unknown') {
           dispatch = 'not-sent';
+          journal.recordMoveComplete();
         }
       }
       throw new XCTestCommandError(error, dispatch);
@@ -249,16 +254,10 @@ export function createAppleEventsRunner(
       if (!target) {
         throw new Error('The Safari automation target could not be started.');
       }
-      markedWindow = await match(target.titleMarker, signal);
-    },
-    confirmTarget(title?: string) {
-      windowTitle = title;
+      window = await match(target.titleMarker, signal);
     },
     async waitUntilReady(signal: AbortSignal) {
-      if (!windowTitle || !markedWindow) {
-        throw new Error('Safari did not confirm the automation window title.');
-      }
-      window = await match(windowTitle, signal, markedWindow.processId);
+      await verify(signal);
       events.emit('ready');
     },
     async request(operation: RunnerOperation, signal: AbortSignal) {

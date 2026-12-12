@@ -467,8 +467,11 @@ export function createDesktopRunner(
       }
     },
     waitForTargetMatch: (signal: AbortSignal) => waitFor('target-matched', signal),
-    confirmTarget: () => send({ kind: 'ack', event: 'target-matched' }),
-    waitUntilReady: (signal: AbortSignal) => waitFor('ready', signal),
+    waitUntilReady(signal: AbortSignal) {
+      send({ kind: 'ack', event: 'target-matched' });
+
+      return waitFor('ready', signal);
+    },
     request,
   };
 }
