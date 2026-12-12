@@ -1,87 +1,296 @@
 #!/bin/bash
 set -euo pipefail
 
-mode=hosted
-max_args=2
-if [[ ${1:-} = --local ]]; then
-  mode=local
-  max_args=1
-  shift
-elif [[ ${1:-} = --renew ]]; then
-  mode=renew
-  shift
-fi
-vm=${1:-accesslint-voiceover}
-if (( $# > max_args )) || [[ ! "$vm" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
-  echo 'Usage: voiceover-vm [--renew] [VM_NAME [RAILS_HTTPS_ORIGIN]] | --local [VM_NAME]' >&2
-  exit 2
-fi
-image=ghcr.io/cirruslabs/macos-golden-gate-base:latest
-if ! tart get "$vm" >/dev/null 2>&1; then
-  tart clone "$image" "$vm"
-fi
-
-state=$(tart get "$vm" --format json | /usr/bin/plutil -extract State raw -o - -)
-if [[ "$state" = stopped ]]; then
-  logs="$HOME/Library/Logs/AccessLint"
-  mkdir -p "$logs"
-  nohup tart run "$vm" >>"$logs/$vm.log" 2>&1 </dev/null &
-fi
-
-deadline=$((SECONDS + 180))
-until tart exec "$vm" /usr/bin/true >/dev/null 2>&1; do
-  if (( SECONDS >= deadline )); then
-    echo "The Tart guest agent on $vm did not become available. Check the guest login or use a new base VM." >&2
-    exit 1
-  fi
-  sleep 2
-done
-tart exec "$vm" /usr/bin/defaults write com.apple.loginwindow TALLogoutSavesState -bool false
+umask 077
+export PATH="$PATH:/opt/homebrew/bin"
+export TART_NO_AUTO_PRUNE=1
+base=ghcr.io/cirruslabs/macos-golden-gate-base@sha256:75b5f048b350c584f2cdfde31671debc952463cfeb3258211a773539369afae1
+template=accesslint-voiceover-template
+local_vm=accesslint-voiceover-local
+config="$HOME/Library/Application Support/AccessLint/VoiceOverVM"
+worker=/opt/homebrew/bin/voiceover-mcp
 brew_bin=/opt/homebrew/bin/brew
 formula=accesslint/tap/voiceover-mcp
-if [[ -n "${VOICEOVER_MCP_ARCHIVE:-}" ]]; then
-  formula=accesslint/voiceover-dev/voiceover-mcp
-  digest=$(/usr/bin/shasum -a 256 "$VOICEOVER_MCP_ARCHIVE" | /usr/bin/cut -d ' ' -f 1)
-  upload=$(tart exec "$vm" /usr/bin/mktemp /tmp/accesslint-release.XXXXXXXX)
-  tart exec -i "$vm" /bin/sh -c 'cat > "$1"' sh "$upload" < "$VOICEOVER_MCP_ARCHIVE"
-  tart exec -i "$vm" /bin/bash -s -- "$upload" "$digest" <<'GUEST'
-set -euo pipefail
-upload=$1
-digest=$2
-trap 'rm -f "$upload"' EXIT
-if [[ "$(/usr/bin/shasum -a 256 "$upload" | cut -d ' ' -f 1)" != "$digest" ]]; then
-  echo 'The release archive checksum changed during transfer.' >&2
+
+usage() {
+  cat <<'USAGE'
+Usage: voiceover-vm [--renew] [VM_NAME [RAILS_HTTPS_ORIGIN]]
+       voiceover-vm --from-template NEW_VM_NAME [RAILS_HTTPS_ORIGIN]
+       voiceover-vm --local [VM_NAME]
+       voiceover-vm setup | update | start | stop | reset | doctor | mcp
+       voiceover-vm configure TEST_URL | configure --clear
+USAGE
+}
+
+fail() {
+  echo "$*" >&2
   exit 1
-fi
-brew_bin=/opt/homebrew/bin/brew
-cache="$HOME/.cache/accesslint-voiceover"
-mkdir -p "$cache"
-archive="$cache/$digest.tgz"
-mv "$upload" "$archive"
-tap=$("$brew_bin" --repository accesslint/voiceover-dev)
-mkdir -p "$tap/Formula"
-git -C "$tap" init -q
-formula="$tap/Formula/voiceover-mcp.rb"
-version=$(tar -xOzf "$archive" ./packages/voiceover-mcp/package.json | /usr/bin/plutil -extract version raw -o - -)
-tar -xOzf "$archive" ./deploy/voiceover-mcp.rb.in | /usr/bin/ruby -ruri -e '
-  path, digest, version = ARGV
-  puts STDIN.read.gsub("@ARTIFACT@", "file://" + URI::DEFAULT_PARSER.escape(path)).gsub("@SHA256@", digest).gsub("@VERSION@", version)
-' "$archive" "$digest" "$version" > "$formula"
-if ! "$brew_bin" list --versions accesslint/voiceover-dev/voiceover-mcp >/dev/null; then
-  "$brew_bin" install accesslint/voiceover-dev/voiceover-mcp
-elif [[ ! -f "$cache/installed" || "$(cat "$cache/installed")" != "$digest" ]]; then
-  "$brew_bin" services stop accesslint/voiceover-dev/voiceover-mcp
-  "$brew_bin" reinstall accesslint/voiceover-dev/voiceover-mcp
-fi </dev/null
-echo "$digest" > "$cache/installed"
+}
+
+lock_lifecycle() {
+  mkdir -p "$config"
+  /usr/bin/shlock -p "$$" -f "$config/lifecycle.lock" || fail 'Another VoiceOver VM command is in progress. Retry when it finishes.'
+  trap 'rm -f "$config/lifecycle.lock"' EXIT
+}
+
+unlock_lifecycle() {
+  trap - EXIT
+  rm -f "$config/lifecycle.lock"
+}
+
+vm_field() {
+  tart get "$1" --format json | /usr/bin/plutil -extract "$2" raw -o - -
+}
+
+exists() {
+  tart get "$1" >/dev/null 2>&1
+}
+
+start_guest() {
+  local name=$1 logs deadline
+  case "$(vm_field "$name" State)" in
+    stopped)
+      logs="$HOME/Library/Logs/AccessLint"
+      mkdir -p "$logs"
+      nohup tart run "$name" >>"$logs/$name.log" 2>&1 </dev/null &
+      ;;
+    running) ;;
+    *) fail "Cannot start $name in its current state." ;;
+  esac
+  deadline=$((SECONDS + 180))
+  until tart exec "$name" /usr/bin/true >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )); then
+      fail "The guest agent on $name did not become available. Check the guest login and $HOME/Library/Logs/AccessLint/$name.log."
+    fi
+    sleep 2
+  done
+}
+
+install_guest() {
+  local name=$1
+  tart exec "$name" /usr/bin/defaults write com.apple.loginwindow TALLogoutSavesState -bool false
+  if [[ -n "${VOICEOVER_MCP_ARCHIVE:-}" ]]; then
+    formula=accesslint/voiceover-dev/voiceover-mcp
+    /bin/bash "$(dirname "$0")/install-archive.sh" "$name"
+  else
+    tart exec "$name" "$brew_bin" install "$formula"
+  fi
+}
+
+require_local() {
+  if ! tart exec -i "$1" /bin/sh -s <<'GUEST'
+root="$HOME/Library/Application Support/AccessLint/VoiceOverMCP"
+agent="$HOME/Library/LaunchAgents/homebrew.mxcl.voiceover-mcp.plist"
+test ! -e "$root/enrollment.json" && test ! -L "$root/enrollment.json" &&
+  test ! -e "$agent" && test ! -L "$agent"
 GUEST
-else
-  tart exec "$vm" "$brew_bin" install "$formula"
+  then
+    fail "Could not confirm $1 is free of hosted enrollment and services. Use a dedicated local VM."
+  fi
+}
+
+require_idle() {
+  if ! tart exec -i "$1" /bin/sh -s <<'GUEST'
+lease="$HOME/Library/Application Support/AccessLint/VoiceOverMCP/desktop/desktop.lease"
+test ! -e "$lease" && test ! -L "$lease"
+GUEST
+  then
+    fail "Close the session and wait for verified cleanup on $1 before continuing."
+  fi
+}
+
+remember_vm() {
+  local mac
+  mac=$(vm_field "$1" MACAddress)
+  [[ -n "$mac" ]] || fail "Tart did not report an identity for $1."
+  printf '%s\n' "$mac" > "$config/$1.mac"
+}
+
+require_managed() {
+  local mac
+  [[ -s "$config/$1.mac" ]] || fail "Refusing to use an unrelated VM named $1."
+  mac=$(vm_field "$1" MACAddress)
+  [[ "$mac" = "$(<"$config/$1.mac")" ]] || fail "The identity of $1 changed. Check the VM before continuing."
+}
+
+require_template() {
+  if [[ ! -s "$config/ready" ]] || ! exists "$template"; then
+    fail 'Run voiceover-vm setup to finish preparing the template.'
+  fi
+  require_managed "$template"
+  [[ "$(vm_field "$template" State)" = stopped ]] || fail 'The template must be stopped. Run voiceover-vm setup to finish.'
+}
+
+prepare_template() {
+  [[ -z "${VOICEOVER_MCP_ARCHIVE:-}" ]] || fail 'The template uses the signed Homebrew worker. Use --local for a development archive.'
+  if exists "$template"; then
+    require_managed "$template"
+    if [[ "$1" = setup && -s "$config/ready" && "$(vm_field "$template" State)" = stopped ]]; then
+      echo 'The local VoiceOver template is ready.'
+      return
+    fi
+  else
+    [[ "$1" = setup ]] || fail 'Run voiceover-vm setup first.'
+    rm -f "$config/ready"
+    tart clone "$base" "$template"
+    printf '%s\n' "$base" > "$config/base"
+    remember_vm "$template"
+  fi
+  rm -f "$config/ready"
+  start_guest "$template"
+  require_local "$template"
+  require_idle "$template"
+  if [[ "$1" = update ]]; then
+    tart exec "$template" "$brew_bin" update
+    tart exec "$template" "$brew_bin" upgrade "$formula"
+  elif ! tart exec "$template" /bin/sh -c 'test -x /opt/homebrew/bin/voiceover-mcp'; then
+    install_guest "$template"
+  fi
+  tart exec "$template" /usr/bin/sudo -n /usr/bin/safaridriver --enable
+  echo "In $template, start VoiceOver and enable AppleScript control in VoiceOver Utility."
+  echo 'Allow AccessLint VoiceOver Observer to control VoiceOver and grant it Accessibility (Device Control and Data Access on macOS 27.2).'
+  until tart exec "$template" "$worker" authorize; do
+    [[ -t 0 ]] || fail 'Finish approval in the guest, then rerun voiceover-vm setup.'
+    read -r -p 'Press Return when ready to check permissions again. ' _
+  done
+  require_local "$template"
+  require_idle "$template"
+  tart exec "$template" "$brew_bin" list --versions "$formula" > "$config/pending"
+  [[ -s "$config/pending" ]] || fail 'The signed Homebrew worker is missing.'
+  tart stop "$template"
+  [[ "$(vm_field "$template" State)" = stopped ]] || fail 'The template did not stop.'
+  mv -f "$config/pending" "$config/ready"
+  echo 'The local VoiceOver template is ready. Run voiceover-vm configure TEST_URL, then voiceover-vm start.'
+  if exists "$local_vm"; then
+    echo 'Use voiceover-vm reset to apply the template to your existing local VM.'
+  fi
+}
+
+start_local() {
+  if exists "$local_vm"; then
+    require_managed "$local_vm"
+  else
+    require_template
+    tart clone "$template" "$local_vm"
+    remember_vm "$local_vm"
+  fi
+  start_guest "$local_vm"
+  require_local "$local_vm"
+}
+
+stop_local() {
+  if ! exists "$local_vm"; then return; fi
+  require_managed "$local_vm"
+  if [[ "$(vm_field "$local_vm" State)" = running ]]; then
+    require_local "$local_vm"
+    require_idle "$local_vm"
+    tart stop "$local_vm"
+  fi
+  [[ "$(vm_field "$local_vm" State)" = stopped ]] || fail "Could not stop $local_vm."
+}
+
+reset_local() {
+  require_template
+  if exists "$local_vm"; then
+    stop_local
+    local backup
+    backup="$local_vm-backup-$(date +%Y%m%d-%H%M%S)"
+    tart rename "$local_vm" "$backup"
+    echo "Saved the old VM as $backup."
+  fi
+  start_local
+}
+
+check_url() {
+  /usr/bin/ruby -ruri -e '
+    url = URI.parse(ARGV.fetch(0)) rescue nil
+    exit(url.is_a?(URI::HTTP) && !url.host.to_s.empty? && !url.userinfo && url.port.between?(1, 65535) && ARGV.first.size <= 8192)
+  ' -- "$1" || fail 'Supply an exact HTTP or HTTPS test URL without credentials.'
+}
+
+local_command() {
+  local test_url pending
+  lock_lifecycle
+  if [[ "$1" = configure ]]; then
+    [[ $# = 2 ]] || fail 'Usage: voiceover-vm configure TEST_URL | configure --clear'
+    if [[ "$2" = --clear ]]; then
+      rm -f "$config/url"
+      echo 'Test URL cleared. Restart the plugin connection to apply it.'
+      return
+    fi
+    check_url "$2"
+    pending=$(mktemp "$config/url.XXXXXXXX")
+    printf '%s\n' "$2" > "$pending"
+    mv -f "$pending" "$config/url"
+    echo 'Test URL saved on this Mac. Restart the plugin connection to apply it.'
+    return
+  fi
+  [[ $# = 1 ]] || fail "Usage: voiceover-vm $1"
+  case "$1" in
+    setup|update) prepare_template "$1" ;;
+    start) start_local ;;
+    stop) stop_local ;;
+    reset) reset_local ;;
+    doctor)
+      require_template
+      echo "Template ready with $(<"$config/ready") on $(<"$config/base")."
+      [[ -s "$config/url" ]] || fail 'Run voiceover-vm configure TEST_URL first.'
+      check_url "$(<"$config/url")"
+      start_local
+      tart exec "$local_vm" "$worker" authorize
+      ;;
+    mcp)
+      [[ -s "$config/url" ]] || fail 'Run voiceover-vm configure TEST_URL first.'
+      test_url=$(<"$config/url")
+      check_url "$test_url"
+      start_local </dev/null >&2
+      unlock_lifecycle
+      exec tart exec -i "$local_vm" "$worker" stdio --test-url "$test_url"
+      ;;
+  esac
+}
+
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  setup|update|start|stop|reset|doctor|configure|mcp) local_command "$@"; exit 0 ;;
+esac
+
+mode=hosted
+case "${1:-}" in
+  --local) mode=local; shift ;;
+  --renew) mode=renew; shift ;;
+  --from-template) mode=clone; shift ;;
+esac
+vm=${1:-accesslint-voiceover}
+if (( $# > 2 )) || [[ ! "$vm" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] ||
+  [[ "$mode" = local && $# -gt 1 ]] || [[ "$mode" = clone && $# = 0 ]]; then
+  usage >&2
+  exit 2
 fi
-tart exec "$vm" /usr/bin/sudo -n /usr/bin/safaridriver --enable
+shopt -s nocasematch
+case "$vm" in
+  "$template"|"$local_vm"|"$local_vm"-backup-*) fail "The VM name $vm is reserved for local template management." ;;
+  setup|start|stop|reset|configure|mcp|doctor|update) fail "Choose a VM name other than $vm." ;;
+esac
+shopt -u nocasematch
+if [[ "$mode" = clone ]]; then
+  lock_lifecycle
+  require_template
+  ! exists "$vm" || fail 'Use a new hosted VM name for --from-template.'
+  tart clone "$template" "$vm"
+  unlock_lifecycle
+elif ! exists "$vm"; then
+  tart clone ghcr.io/cirruslabs/macos-golden-gate-base:latest "$vm"
+fi
+start_guest "$vm"
+if [[ "$mode" != hosted && "$mode" != renew ]]; then require_local "$vm"; fi
+if [[ "$mode" != clone ]]; then
+  install_guest "$vm"
+  tart exec "$vm" /usr/bin/sudo -n /usr/bin/safaridriver --enable
+fi
 if [[ "$mode" = local ]]; then
-  echo 'Local worker installed. Enable VoiceOver and AppleScript control in the guest, then authorize the observer:'
-  echo "tart exec $vm /opt/homebrew/bin/voiceover-mcp authorize"
+  echo 'Local worker installed. Enable VoiceOver and AppleScript control in the guest, then authorize the observer.'
+  echo "tart exec $vm $worker authorize"
   exit 0
 fi
 args=(enroll)
@@ -99,6 +308,10 @@ if [[ -t 1 ]]; then
   fi
 fi
 tart exec "$vm" /opt/homebrew/bin/voiceover-mcp "${args[@]}"
-echo 'In the VM, start VoiceOver and enable AppleScript control in VoiceOver Utility. Approve any Accessibility and Automation prompts from the worker.'
+echo 'Start VoiceOver in the VM and allow AppleScript control in VoiceOver Utility. Grant AccessLint VoiceOver Observer Automation for VoiceOver and Accessibility (Device Control and Data Access on macOS 27.2).'
 tart exec "$vm" "$brew_bin" services "$service_action" "$formula" --file=/opt/homebrew/etc/voiceover-mcp/homebrew.mxcl.voiceover-mcp.plist
-tart exec "$vm" /opt/homebrew/bin/voiceover-mcp wait
+if ! tart exec "$vm" "$worker" wait; then
+  echo "Check the worker with: tart exec $vm $worker doctor" >&2
+  echo "If permissions are ready, allow time for DNS and retry: tart exec $vm $worker wait" >&2
+  exit 1
+fi

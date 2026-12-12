@@ -2,7 +2,7 @@
 
 Run the AccessLint VoiceOver MCP worker over local stdio or hosted HTTPS in a logged-in account on a dedicated Apple silicon Mac or Tart VM. The service uses the SDK’s Apple Events backend to read VoiceOver announcements and move the cursor in a Safari WebDriver window. Its runtime requires macOS 27 or later, Node 22 or later, and the prebuilt observer from the release archive.
 
-Each time you run `voiceover-vm` in local or hosted mode, it turns off **Reopen windows when logging in** for the guest user. This keeps macOS from restoring a regular Safari window before WebDriver starts. If a regular Safari window is already open in the guest, quit Safari before starting a session.
+When installing the worker, `voiceover-vm` turns off **Reopen windows when logging in** for the guest user. This keeps macOS from restoring a regular Safari window before WebDriver starts. If a regular Safari window is already open in the guest, quit Safari before starting a session.
 
 ## Build the worker
 
@@ -43,14 +43,50 @@ Both release workflows use a temporary runner keychain and the following GitHub 
 
 ## Use a local Tart VM from Codex or Claude Code
 
-From the host Mac, provision a dedicated guest for stdio. The local setup installs the worker and enables Safari WebDriver. It finishes before the hosted enrollment and tunnel steps.
+On an Apple silicon Mac that supports a macOS 27 guest, use the 0.2.0 or later host CLI with the signed worker. Install the CLI and prepare a template once.
+
+```sh
+brew install accesslint/tap/voiceover-vm
+voiceover-vm setup
+```
+
+Setup clones a pinned Cirrus Labs image, installs the Homebrew worker, and enables Safari WebDriver. In the template window, turn on VoiceOver. In VoiceOver Utility → General enable **Allow VoiceOver to be controlled with AppleScript**. Return to the terminal and press Return when prompted. Approve Automation for VoiceOver and Accessibility for **AccessLint VoiceOver Observer**. On macOS 27.2, the guest labels Accessibility **Device Control and Data Access**. Rerun setup to resume an interrupted approval.
+
+Setup stops the approved template and keeps it on this Mac. Keep it free of sign-ins, private fixtures, and credentials. The CLI checks for worker enrollment, the hosted LaunchAgent and a desktop lease before sealing. It cannot detect unrelated accounts or files you added manually.
+
+### Choose the local page
+
+The local test URL starts unset. Choose one exact page reachable from Safari in the guest. Replace the example URL before running these commands.
+
+```sh
+voiceover-vm configure 'https://staging.example.com/checkout'
+voiceover-vm doctor
+```
+
+The host stores the URL in a private file at `~/Library/Application Support/AccessLint/VoiceOverVM/url`. Keep secrets out of the URL. The guest treats `localhost` as its own loopback interface. Change the URL with `configure` or remove it with `voiceover-vm configure --clear`, then reconnect the plugin. Existing connections keep their original URL. Hosted enrollment has a separate URL.
+
+Install **VoiceOver in Tart** from the [AccessLint marketplace](https://github.com/AccessLint/skills/tree/main/plugins/voiceover-tart) in Codex or Claude Code. Give the agent the exact URL, ask it to read the cursor and move forward, and request a cleanup receipt. Both plugins use `/opt/homebrew/bin/voiceover-vm mcp`. This starts or reuses a working clone and runs the guest worker over stdio. It never enrolls the clone or starts a tunnel.
+
+| Host command | Effect |
+| --- | --- |
+| `voiceover-vm start` | Start the working VM before connecting a client with a short startup timeout. |
+| `voiceover-vm doctor` | Show the template version and base, check the URL, start the clone and request any missing observer permissions. |
+| `voiceover-vm stop` | Stop the working VM after closing the session. A pending lease blocks shutdown. |
+| `voiceover-vm update` | Update the template's worker through Homebrew and check permissions again. Existing clones and the macOS image stay unchanged. |
+| `voiceover-vm reset` | Keep the old working VM under a timestamped backup name and start a fresh clone. Backups consume disk space and may contain test data. |
+
+The CLI manages `accesslint-voiceover-template` and `accesslint-voiceover-local`. It checks the recorded Tart MAC addresses before reusing these names. Keep the template stopped between updates. Use `voiceover-vm --from-template my-hosted-mac` to make a **new** hosted clone with a separate enrollment. If interrupted after cloning, resume with `voiceover-vm my-hosted-mac`.
+
+### Use a named local guest directly
+
+To manage your own VM and MCP configuration, use the original local mode.
 
 ```sh
 brew install accesslint/tap/voiceover-vm
 voiceover-vm --local my-voiceover-mac
 ```
 
-These Homebrew commands require the published formulae. You can also install the built release archive and Node in an existing Tart guest. Turn on VoiceOver and enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility inside the guest. Run the permission request from the host, allow **AccessLint VoiceOver Observer** to control VoiceOver, and enable the observer in **System Settings → Privacy & Security → Accessibility**. Run the command again to confirm both permissions.
+Turn on VoiceOver, enable AppleScript control and grant the same observer permissions described above. Run the following command from the host to request the permissions, then repeat it to confirm both grants.
 
 ```sh
 tart exec my-voiceover-mac /opt/homebrew/bin/voiceover-mcp authorize
@@ -76,21 +112,9 @@ In the plugin's MCP configuration, use the following server entry. Codex portabl
 
 Tart forwards the plugin's stdin and stdout over its guest agent connection. Use `-i` so requests reach the guest and leave terminal allocation off to preserve MCP framing. Diagnostic messages go to stderr. The process exposes the same open, command, status and close tools as the hosted service. Each connection owns its sessions. A second client receives `busy` while the desktop is leased. Closing stdin starts cleanup, and a desktop with unverified cleanup retains its lease marker. [Codex stdio configuration](https://developers.openai.com/plugins/deploy/desktop-only) · [Claude Code plugin MCP servers](https://code.claude.com/docs/en/mcp#plugin-provided-mcp-servers)
 
-### Reuse an approved local guest
-
-Prepare a dedicated, private VM using `voiceover-vm --local vo-template` and complete the steps above. Verify a session, close it, and wait for verified cleanup. Shut down the template before cloning it. A clone copies the entire guest account, so use a clean template without enrollment credentials, browser sign-ins, or private test data.
-
-```sh
-tart stop vo-template
-tart clone vo-template my-voiceover-mac
-tart run my-voiceover-mac
-```
-
-After guest login, run `tart exec my-voiceover-mac /opt/homebrew/bin/voiceover-mcp authorize` in another host terminal. Keep the same observer build and guest account. If macOS requests approval again, confirm the observer’s permissions in the clone. Configure the plugin with the clone’s name.
-
 ## Provision a VM from the host Mac
 
-Once the two formulae are published to the AccessLint tap, run these commands on an Apple silicon Mac that supports the macOS 27 guest.
+To provision a hosted worker directly from a fresh image, run these commands on an Apple silicon Mac that supports the macOS 27 guest.
 
 ```sh
 brew install accesslint/tap/voiceover-vm
@@ -104,6 +128,8 @@ In an interactive host terminal, the installer opens the approval link in your b
 If you disconnected the VM in AccessLint, run `voiceover-vm --renew my-voiceover-mac`. The guest checks its saved enrollment first. When Rails rejects it, the guest creates a fresh credential for the same Rails origin. Approve the new link in your browser. The host restarts the service and waits for the new tunnel. To resume an interrupted approval, rerun the command without `--renew`.
 
 In the guest, turn on VoiceOver and enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility. Approve Accessibility and VoiceOver Automation for **AccessLint VoiceOver Observer** when macOS prompts. A running launchd job can still be waiting for approval. The host command waits up to three minutes for the tunnel. The hosted connector separately verifies a signed MCP tools request before opening a session. [VoiceOver Utility settings](https://support.apple.com/guide/voiceover/cpvougen/mac)
+
+If the tunnel check times out, run `tart exec my-voiceover-mac /opt/homebrew/bin/voiceover-mcp doctor`. If the permissions and assignment pass, allow time for the guest's DNS cache to refresh and retry `tart exec my-voiceover-mac /opt/homebrew/bin/voiceover-mcp wait`. The existing enrollment remains valid.
 
 For staging, pass the Rails HTTPS origin as the second argument to `voiceover-vm`. To try a PR build before publishing a tap, install Tart on the host and point the provisioner at the built archive. The script verifies the transfer and installs the worker through a development tap inside the guest.
 
