@@ -12,7 +12,7 @@ export function createGatewayHandler(
   open: Parameters<typeof createGatewayLeases>[2],
 ) {
   const oauth = gatewayOAuth(config);
-  const leases = createGatewayLeases(config.stateDirectory, config.testUrl, open);
+  const leases = createGatewayLeases(config.stateDirectory, new URL(config.testUrl), open);
   const host = new URL(config.resource).host;
   const handler = createMcpHandler(
     ({ authInfo }) => {

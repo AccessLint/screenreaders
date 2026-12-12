@@ -7,6 +7,7 @@ import {
   type VoiceOverCommand,
   type VoiceOverSession,
 } from '@accesslint/voiceover';
+import { testUrlSchema } from './config.js';
 
 type OpenSession = (url: URL, options: { signal: AbortSignal }) => Promise<VoiceOverSession>;
 type CommandRequest = { sessionId: string; commandId: string; command: VoiceOverCommand };
@@ -47,7 +48,7 @@ function cleanupReceipt(cleanup?: VoiceOverCleanup) {
 
 export function createGatewayLeases(
   stateDirectory: string,
-  testUrl: string,
+  targetPolicy: URL | 'per-session',
   openSession: OpenSession,
 ) {
   mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
@@ -57,7 +58,6 @@ export function createGatewayLeases(
   }
 
   const marker = join(stateDirectory, 'desktop.lease');
-  const permitted = new URL(testUrl).href;
   const completed = new Map<string, { principal: string; receipt: Output }>();
   let active: Lease | undefined;
   let stopping = false;
@@ -129,7 +129,12 @@ export function createGatewayLeases(
   }, 1000);
   sweep.unref();
 
-  function allocate(principal: string, id: string, signal: AbortSignal): Lease | undefined {
+  function allocate(
+    principal: string,
+    id: string,
+    signal: AbortSignal,
+    target: URL,
+  ): Lease | undefined {
     if (active) {
       return;
     }
@@ -153,9 +158,7 @@ export function createGatewayLeases(
       expiresAt: now + lifetimeMs,
       idleUntil: now + lifetimeMs,
       startup,
-      opening: Promise.resolve().then(() =>
-        openSession(new URL(permitted), { signal: openingSignal }),
-      ),
+      opening: Promise.resolve().then(() => openSession(target, { signal: openingSignal })),
     };
 
     active = lease;
@@ -197,7 +200,12 @@ export function createGatewayLeases(
       id: string,
       openUntil?: number,
     ) {
-      if (URL.parse(input)?.href !== permitted) {
+      const validated = testUrlSchema.safeParse(input);
+      if (!validated.success) {
+        return { outcome: 'blocked', reason: 'Supply an HTTP or HTTPS URL without credentials.' };
+      }
+      const target = new URL(validated.data);
+      if (targetPolicy !== 'per-session' && target.href !== targetPolicy.href) {
         return { outcome: 'blocked', reason: 'The test URL is outside the gateway allowlist.' };
       }
 
@@ -208,7 +216,7 @@ export function createGatewayLeases(
       if ((openUntil !== undefined && Date.now() >= openUntil * 1000) || completed.has(id)) {
         return { outcome: 'blocked', reason: 'The reservation has expired or already finished.' };
       }
-      const lease = allocate(principal, id, signal);
+      const lease = allocate(principal, id, signal, target);
       if (!lease) {
         return { outcome: 'busy', reason: 'The VoiceOver desktop is unavailable.' };
       }
@@ -243,7 +251,7 @@ export function createGatewayLeases(
         outcome: 'opened',
         phase: 'ready',
         sessionId: lease.id,
-        url: permitted,
+        url: target.href,
         capabilities: ['read', 'move'],
         expiresAt: lease.expiresAt,
         idleExpiresAt: lease.idleUntil,

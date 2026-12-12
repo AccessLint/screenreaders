@@ -4,7 +4,7 @@ For installation and a first session, see the [VoiceOver MCP README](README.md).
 
 ## Call the MCP tools directly
 
-1. Call `voiceover_session_open` with the exact `url`. Save the returned `sessionId`.
+1. Call `voiceover_session_open` with `{"url":"https://example.com/"}`, substituting your page. Save the returned `sessionId`. Local sessions accept any HTTP or HTTPS URL without embedded credentials. Hosted sessions require the exact enrolled URL.
 2. Call `voiceover_session_command` with `sessionId`, a new `commandId`, and a `command`. Reuse a command ID only to retry the same command.
    - `{"kind":"read"}` reads the current item.
    - `{"kind":"move","direction":"forward"}` moves to the next item.
@@ -17,7 +17,7 @@ Read `speech` from the command response. A read reports `cursor-text`. A move re
 | Host command | Effect |
 | --- | --- |
 | `voiceover-vm start` | Start the working VM before connecting a client with a short startup timeout. |
-| `voiceover-vm doctor` | Show the template version and base, start the clone, check the URL with the guest worker, and request any missing observer permissions. |
+| `voiceover-vm doctor` | Show the template version and base, start the clone, check that the worker can start over stdio, and request any missing observer permissions. |
 | `voiceover-vm stop` | Stop the working VM after closing the session. A pending lease blocks shutdown. |
 | `voiceover-vm update` | Update the template's worker through Homebrew and check permissions again. Existing clones and the macOS image stay unchanged. |
 | `voiceover-vm reset` | Keep the old working VM under a timestamped backup name and start a fresh clone. Backups consume disk space and may contain test data. |
@@ -28,7 +28,9 @@ The CLI manages `accesslint-voiceover-template` and `accesslint-voiceover-local`
 
 If a VM name matches a CLI command such as `reset`, rename it with `tart rename OLD_NAME NEW_NAME` before using that command.
 
-The host stores the selected page in `~/Library/Application Support/AccessLint/VoiceOverVM/url`. Run `voiceover-vm configure --clear` to remove it. Reconnect the plugin after any URL change.
+The plugin passes the requested URL directly to the worker when opening a session. Wait for verified cleanup before opening another page. If your template has the 0.1.0 worker, run `voiceover-vm update` and then `voiceover-vm reset` to refresh the working clone.
+
+As of host CLI 0.3.0, the plugin ignores any URL saved by `voiceover-vm configure`. A client with local access can request pages on private networks reachable from the guest. To restrict the connection to a single URL, use the direct stdio configuration below.
 
 ## Configure a named local guest
 
@@ -45,7 +47,7 @@ In the VM, turn on VoiceOver and enable **Allow VoiceOver to be controlled with 
 tart exec voiceover-local /opt/homebrew/bin/voiceover-mcp authorize
 ```
 
-Add this server to the plugin’s `mcp.json` (Codex) or `.mcp.json` (Claude Code). Replace the URL with a page reachable from the VM. Inside the VM, `localhost` refers to the VM itself.
+Add this server to the plugin’s `mcp.json` (Codex) or `.mcp.json` (Claude Code). Substitute your VM name. Inside the VM, `localhost` refers to the VM itself.
 
 ```json
 {
@@ -55,13 +57,14 @@ Add this server to the plugin’s `mcp.json` (Codex) or `.mcp.json` (Claude Code
       "command": "/opt/homebrew/bin/tart",
       "args": [
         "exec", "-i", "voiceover-local",
-        "/opt/homebrew/bin/voiceover-mcp", "stdio",
-        "--test-url", "https://example.com/"
+        "/opt/homebrew/bin/voiceover-mcp", "stdio"
       ]
     }
   }
 }
 ```
+
+To restrict a direct stdio connection to one exact page, append `"--test-url", "https://example.com/"` to the arguments. Omit both entries to choose a URL per session.
 
 ## Check a hosted VM
 
@@ -119,7 +122,7 @@ For staging, pass the Rails HTTPS origin as the second argument to `voiceover-vm
 
 ```sh
 brew install openai/tools/tart
-VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.1.0-darwin-arm64.tgz" \
+VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.2.0-darwin-arm64.tgz" \
   packages/voiceover-mcp/deploy/provision-tart.sh my-voiceover-mac https://accesslint-app-staging.herokuapp.com
 ```
 
