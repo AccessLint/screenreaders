@@ -218,25 +218,32 @@ is_local_command() {
 local_command() {
   local test_url pending
   lock_lifecycle
+  if [[ "$1" = configure ]]; then
+    [[ $# = 2 ]] || fail 'Usage: voiceover-vm configure TEST_URL | configure --clear'
+    if [[ "$2" != --clear ]]; then check_url "$2"; fi
+  else
+    [[ $# = 1 ]] || fail "Usage: voiceover-vm $1"
+  fi
+  if [[ "$1" = doctor || "$1" = mcp ]]; then
+    [[ -s "$config/url" ]] || fail 'Run voiceover-vm configure TEST_URL first.'
+    test_url=$(<"$config/url")
+    check_url "$test_url"
+  fi
   if exists "$1"; then
     fail "A VM named $1 already exists. Rename it with tart rename $1 NEW_NAME before using this command."
   fi
-  if [[ "$1" = configure ]]; then
-    [[ $# = 2 ]] || fail 'Usage: voiceover-vm configure TEST_URL | configure --clear'
-    if [[ "$2" = --clear ]]; then
-      rm -f "$config/url"
-      echo 'Test URL cleared. Restart the plugin connection to apply it.'
-      return
-    fi
-    check_url "$2"
-    pending=$(mktemp "$config/url.XXXXXXXX")
-    printf '%s\n' "$2" > "$pending"
-    mv -f "$pending" "$config/url"
-    echo 'Test URL saved on this Mac. Restart the plugin connection to apply it.'
-    return
-  fi
-  [[ $# = 1 ]] || fail "Usage: voiceover-vm $1"
   case "$1" in
+    configure)
+      if [[ "$2" = --clear ]]; then
+        rm -f "$config/url"
+        echo 'Test URL cleared. Restart the plugin connection to apply it.'
+      else
+        pending=$(mktemp "$config/url.XXXXXXXX")
+        printf '%s\n' "$2" > "$pending"
+        mv -f "$pending" "$config/url"
+        echo 'Test URL saved on this Mac. Restart the plugin connection to apply it.'
+      fi
+      ;;
     setup|update) prepare_template "$1" ;;
     start) start_local ;;
     stop) stop_local ;;
@@ -246,9 +253,6 @@ local_command() {
         require_template
         echo "Template ready with $(<"$config/ready") on $(<"$config/base")."
       fi
-      [[ -s "$config/url" ]] || fail 'Run voiceover-vm configure TEST_URL first.'
-      test_url=$(<"$config/url")
-      check_url "$test_url"
       start_local </dev/null >&2
       if [[ "$1" = doctor ]]; then
         if ! printf '' | tart exec -i "$local_vm" "$worker" stdio --test-url "$test_url"; then
