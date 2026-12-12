@@ -165,7 +165,7 @@ type XCTestRunner = (run: XCTestRun, options: XCTestOptions) => Promise<void>;
 
 async function runXCTest(build: XCTestBuild, run: XCTestRun, options: XCTestOptions) {
   options.signal?.throwIfAborted();
-  const xctestrun = await ensureXCTestProducts(build, async () => {
+  const xctestrun = await ensureXCTestProducts({ ...build, signal: options.signal }, async () => {
     const [code, exitSignal] = await runXcodeProcess(
       run,
       'xcodebuild-build.log',

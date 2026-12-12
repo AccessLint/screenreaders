@@ -111,7 +111,7 @@ The SDK verifies the original window before and after each command and holds the
 
 Sessions run one at a time behind a desktop lock. If VoiceOver starts out disabled, the SDK starts it in the background. At shutdown it closes any Safari automation window it opened and restores VoiceOver to its initial enabled state. The cleanup receipt reports the browser and VoiceOver results separately. If cleanup cannot be verified, the lock remains in place alongside the diagnostics directory. Check that directory for the Xcode log and any result bundle XCTest produced.
 
-After an interrupted test, run the installed diagnostics tool on the same Mac and user account. Inspect the status first. Once the test has stopped, use the reported run ID to attempt recovery.
+Use an `AbortSignal` or close the session to let it finish cleanup. If the Node process exits before cleanup, including when a signal terminates it, a Safari automation session or desktop lock can remain. Run the installed diagnostics tool on the same Mac and user account. Inspect the status first. Once the test has stopped, use the reported run ID to attempt recovery.
 
 ```sh
 npx --no-install voiceover-diagnostics status

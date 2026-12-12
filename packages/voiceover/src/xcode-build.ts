@@ -92,10 +92,10 @@ export function observerPath(derivedData: string) {
   return path.join(derivedData, observer);
 }
 
-// Build on the test Mac so npm packages contain only portable sources.
-async function buildObserver(derivedData: string, env: NodeJS.ProcessEnv) {
+async function buildObserver(derivedData: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const native = path.join(__dirname, '..', 'native');
-  await promisify(execFile)(
+  const compilation = promisify(execFile)(
     '/usr/bin/xcrun',
     [
       'swiftc',
@@ -109,13 +109,25 @@ async function buildObserver(derivedData: string, env: NodeJS.ProcessEnv) {
       '-o',
       observerPath(derivedData),
     ],
-    { env, timeout: 60_000 },
+    { env, signal, timeout: 60_000 },
   );
+  const exited = new Promise<void>((resolve) => {
+    compilation.child.once('close', resolve);
+  });
+  try {
+    await compilation;
+  } finally {
+    await exited;
+  }
 }
 
 // Sessions hold the desktop lease across both the build and test processes.
 export async function ensureXCTestProducts(
-  { derivedData, env }: { derivedData: string; env: NodeJS.ProcessEnv },
+  {
+    derivedData,
+    env,
+    signal,
+  }: { derivedData: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
   build: () => Promise<void>,
 ) {
   const complete = path.join(derivedData, completeFile);
@@ -129,7 +141,7 @@ export async function ensureXCTestProducts(
   fs.rmSync(derivedData, { recursive: true, force: true });
   fs.mkdirSync(derivedData, { recursive: true, mode: 0o700 });
   await build();
-  await buildObserver(derivedData, env);
+  await buildObserver(derivedData, env, signal);
 
   const built = artifacts(derivedData);
   if (!built) {
