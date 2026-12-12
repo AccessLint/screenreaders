@@ -1,37 +1,11 @@
-import { openCompanionSession } from '../../voiceover-protocol/src/session-client';
-import {
-  errorMessage,
-  parseTarget,
-  type SessionFor,
-  type VoiceOverTarget,
-} from '../../voiceover-protocol/src/session';
-import { accessSchema } from '../../voiceover-protocol/src/transport';
+import { openLocalSession } from './local-session';
+import { errorMessage, type SessionFor, type VoiceOverTarget } from './session';
 
 export async function openVoiceOver<T extends VoiceOverTarget>(
   input: T,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<SessionFor<T>> {
-  return (await openSession(input, signal)).session as SessionFor<T>;
-}
-
-async function openSession(input: VoiceOverTarget, signal?: AbortSignal) {
-  const target = parseTarget(input);
-  signal?.throwIfAborted();
-  const configuration = process.env.ACCESSLINT_VOICEOVER_COMPANION;
-  if (configuration === undefined) {
-    throw new Error('Open VoiceOver Companion and choose Copy SDK Access in Settings.');
-  }
-
-  let access: ReturnType<typeof accessSchema.parse>;
-  try {
-    access = accessSchema.parse(
-      JSON.parse(Buffer.from(configuration, 'base64url').toString('utf8')),
-    );
-  } catch {
-    throw new Error('Copy fresh SDK access from VoiceOver Companion Settings.');
-  }
-
-  return openCompanionSession(access, target, signal);
+  return (await openLocalSession(input, signal)).session as SessionFor<T>;
 }
 
 export async function withVoiceOver<T, TInput extends VoiceOverTarget = VoiceOverTarget>(
@@ -39,7 +13,7 @@ export async function withVoiceOver<T, TInput extends VoiceOverTarget = VoiceOve
   use: (session: SessionFor<TInput>) => Promise<T> | T,
   { signal }: { signal?: AbortSignal } = {},
 ): Promise<T> {
-  const { session, close, lostFocus } = await openSession(input, signal);
+  const { session, close, lostFocus } = await openLocalSession(input, signal);
 
   const cancel = () => {
     void close(errorMessage(signal?.reason), true);

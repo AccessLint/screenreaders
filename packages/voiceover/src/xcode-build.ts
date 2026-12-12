@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { promisify } from 'node:util';
 
 export const scheme = 'VoiceOverRunner';
 export const configuration = 'Debug';
@@ -12,7 +14,9 @@ const runner = `${testProduct}-Runner`;
 const runnerContents = `Build/Products/${configuration}/${runner}.app/Contents`;
 const testContents = `${runnerContents}/PlugIns/${testBundle}/Contents`;
 const completeFile = 'complete.json';
+const observer = 'Build/Products/voiceover-observer';
 const productFiles = [
+  observer,
   `${runnerContents}/Info.plist`,
   `${runnerContents}/MacOS/${runner}`,
   `${runnerContents}/_CodeSignature/CodeResources`,
@@ -33,7 +37,7 @@ export interface XcodeBuildIdentity {
 
 export function xcodeBuildKey(native: string, identity: XcodeBuildIdentity): string {
   const hash = createHash('sha256');
-  hash.update(JSON.stringify(['build-for-testing', scheme, configuration, identity]));
+  hash.update(JSON.stringify(['build-for-testing', observer, scheme, configuration, identity]));
 
   const inputs = fs
     .readdirSync(native, { recursive: true, encoding: 'utf8' })
@@ -84,8 +88,36 @@ function artifacts(derivedData: string) {
   return { xctestrun, fingerprint: fingerprint.digest('hex') };
 }
 
+export function observerPath(derivedData: string) {
+  return path.join(derivedData, observer);
+}
+
+// Build on the test Mac so npm packages contain only portable sources.
+async function buildObserver(derivedData: string, env: NodeJS.ProcessEnv) {
+  const native = path.join(__dirname, '..', 'native');
+  await promisify(execFile)(
+    '/usr/bin/xcrun',
+    [
+      'swiftc',
+      '-target',
+      'arm64-apple-macos27',
+      '-swift-version',
+      '6',
+      '-parse-as-library',
+      path.join(native, 'VoiceOverAppleEvents.swift'),
+      path.join(native, 'ObserveVoiceOver.swift'),
+      '-o',
+      observerPath(derivedData),
+    ],
+    { env, timeout: 60_000 },
+  );
+}
+
 // Sessions hold the desktop lease across both the build and test processes.
-export async function ensureXCTestProducts(derivedData: string, build: () => Promise<void>) {
+export async function ensureXCTestProducts(
+  { derivedData, env }: { derivedData: string; env: NodeJS.ProcessEnv },
+  build: () => Promise<void>,
+) {
   const complete = path.join(derivedData, completeFile);
   if (fs.statSync(complete, { throwIfNoEntry: false })?.isFile()) {
     const existing = artifacts(derivedData);
@@ -97,6 +129,7 @@ export async function ensureXCTestProducts(derivedData: string, build: () => Pro
   fs.rmSync(derivedData, { recursive: true, force: true });
   fs.mkdirSync(derivedData, { recursive: true, mode: 0o700 });
   await build();
+  await buildObserver(derivedData, env);
 
   const built = artifacts(derivedData);
   if (!built) {

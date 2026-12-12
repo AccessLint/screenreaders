@@ -1,14 +1,9 @@
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import type {
-  ActResult,
-  Observation,
-  ObserveResult,
-  voiceOverActionInput,
-  VoiceOverWindow,
-} from '@accesslint/voiceover-protocol';
+import type { ActResult, Observation, ObserveResult, voiceOverActionInput } from './commands';
+import type { VoiceOverWindow } from './session';
 import type { z } from 'zod';
-import type * as desktopHelpers from './desktop-helpers';
+import * as helpers from './desktop-helpers';
 
 const navigationObservationMs = 500;
 const defaultObservationMs = 1000;
@@ -29,10 +24,10 @@ function describeError(error: unknown) {
   return reason.trim().replace(/^.*?execution error: /is, '') || 'The macOS helper failed.';
 }
 
-export function createVoiceOverActions(helpers: typeof desktopHelpers) {
+export function createVoiceOverActions(observer: string) {
   async function sample(target: VoiceOverWindow, options?: Options): Promise<Observation> {
     await helpers.checkTarget(target, options);
-    const observation = await helpers.sample(options);
+    const observation = await helpers.sample(observer, options);
     await helpers.checkTarget(target, options);
 
     return observation;

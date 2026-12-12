@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { errorMessage } from '@accesslint/voiceover-protocol';
+import { errorMessage } from './session';
 
 import { cacheDirectory, hasErrorCode, type createDesktopJournal } from './desktop-lock';
 import {
@@ -19,6 +19,7 @@ import {
   configuration,
   destination,
   ensureXCTestProducts,
+  observerPath,
   scheme,
   xcodeBuildKey,
 } from './xcode-build';
@@ -43,13 +44,13 @@ interface XCTestBuild {
 
 export function resolveXCTestBuild(): XCTestBuild {
   if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-    throw new Error('VoiceOver Companion requires an Apple silicon Mac.');
+    throw new Error('VoiceOver SDK requires an Apple silicon Mac.');
   }
 
   const macOS = execFileSync('/usr/bin/sw_vers', { encoding: 'utf8' });
 
   if (!(Number(macOS.match(/^ProductVersion:\s*(\d+)/m)?.[1]) >= 27)) {
-    throw new Error('VoiceOver Companion requires macOS 27 or later.');
+    throw new Error('VoiceOver SDK requires macOS 27 or later.');
   }
 
   let env: NodeJS.ProcessEnv;
@@ -69,12 +70,12 @@ export function resolveXCTestBuild(): XCTestBuild {
     version = commandOutput(xcodebuild, ['-version'], env);
   } catch {
     throw new Error(
-      'VoiceOver Companion requires a full Xcode installation. Select it with xcode-select or set DEVELOPER_DIR.',
+      'VoiceOver SDK requires a full Xcode installation. Select it with xcode-select or set DEVELOPER_DIR.',
     );
   }
 
   if (!(Number(version.match(/^Xcode (\d+)/m)?.[1]) >= 27)) {
-    throw new Error('VoiceOver Companion requires Xcode 27 or later.');
+    throw new Error('VoiceOver SDK requires Xcode 27 or later.');
   }
 
   const native = fs.realpathSync(path.join(__dirname, '..', 'native'));
@@ -131,10 +132,11 @@ export function xcodeBuildArguments({ project, derivedData }: XCTestBuild): stri
   ];
 }
 
-export function prepareXCTest(): XCTestRunner {
+export function prepareXCTest() {
   const build = resolveXCTestBuild();
+  const launch: XCTestRunner = (run, options) => runXCTest(build, run, options);
 
-  return (run, options) => runXCTest(build, run, options);
+  return { launch, observer: observerPath(build.derivedData) };
 }
 
 function commandOutput(executable: string, args: string[], env: NodeJS.ProcessEnv): string {
@@ -163,7 +165,7 @@ type XCTestRunner = (run: XCTestRun, options: XCTestOptions) => Promise<void>;
 
 async function runXCTest(build: XCTestBuild, run: XCTestRun, options: XCTestOptions) {
   options.signal?.throwIfAborted();
-  const xctestrun = await ensureXCTestProducts(build.derivedData, async () => {
+  const xctestrun = await ensureXCTestProducts(build, async () => {
     const [code, exitSignal] = await runXcodeProcess(
       run,
       'xcodebuild-build.log',
@@ -299,7 +301,7 @@ async function runXcodeProcess(
 
   const abort = () => cancel(new Error(errorMessage(signal?.reason), { cause: signal?.reason }));
   const timeout = setTimeout(
-    () => cancel(new Error('VoiceOver Companion XCTest timed out.')),
+    () => cancel(new Error('VoiceOver SDK XCTest timed out.')),
     Math.max(0, sessionDeadline - performance.now()),
   );
 

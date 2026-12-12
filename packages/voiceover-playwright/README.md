@@ -8,7 +8,7 @@ The `voiceover`, `safariApp`, and `safariAppContext` fixtures attach the JSON re
 
 Use a logged-in Mac desktop, enable Safari WebDriver, and run the VoiceOver project with one worker. Keep the Safari automation window in the foreground. The runner stops the session and starts cleanup if that window loses focus, even between commands. [Safari setup and system requirements](../voiceover/README.md#requirements)
 
-Open VoiceOver Companion and load its SDK access grant in the shell that starts Playwright. [Companion setup](../voiceover/README.md#use-the-macos-companion-development-build)
+The SDK builds the native runner on first use. Allow extra time for the first test.
 
 Playwright Test can start your application with `webServer`. The fixture opens its own Safari automation window and uses `baseURL` as the starting page. Set `voiceoverURL` to an absolute URL or a path relative to `baseURL` to open a different page. Use the `voiceover` fixture to drive Safari. The adapter disables Playwright's `browser`, `context`, and `page` fixtures.
 
@@ -120,7 +120,7 @@ test('VoiceOver follows focus through checkout', async ({ safariApp }) => {
 
 ## Run the package smoke test
 
-From the packed test consumer on a graphical Mac with Safari automation enabled and an SDK access grant, run the live Safari smoke test. It reads the fixture headings in order and verifies cleanup for Safari and VoiceOver. To test another page, set `VOICEOVER_TEST_URL` to its absolute URL and `VOICEOVER_TEST_HEADING` to the heading VoiceOver should announce.
+From the packed test consumer on a graphical Mac with Safari automation enabled, run the live Safari smoke test. It reads the fixture headings in order and verifies cleanup for Safari and VoiceOver. To test another page, set `VOICEOVER_TEST_URL` to its absolute URL and `VOICEOVER_TEST_HEADING` to the heading VoiceOver should announce.
 
 ```sh
 ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/safari-live.spec.ts --workers=1

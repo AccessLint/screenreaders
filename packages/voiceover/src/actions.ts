@@ -1,4 +1,4 @@
-import type { VoiceOverDesktopCommand } from '../../voiceover-protocol/src/commands';
+import type { VoiceOverDesktopCommand } from './commands';
 
 export const voiceOverActions = {
   Tab: 'tab',

@@ -54,12 +54,11 @@ jobs:
       - name: Run the VoiceOver tests
         run: bun run test:voiceover
       - name: Verify the VoiceOver protocol schema
-        run: bun run --filter @accesslint/voiceover-engine schema:check
+        run: bun run --filter @accesslint/voiceover schema:check
       - name: Type-check VoiceOver tests and scripts
         run: |
-          node_modules/.bin/tsc --noEmit --project packages/voiceover-engine/test/tsconfig.json
-          node_modules/.bin/tsc --noEmit --project packages/voiceover-engine/scripts/tsconfig.json
-          bun run --filter @accesslint/voiceover-mcp check
+          node_modules/.bin/tsc --noEmit --project packages/voiceover/test/tsconfig.json
+          node_modules/.bin/tsc --noEmit --project packages/voiceover/scripts/tsconfig.json
       - name: Pack the VoiceOver packages
         run: |
           mkdir "$RUNNER_TEMP/voiceover-packages"
@@ -84,28 +83,5 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund --no-package-lock ../*.tgz @types/node@22
           "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --project tsconfig.json
           node --test core.test.mjs playwright-session.test.mjs
-      - name: Check the relocated companion bundle
-        run: |
-          companion_dir="$RUNNER_TEMP/voiceover-companion"
-          bash packages/voiceover-engine/companion/build.sh "$companion_dir"
-          relocated_dir="$RUNNER_TEMP/Relocated Companion"
-          mkdir "$relocated_dir"
-          mv "$companion_dir/VoiceOver Companion.app" "$relocated_dir/"
-          bundle="$relocated_dir/VoiceOver Companion.app"
-          /usr/bin/codesign --verify --deep --strict "$bundle"
-          test -x "$bundle/Contents/MacOS/node"
-          if /usr/bin/plutil -extract AccessLintNode raw "$bundle/Contents/Info.plist" >/dev/null 2>&1; then
-            echo "The companion still embeds a build-machine Node path."
-            exit 1
-          fi
-          env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin \
-            "$bundle/Contents/MacOS/node" -e '
-              const assert = require("node:assert/strict");
-              const worker = require(process.argv[1]);
-              assert.equal(typeof worker.createConnectedWorker, "function");
-              assert.equal(typeof worker.embeddedSettings, "function");
-            ' "$bundle/Contents/Resources/connected-worker.cjs"
-          test ! -e "$bundle/Contents/MacOS/voiceover-mcp"
-          test ! -e "$bundle/Contents/Resources/voiceover-mcp.cjs"
       - name: Prepare the XCTest runner
         uses: ./.github/actions/cache-xctest-runner

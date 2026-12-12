@@ -19,7 +19,7 @@ npm --prefix tests/voiceover-aria-at run check
 npm --prefix tests/voiceover-aria-at run list
 ```
 
-For live tests, use a dedicated graphical Mac with an [SDK access grant](../../packages/voiceover/README.md#use-the-macos-companion-development-build). Grant the companion Accessibility and Automation access to System Events and VoiceOver. In VoiceOver Utility, allow AppleScript control and enable cursor tracking. In Safari, enable **Press Tab to highlight each item on a webpage**, then quit Safari so the test fixture can open its own instance. [VoiceOver AppleScript setting](https://support.apple.com/guide/voiceover/cpvougen/mac) · [VoiceOver cursor tracking](https://support.apple.com/guide/voiceover/vo15534/mac)
+For live tests, use a dedicated Mac that meets the [SDK requirements](../../packages/voiceover/README.md#requirements). Grant the app launching the tests Accessibility and Automation access to System Events and VoiceOver. In VoiceOver Utility, allow AppleScript control and enable cursor tracking. In Safari, enable **Press Tab to highlight each item on a webpage**, then quit Safari so the test fixture can open its own instance. [VoiceOver AppleScript setting](https://support.apple.com/guide/voiceover/cpvougen/mac) · [VoiceOver cursor tracking](https://support.apple.com/guide/voiceover/vo15534/mac)
 
 Each run downloads the reference selected by each W3C ARIA-AT plan at the latest upstream revision. Safari loads the resulting local snapshots.
 

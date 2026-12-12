@@ -3,8 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openVoiceOver, withVoiceOver } from '../../voiceover/src';
-import { startCompanion } from '../src/companion-server';
+import { openVoiceOver, withVoiceOver } from '../src';
 import * as desktopHelpers from '../src/desktop-helpers';
 import * as desktopLock from '../src/desktop-lock';
 import * as desktopRunner from '../src/desktop-runner';
@@ -18,7 +17,7 @@ import * as safari from '../src/safari-target';
 
 afterEach(() => mock.restore());
 
-async function withCompanion(
+async function withTestRunner(
   target: RunnerTarget,
   respond: (command: Extract<RunnerRequest, { kind: 'command' }>) => RunnerMessage | undefined,
   use: (lock: string) => Promise<void>,
@@ -26,55 +25,44 @@ async function withCompanion(
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'accesslint-session-test-'));
   const lock = join(directory, 'desktop.lock');
-  spyOn(desktopLock, 'getVoiceOverLockStatus').mockReturnValue({ state: 'free' });
   spyOn(desktopLock, 'acquireDesktopLock').mockImplementation(() => {
     mkdirSync(lock);
 
     return { directory: lock, release() {} };
   });
-  spyOn(desktopRunner, 'prepareXCTest').mockReturnValue(async (run, options) => {
-    expect(options.target).toEqual(target);
-    let owned = false;
-    run.connect((message) => {
-      if (message.kind === 'ack' && message.event === 'target-matched') {
-        owned = true;
-        run.receive({ kind: 'event', event: 'voiceover-owned', initiallyEnabled: false });
-        run.receive({ kind: 'event', event: 'ready' });
-      } else if (message.kind === 'command') {
-        const response = respond(message);
-        if (response) {
-          run.receive(response);
+  spyOn(desktopRunner, 'prepareXCTest').mockReturnValue({
+    observer: 'test-observer',
+    async launch(run, options) {
+      expect(options.target).toEqual(target);
+      let owned = false;
+      run.connect((message) => {
+        if (message.kind === 'ack' && message.event === 'target-matched') {
+          owned = true;
+          run.receive({ kind: 'event', event: 'voiceover-owned', initiallyEnabled: false });
+          run.receive({ kind: 'event', event: 'ready' });
+        } else if (message.kind === 'command') {
+          const response = respond(message);
+          if (response) {
+            run.receive(response);
+          }
         }
+      });
+      run.receive({ kind: 'event', event: 'target-matched' });
+
+      if (options.signal && !options.signal.aborted) {
+        await once(options.signal, 'abort');
       }
-    });
-    run.receive({ kind: 'event', event: 'target-matched' });
 
-    if (options.signal && !options.signal.aborted) {
-      await once(options.signal, 'abort');
-    }
-
-    if (owned && restore) {
-      run.receive({ kind: 'event', event: 'restored' });
-    }
+      if (owned && restore) {
+        run.receive({ kind: 'event', event: 'restored' });
+      }
+    },
   });
 
-  const previousAccess = process.env.ACCESSLINT_VOICEOVER_COMPANION;
-  let host: Awaited<ReturnType<typeof startCompanion>> | undefined;
   try {
-    host = await startCompanion(() => {});
-    process.env.ACCESSLINT_VOICEOVER_COMPANION = host.authorize();
     await use(lock);
   } finally {
-    try {
-      await host?.shutdown();
-    } finally {
-      if (previousAccess === undefined) {
-        delete process.env.ACCESSLINT_VOICEOVER_COMPANION;
-      } else {
-        process.env.ACCESSLINT_VOICEOVER_COMPANION = previousAccess;
-      }
-      rmSync(directory, { recursive: true, force: true });
-    }
+    rmSync(directory, { recursive: true, force: true });
   }
 }
 
@@ -94,7 +82,7 @@ test('the SDK reads and moves in Safari, then restores VoiceOver and releases th
     },
   }));
   const operations: RunnerOperation[] = [];
-  await withCompanion(
+  await withTestRunner(
     { kind: 'safari', titleMarker },
     ({ operation, sequence }) => {
       operations.push(operation);
@@ -142,7 +130,7 @@ test('the SDK dispatches one guarded key to a foreground app and captures the re
     return { timeMs: Date.now(), phrase: label, voiceOverCursor: label, keyboardCursor: label };
   });
 
-  await withCompanion(
+  await withTestRunner(
     { kind: 'application', applicationId },
     ({ operation, sequence }) => {
       expect(operation).toBe('scope');
@@ -195,7 +183,7 @@ test('the SDK queues commands in order and skips commands cancelled while waitin
   });
 
   const operations: RunnerOperation[] = [];
-  await withCompanion(
+  await withTestRunner(
     { kind: 'application', applicationId },
     ({ operation, sequence }) => {
       operations.push(operation);
@@ -261,7 +249,7 @@ test('closing the session interrupts queued commands before dispatch', async () 
   const started = once(runner, 'command');
   const operations: RunnerOperation[] = [];
 
-  await withCompanion(
+  await withTestRunner(
     { kind: 'application', applicationId },
     ({ operation }) => {
       operations.push(operation);
@@ -314,7 +302,7 @@ test('cancelling Safari confirmation closes the browser before releasing the des
     },
   }));
 
-  await withCompanion(
+  await withTestRunner(
     { kind: 'safari', titleMarker },
     () => {
       throw new Error('XCTest received a command during startup.');
@@ -337,7 +325,7 @@ test('cancelling Safari confirmation closes the browser before releasing the des
 test('focus loss interrupts a command with the dispatch reported by XCTest', async () => {
   const applicationId = 'com.apple.TextEdit';
 
-  await withCompanion(
+  await withTestRunner(
     { kind: 'application', applicationId },
     ({ sequence }) => ({
       kind: 'event',
@@ -363,7 +351,7 @@ test('focus loss interrupts a command with the dispatch reported by XCTest', asy
 test('closing without a VoiceOver restoration receipt retains the desktop lock', async () => {
   const applicationId = 'com.apple.TextEdit';
 
-  await withCompanion(
+  await withTestRunner(
     { kind: 'application', applicationId },
     () => {
       throw new Error('XCTest received a command before closing.');
@@ -377,5 +365,65 @@ test('closing without a VoiceOver restoration receipt retains the desktop lock',
       expect(existsSync(lock)).toBe(true);
     },
     { restore: false },
+  );
+});
+
+test('invalid targets and pre-cancelled sessions stop before desktop setup', async () => {
+  const prepare = spyOn(desktopRunner, 'prepareXCTest');
+  await expect(openVoiceOver('file:///tmp/test')).rejects.toThrow('HTTP or HTTPS');
+  await expect(
+    openVoiceOver('https://example.com/', { signal: AbortSignal.abort(new Error('cancelled')) }),
+  ).rejects.toThrow('cancelled');
+  expect(prepare).not.toHaveBeenCalled();
+});
+
+test('a failed callback releases the desktop before surfacing the original error', async () => {
+  const applicationId = 'com.apple.TextEdit';
+  const failure = new Error('test failed');
+  await withTestRunner(
+    { kind: 'application', applicationId },
+    () => {
+      throw new Error('Unexpected command');
+    },
+    async (lock) => {
+      await expect(
+        withVoiceOver(applicationId, () => {
+          expect(existsSync(lock)).toBe(true);
+          throw failure;
+        }),
+      ).rejects.toBe(failure);
+      expect(existsSync(lock)).toBe(false);
+    },
+  );
+});
+
+test('the SDK validates commands locally and keeps receipts after close', async () => {
+  const applicationId = 'com.apple.TextEdit';
+  const operations: RunnerOperation[] = [];
+  await withTestRunner(
+    { kind: 'application', applicationId },
+    ({ operation, sequence }) => {
+      operations.push(operation);
+
+      return { kind: 'reply', reply: { sequence, dispatch: 'sent', speech: 'Text' } };
+    },
+    async () => {
+      const request = { id: 'first', command: { kind: 'read' } } as const;
+      const session = await openVoiceOver(applicationId);
+      try {
+        const extra = { kind: 'read', direction: 'forward' } as const;
+        await expect(session.run({ id: 'invalid', command: extra })).rejects.toThrow(
+          'Provide read or move',
+        );
+        expect(await session.run(request)).toMatchObject({ outcome: 'completed' });
+      } finally {
+        await session.close();
+      }
+      expect(session.receipt(request.id)).toEqual(await session.run(request));
+      expect(
+        await session.run({ id: 'first', command: { kind: 'move', direction: 'forward' } }),
+      ).toMatchObject({ outcome: 'blocked', dispatch: 'not-sent' });
+      expect(operations).toEqual(['read']);
+    },
   );
 });

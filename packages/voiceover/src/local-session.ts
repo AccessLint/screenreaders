@@ -1,6 +1,9 @@
 import {
   desktopCommandSchema,
-  directions,
+  navigationCommandSchema,
+  type VoiceOverDesktopCommand,
+} from './commands';
+import {
   errorMessage,
   type PendingReceipt,
   parseTarget,
@@ -12,15 +15,13 @@ import {
   type VoiceOverCommand,
   VoiceOverCommandError,
   type VoiceOverCommandReceipt,
-  type VoiceOverDesktopCommand,
   type VoiceOverDesktopCommandReceipt,
   type VoiceOverSession,
   VoiceOverStartupError,
   type VoiceOverTarget,
   type VoiceOverWindow,
-} from '@accesslint/voiceover-protocol';
+} from './session';
 import { createVoiceOverActions } from './desktop-actions';
-import * as desktopHelpers from './desktop-helpers';
 import { acquireDesktopLock, createDesktopJournal } from './desktop-lock';
 import { createDesktopRunner, prepareXCTest, XCTestCommandError } from './desktop-runner';
 import type { RunnerOperation, RunnerTarget } from './runner-protocol';
@@ -35,15 +36,12 @@ const commandLimit = 256;
 type RunnerReceipt = VoiceOverCommandReceipt & { target?: VoiceOverWindow };
 
 function operation(command: VoiceOverCommand): RunnerOperation {
-  if (command?.kind === 'read') {
-    return 'read';
+  const parsed = navigationCommandSchema.safeParse(command);
+  if (!parsed.success) {
+    throw new Error('Provide read or move with a supported VoiceOver direction.');
   }
 
-  if (command?.kind === 'move' && directions.includes(command.direction)) {
-    return command.direction;
-  }
-
-  throw new Error('Provide read or move with a supported VoiceOver direction.');
+  return parsed.data.kind === 'read' ? 'read' : parsed.data.direction;
 }
 
 function blocked(reason: string): RejectedReceipt {
@@ -62,10 +60,10 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
       ? 'The Safari automation window lost focus.'
       : 'The target application window lost focus.';
   openingSignal?.throwIfAborted();
-  const launch = prepareXCTest();
+  const { launch, observer } = prepareXCTest();
   const journal = createDesktopJournal(acquireDesktopLock());
   const runner = createDesktopRunner(launch, journal, interruptForFocusLoss);
-  const desktopActions = createVoiceOverActions(desktopHelpers);
+  const desktopActions = createVoiceOverActions(observer);
   const safari = 'url' in target ? createSafariTarget(target.url, journal) : undefined;
 
   const stop = new AbortController();
@@ -519,5 +517,5 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     },
   };
 
-  return { session, close, finished, lostFocus: () => (focusLost ? focusLostReason : undefined) };
+  return { session, close, lostFocus: () => (focusLost ? focusLostReason : undefined) };
 }

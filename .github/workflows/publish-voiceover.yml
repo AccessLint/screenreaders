@@ -34,9 +34,7 @@ jobs:
       - name: Run the VoiceOver tests
         run: bun run test:voiceover
       - name: Verify the VoiceOver protocol schema
-        run: bun run --filter @accesslint/voiceover-engine schema:check
-      - name: Type-check the VoiceOver MCP server
-        run: bun run --filter @accesslint/voiceover-mcp check
+        run: bun run --filter @accesslint/voiceover schema:check
       - name: Stage SDK on npm with provenance
         working-directory: packages/voiceover
         run: npm stage publish . --access public --provenance

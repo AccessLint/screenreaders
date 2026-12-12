@@ -1,4 +1,4 @@
-export type { VoiceOverDesktopCommand } from '../../voiceover-protocol/src/commands';
+export type { VoiceOverDesktopCommand } from './commands';
 export {
   VoiceOverCommandError,
   VoiceOverStartupError,
@@ -14,6 +14,6 @@ export {
   type VoiceOverSessionStatus,
   type VoiceOverTarget,
   type VoiceOverWindow,
-} from '../../voiceover-protocol/src/session';
+} from './session';
 export { type VoiceOverActionLabel, voiceOverActions } from './actions';
 export { openVoiceOver, withVoiceOver } from './voiceover';

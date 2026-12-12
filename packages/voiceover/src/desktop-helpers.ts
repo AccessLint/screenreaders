@@ -1,15 +1,10 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import {
-  type Observation,
-  sampleSchema,
-  type voiceOverActionInput,
-  type VoiceOverWindow,
-} from '@accesslint/voiceover-protocol';
+import { type Observation, sampleSchema, type voiceOverActionInput } from './commands';
+import type { VoiceOverWindow } from './session';
 import type { z } from 'zod';
 
 const inputScript = join(__dirname, '../native/send-key.applescript');
-const voiceOverObserver = join(__dirname, 'voiceover-observer');
 const maxOutput = 256 * 1024;
 
 type Options = { signal?: AbortSignal };
@@ -96,7 +91,10 @@ export async function sendKey(
   await runNative('/usr/bin/osascript', args, signal);
 }
 
-export async function sample({ signal }: Options = {}): Promise<Observation> {
+export async function sample(
+  voiceOverObserver: string,
+  { signal }: Options = {},
+): Promise<Observation> {
   const output = await runNative(voiceOverObserver, [], signal);
   const timeMs = Date.now();
 
