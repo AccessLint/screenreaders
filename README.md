@@ -20,7 +20,7 @@ brew install openai/tools/softnet openai/tools/tart accesslint/tap/voiceover-vm
 voiceover-vm setup
 ```
 
-With `voiceover-vm` 0.5.0 or later, setup installs `voiceover-mcp` and starts VoiceOver automatically. [Grant any missing permissions inside the VM](packages/voiceover-mcp/README.md#grant-permissions-in-the-vm). Setup checks that the observer can read the VoiceOver cursor, then shuts down the template.
+With `voiceover-vm` 0.5.0 or later, setup installs `voiceover-mcp` and starts VoiceOver automatically. [Grant any missing permissions inside the VM](packages/voiceover-mcp/README.md#grant-permissions-in-the-vm). If macOS asks for a password inside the VM, the default is `admin`. Setup checks that the observer can read the VoiceOver cursor, then shuts down the template.
 
 Once the template is ready, run this on your Mac to start and check the working VM.
 

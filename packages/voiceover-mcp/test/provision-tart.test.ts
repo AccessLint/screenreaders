@@ -119,6 +119,7 @@ test('setup starts VoiceOver in the template once and resumes without relaunchin
   const pending = run('setup');
   assert.equal(pending.status, 1);
   assert.match(pending.stderr, /allow AccessLint VoiceOver Observer/);
+  assert.doesNotMatch(pending.stderr, /password/);
   assert.doesNotMatch(calls(), /authorize/);
   assert.match(
     calls(),
@@ -163,10 +164,14 @@ test(
     writeFileSync(join(home, 'pending'), '');
     writeFileSync(join(home, 'scripting-off'), '');
     const output = interactiveSetup();
+    assert.match(output, /default username and password are both 'admin'/);
+    assert.match(output, /System Settings.*VM password.*'admin'/);
+    assert.match(output, /Never enter your Mac's password in the VM/);
     assert.match(output, /template is ready/);
     assert.doesNotMatch(output, /Press Return|Private speech/);
     assert.equal(calls().match(/voiceover-mcp authorize/g)?.length, 1);
     assert.equal(calls().match(/open -b com.apple.VoiceOverUtility/g)?.length, 1);
+    assert.doesNotMatch(interactiveSetup(), /password/);
     ok('start');
   },
 );
