@@ -3,6 +3,10 @@ set -euo pipefail
 
 echo "$*" >> "$HOME/calls"
 case "$1" in
+  ip)
+    [[ "$(<"$HOME/$2/state")" = running && ! -e "$HOME/no-ip" ]] || exit 1
+    echo '192.0.2.42'
+    ;;
   get)
     [[ -d "$HOME/$2" ]] || exit 2
     printf '{"State":"%s","MACAddress":"%s"}\n' "$(<"$HOME/$2/state")" "$(<"$HOME/$2/id")"

@@ -26,6 +26,16 @@ function harness(t: TestContext) {
   const tart = join(home, 'tart');
   copyFileSync(new URL('./fake-tart.sh', import.meta.url), tart);
   chmodSync(tart, 0o700);
+  writeFileSync(
+    join(home, 'ssh'),
+    `#!/bin/bash
+set -eu
+test ! -e "$HOME/Library/Application Support/AccessLint/VoiceOverVM/lifecycle.lock"
+/usr/bin/ssh -G "$@" > "$HOME/ssh-config"
+if [[ -e "$HOME/ssh-failure" ]]; then exit 255; fi
+`,
+    { mode: 0o700 },
+  );
   const env = {
     HOME: home,
     PATH: `${home}:/usr/bin:/bin`,
@@ -88,6 +98,70 @@ test(
     );
   },
 );
+
+test('forward validates one TCP port before consulting Tart', mac, (t) => {
+  const { home, run, ok } = harness(t);
+  assert.match(ok('--help'), /voiceover-vm forward PORT/);
+  for (const args of [
+    [],
+    ['0'],
+    ['-1'],
+    ['65536'],
+    ['03000'],
+    ['1+2'],
+    ['3000:80'],
+    ['3000', '4000'],
+  ]) {
+    const result = run('forward', ...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Usage: voiceover-vm forward PORT/);
+  }
+  assert.equal(existsSync(join(home, 'calls')), false);
+  assert.equal(existsSync(join(home, 'ssh-config')), false);
+});
+
+test('forward starts the local clone and leaves it available for MCP', mac, (t) => {
+  const { home, run, ok, calls, input } = harness(t);
+  assert.match(run('forward', '3000').stderr, /voiceover-vm setup/);
+  ok('setup');
+  const result = run('forward', '3000');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /http:\/\/127\.0\.0\.1:3000\//);
+  const config = readFileSync(join(home, 'ssh-config'), 'utf8');
+  assert.match(config, /^user admin$/m);
+  assert.match(config, /^hostname 192\.0\.2\.42$/m);
+  assert.match(config, /^sessiontype none$/m);
+  assert.match(config, /^exitonforwardfailure yes$/m);
+  assert.match(config, /^stricthostkeychecking ask$/m);
+  assert.match(config, /^hostkeyalias accesslint-voiceover-local-/m);
+  assert.deepEqual(config.match(/^remoteforward .+$/gm), [
+    'remoteforward [127.0.0.1]:3000 [localhost]:3000',
+  ]);
+  assert.doesNotMatch(calls(), /enroll|services|cloudflared|stdio/);
+  assert.match(calls(), new RegExp(`ip ${local} --resolver=agent --wait=30`));
+  assert.equal(ok('mcp'), input);
+  ok('forward', '65535');
+  assert.match(readFileSync(join(home, 'ssh-config'), 'utf8'), /:65535 .*:65535$/m);
+  assert.equal(calls().match(/^clone /gm)?.length, 2);
+});
+
+test('forward refuses enrolled clones and propagates lookup and SSH failures', mac, (t) => {
+  const { home, run, ok } = harness(t);
+  ok('setup');
+  ok('start');
+  const directory = join(home, local, 'Library/Application Support/AccessLint/VoiceOverMCP');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'enrollment.json'), '{}');
+  assert.match(run('forward', '3000').stderr, /dedicated local VM/);
+  rmSync(join(directory, 'enrollment.json'));
+  writeFileSync(join(home, 'no-ip'), '');
+  assert.match(run('forward', '3000').stderr, /IP address/);
+  assert.equal(existsSync(join(home, 'ssh-config')), false);
+  rmSync(join(home, 'no-ip'));
+  writeFileSync(join(home, 'ssh-failure'), '');
+  assert.equal(run('forward', '3000').status, 255);
+  ok('stop');
+});
 
 test('doctor flags a worker that requires an upfront URL', mac, (t) => {
   const { home, run, ok, calls } = harness(t);
