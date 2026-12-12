@@ -121,6 +121,89 @@ require_template() {
   [[ "$(vm_field "$template" State)" = stopped ]] || fail 'The template must be stopped. Run voiceover-vm setup to finish.'
 }
 
+start_voiceover() {
+  local deadline
+  if ! tart exec "$template" /usr/bin/pgrep -x VoiceOver >/dev/null; then
+    tart exec "$template" /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
+    tart exec "$template" /usr/bin/open -b com.apple.VoiceOver
+  fi
+  deadline=$((SECONDS + 30))
+  until tart exec "$template" /usr/bin/lsappinfo find bundleID=com.apple.VoiceOver | grep -q '^ASN:'; do
+    if (( SECONDS >= deadline )); then
+      fail "VoiceOver did not start in $template. Check the guest desktop and rerun voiceover-vm setup."
+    fi
+    sleep 1
+  done
+}
+
+observer_status() {
+  tart exec -i "$1" /bin/bash -s <<'GUEST'
+set -euo pipefail
+umask 077
+app='/opt/homebrew/opt/voiceover-mcp/libexec/packages/voiceover/native/darwin-arm64/AccessLint VoiceOver Observer.app'
+directory=$(mktemp -d)
+trap 'rm -f "$directory/permissions" "$directory/scripting"; rmdir "$directory"' EXIT
+
+check() {
+  local step=$1 reply="$directory/$1" code
+  shift
+  /usr/bin/open -n -g -a "$app" --stdout "$reply" --args --reply "$@"
+  for _ in {1..80}; do
+    if [[ -s "$reply" ]] && code=$(/usr/bin/plutil -extract code raw -expect integer -o - "$reply" 2>/dev/null); then
+      if [[ "$code" != 0 ]]; then
+        echo "$step"
+        exit 0
+      fi
+      return
+    fi
+    sleep 0.1
+  done
+  echo "No valid observer reply during the $step check." >&2
+  exit 1
+}
+
+check permissions preflight
+check scripting
+if ! /usr/bin/plutil -extract output raw -expect string -o - "$directory/scripting" 2>/dev/null |
+  /usr/bin/plutil -extract voiceOverCursor raw -expect string -o /dev/null - >/dev/null 2>&1; then
+  echo 'The VoiceOver observer returned an invalid sample.' >&2
+  exit 1
+fi
+echo ready
+GUEST
+}
+
+verify_template() {
+  local status deadline=$((SECONDS + 300)) requested=false opened=false
+  while true; do
+    status=$(observer_status "$template") || fail "Could not check the signed observer in $template. Check the guest and rerun voiceover-vm setup."
+    case "$status" in
+      ready) return ;;
+      permissions)
+        if [[ "$requested" = false ]]; then
+          echo "In $template, allow AccessLint VoiceOver Observer to control VoiceOver and grant it Accessibility (Device Control and Data Access on macOS 27.2)." >&2
+          [[ -t 0 ]] || break
+          requested=true
+          tart exec "$template" "$worker" authorize || echo 'Waiting for approval in System Settings → Privacy & Security…' >&2
+          continue
+        fi
+        ;;
+      scripting)
+        if [[ "$opened" = false ]]; then
+          echo "In $template, enable 'Allow VoiceOver to be controlled with AppleScript' in VoiceOver Utility → General." >&2
+          [[ -t 0 ]] || break
+          opened=true
+          tart exec "$template" /usr/bin/open -b com.apple.VoiceOverUtility
+        fi
+        ;;
+      *) fail "Could not verify the observer in $template." ;;
+    esac
+    if (( SECONDS >= deadline )); then break; fi
+    sleep 2
+  done
+  fail 'Run voiceover-vm setup again in an interactive terminal to finish approval in the guest.'
+}
+
 prepare_template() {
   [[ -z "${VOICEOVER_MCP_ARCHIVE:-}" ]] || fail 'The template uses the signed Homebrew worker. Use --local for a development archive.'
   if exists "$template"; then
@@ -147,12 +230,8 @@ prepare_template() {
     install_guest "$template"
   fi
   tart exec "$template" /usr/bin/sudo -n /usr/bin/safaridriver --enable
-  echo "In $template, start VoiceOver and enable AppleScript control in VoiceOver Utility."
-  echo 'Allow AccessLint VoiceOver Observer to control VoiceOver and grant it Accessibility (Device Control and Data Access on macOS 27.2).'
-  until tart exec "$template" "$worker" authorize; do
-    [[ -t 0 ]] || fail 'Finish approval in the guest, then rerun voiceover-vm setup.'
-    read -r -p 'Press Return when ready to check permissions again. ' _
-  done
+  start_voiceover
+  verify_template
   require_local "$template"
   require_idle "$template"
   tart exec "$template" "$brew_bin" list --versions "$formula" > "$config/pending"

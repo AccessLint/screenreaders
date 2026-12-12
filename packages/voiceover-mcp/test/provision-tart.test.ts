@@ -63,7 +63,20 @@ if [[ -e "$HOME/ssh-failure" ]]; then exit 255; fi
 
   const calls = () => readFileSync(join(home, 'calls'), 'utf8');
 
-  return { home, run, ok, calls, input };
+  function interactiveSetup() {
+    const result = spawnSync('/usr/bin/script', ['-q', '/dev/null', '/bin/bash', script, 'setup'], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: 15_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+
+    return result.stdout;
+  }
+
+  return { home, run, ok, calls, input, interactiveSetup };
 }
 
 test(
@@ -96,6 +109,65 @@ test(
       existsSync(join(home, 'Library/Application Support/AccessLint/VoiceOverVM/url')),
       false,
     );
+  },
+);
+
+test('setup starts VoiceOver in the template once and resumes without relaunching it', mac, (t) => {
+  const { home, run, ok, calls } = harness(t);
+  writeFileSync(join(home, 'slow-launch'), '');
+  writeFileSync(join(home, 'pending'), '');
+  const pending = run('setup');
+  assert.equal(pending.status, 1);
+  assert.match(pending.stderr, /allow AccessLint VoiceOver Observer/);
+  assert.doesNotMatch(calls(), /authorize/);
+  assert.match(
+    calls(),
+    /defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true/,
+  );
+  assert.match(calls(), new RegExp(`exec ${template} /usr/bin/open -b com.apple.VoiceOver$`, 'm'));
+  rmSync(join(home, 'pending'));
+  ok('setup');
+  ok('update');
+  assert.equal(calls().match(/open -b com.apple.VoiceOver$/gm)?.length, 1);
+  assert.equal(calls().match(/^clone /gm)?.length, 1);
+});
+
+test(
+  'setup requires a real observer read before cloning and keeps speech in the guest',
+  mac,
+  (t) => {
+    const { home, run, ok, calls } = harness(t);
+    writeFileSync(join(home, 'scripting-off'), '');
+    const incomplete = run('setup');
+    assert.equal(incomplete.status, 1);
+    assert.match(incomplete.stderr, /Allow VoiceOver to be controlled with AppleScript/);
+    assert.notEqual(run('start').status, 0);
+    assert.doesNotMatch(calls(), /authorize|^stop /m);
+    rmSync(join(home, 'scripting-off'));
+    writeFileSync(join(home, 'invalid-observation'), '');
+    assert.equal(run('setup').status, 1);
+    assert.notEqual(run('start').status, 0);
+    rmSync(join(home, 'invalid-observation'));
+    const resumed = run('setup');
+    assert.equal(resumed.status, 0, resumed.stderr);
+    assert.doesNotMatch(resumed.stdout + resumed.stderr, /Private speech/);
+    ok('start');
+  },
+);
+
+test(
+  'interactive setup waits for approvals without asking for Return or repeatedly prompting',
+  mac,
+  (t) => {
+    const { home, interactiveSetup, ok, calls } = harness(t);
+    writeFileSync(join(home, 'pending'), '');
+    writeFileSync(join(home, 'scripting-off'), '');
+    const output = interactiveSetup();
+    assert.match(output, /template is ready/);
+    assert.doesNotMatch(output, /Press Return|Private speech/);
+    assert.equal(calls().match(/voiceover-mcp authorize/g)?.length, 1);
+    assert.equal(calls().match(/open -b com.apple.VoiceOverUtility/g)?.length, 1);
+    ok('start');
   },
 );
 
