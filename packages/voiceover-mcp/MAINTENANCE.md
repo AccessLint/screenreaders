@@ -14,6 +14,10 @@ Read `speech` from the command response. A read reports `cursor-text`. A move re
 
 ## Manage a local VM
 
+Run `voiceover-vm setup` in an interactive terminal for the first setup. It skips VoiceOver Quick Start when launching VoiceOver and waits up to five minutes for approvals in the guest. If you denied a prompt, check **System Settings → Privacy & Security → Automation** for the observer’s access to VoiceOver, then review the [remaining guest permissions](README.md#grant-permissions-in-the-vm). Retry setup to resume the same template.
+
+With noninteractive input, setup checks existing grants without requesting new ones. A missing permission or failed VoiceOver read leaves the template unavailable for cloning. The read stays in the guest and does not open Safari. Setup skips an already prepared, stopped template. Use `voiceover-vm update` to refresh the worker and repeat the checks.
+
 | Host command | Effect |
 | --- | --- |
 | `voiceover-vm start` | Start the working VM before connecting a client with a short startup timeout. |

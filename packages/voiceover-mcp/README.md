@@ -14,7 +14,7 @@ brew install openai/tools/softnet openai/tools/tart accesslint/tap/voiceover-vm
 
 If you already have `voiceover-vm` 0.1.0, run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` before setup. Template support starts with the 0.2.0 host CLI.
 
-Run setup once to create a reusable macOS template. It installs the signed worker and prebuilt observer, then enables Safari WebDriver.
+Run setup once in an interactive terminal to create a reusable macOS template. Setup installs the signed worker and prebuilt observer, enables Safari WebDriver and starts VoiceOver in the guest.
 
 ```sh
 voiceover-vm setup
@@ -24,10 +24,13 @@ Keep the template free of sign-ins, credentials, and test data. Every clone copi
 
 ### Grant permissions in the VM
 
-1. Turn on VoiceOver in the VM. In **VoiceOver Utility → General**, enable **Allow VoiceOver to be controlled with AppleScript**.
-2. Allow **AccessLint VoiceOver Observer** to control VoiceOver when macOS asks.
-3. In **System Settings → Privacy & Security**, grant the observer **Accessibility** access (**Device Control and Data Access** on macOS 27.2).
-4. Press Return in the host terminal if prompted. Setup verifies the permissions and shuts down the template.
+Complete any missing approvals inside the VM. Host CLI 0.4.0 and earlier or a direct hosted install may ask you to start VoiceOver manually.
+
+1. Allow **AccessLint VoiceOver Observer** to control VoiceOver when macOS asks.
+2. In **System Settings → Privacy & Security**, grant the observer **Accessibility** access (**Device Control and Data Access** on macOS 27.2).
+3. In **VoiceOver Utility → General**, enable **Allow VoiceOver to be controlled with AppleScript**. Setup opens the utility if it can't read VoiceOver after permission checks pass.
+
+Setup checks again automatically, reads VoiceOver once to confirm scripting works, then shuts down the template. Older host versions may ask you to press Return. If setup times out, run `voiceover-vm setup` again to resume. [Template troubleshooting](MAINTENANCE.md#manage-a-local-vm)
 
 ### Check the working VM
 
