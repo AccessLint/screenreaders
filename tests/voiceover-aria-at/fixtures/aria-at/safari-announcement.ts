@@ -113,7 +113,7 @@ async function press(session: SafariSession, key: Key, matches?: AnnouncementMat
     command: {
       kind: 'act',
       action: voiceOverActions[key],
-      observationMs: matches ? 3500 : 1000,
+      observationMs: 3500,
     },
   });
 
