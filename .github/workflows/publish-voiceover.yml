@@ -7,7 +7,28 @@ permissions:
   contents: read
 
 jobs:
+  observer:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+      - name: Build the Apple Events observer
+        run: |
+          node packages/voiceover/scripts/build-observer.mjs
+          tar -C packages/voiceover -cf "$RUNNER_TEMP/voiceover-observer.tar" "native/darwin-arm64/AccessLint VoiceOver Observer.app"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          path: ${{ runner.temp }}/voiceover-observer.tar
+          archive: false
+
   publish:
+    needs: observer
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,6 +56,15 @@ jobs:
         run: bun run test:voiceover
       - name: Verify the VoiceOver protocol schema
         run: bun run --filter @accesslint/voiceover schema:check
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: voiceover-observer.tar
+          path: ${{ runner.temp }}
+          skip-decompress: true
+      - name: Install the prebuilt observer into the package
+        run: |
+          tar -xf "$RUNNER_TEMP/voiceover-observer.tar" -C packages/voiceover
+          test -x "packages/voiceover/native/darwin-arm64/AccessLint VoiceOver Observer.app/Contents/MacOS/voiceover-observer"
       - name: Stage SDK on npm with provenance
         working-directory: packages/voiceover
         run: npm stage publish . --access public --provenance

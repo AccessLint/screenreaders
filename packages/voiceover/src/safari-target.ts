@@ -80,7 +80,7 @@ async function stopDriver(driver: ChildProcess, exited: Promise<void>) {
   }
 }
 
-export function createSafariTarget(url: string, journal: SafariJournal) {
+export function createSafariTarget(url: string, journal: SafariJournal, stayOnTarget = false) {
   const marker = `AccessLint VoiceOver ${randomUUID()}`;
   let endpoint: string;
   let driver: ChildProcess | undefined;
@@ -89,7 +89,7 @@ export function createSafariTarget(url: string, journal: SafariJournal) {
   let sessionPath: string | undefined;
   let sessionRequested = false;
   let sessionRejected = false;
-  let originalTitle: string;
+  let originalTitle: string | undefined;
   let windowHandle: string;
 
   async function request(
@@ -129,6 +129,23 @@ export function createSafariTarget(url: string, journal: SafariJournal) {
       throw new Error(
         'The original Safari WebDriver page is no longer the only open automation page.',
       );
+    }
+
+    if (stayOnTarget) {
+      const current = z.string().parse(await request('GET', `${sessionPath}/url`, signal));
+      if (new URL(current).href !== new URL(url).href) {
+        throw new Error('Safari navigated away from the configured VoiceOver test URL.');
+      }
+
+      if (originalTitle !== undefined) {
+        const title = await request('POST', `${sessionPath}/execute/sync`, signal, {
+          script: 'return document.title;',
+          args: [],
+        });
+        if (title !== marker) {
+          throw new Error('The original Safari automation window lost its VoiceOver marker.');
+        }
+      }
     }
   }
 
@@ -213,6 +230,9 @@ export function createSafariTarget(url: string, journal: SafariJournal) {
 
     async confirm(signal: AbortSignal) {
       await verify(signal);
+      if (stayOnTarget) {
+        return marker;
+      }
       const restored = await request('POST', `${sessionPath}/execute/sync`, signal, {
         script:
           'if (document.title !== arguments[0]) return false; document.title = arguments[1]; return true;',
@@ -223,6 +243,8 @@ export function createSafariTarget(url: string, journal: SafariJournal) {
           'The Safari page title changed before VoiceOver attachment could be confirmed.',
         );
       }
+
+      return originalTitle;
     },
 
     verify,

@@ -7,6 +7,7 @@
     "lib",
     "native/send-key.applescript",
     "native/*.swift",
+    "native/darwin-arm64/AccessLint VoiceOver Observer.app",
     "native/VoiceOverBundleIdentifier.plist",
     "native/VoiceOverRunner.xcodeproj/project.pbxproj",
     "native/VoiceOverRunner.xcodeproj/xcshareddata/xcschemes/*.xcscheme"
@@ -35,6 +36,7 @@
   },
   "scripts": {
     "build": "rimraf lib && tsc",
+    "build:observer": "node scripts/build-observer.mjs",
     "prepack": "bun run build",
     "schema:generate": "bun scripts/export-runner-schema.ts",
     "schema:check": "bun scripts/export-runner-schema.ts --check",

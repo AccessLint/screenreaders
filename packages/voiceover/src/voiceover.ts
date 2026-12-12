@@ -1,19 +1,24 @@
 import { openLocalSession } from './local-session';
-import { errorMessage, type SessionFor, type VoiceOverTarget } from './session';
+import {
+  errorMessage,
+  type SessionFor,
+  type VoiceOverSessionOptions,
+  type VoiceOverTarget,
+} from './session';
 
 export async function openVoiceOver<T extends VoiceOverTarget>(
   input: T,
-  { signal }: { signal?: AbortSignal } = {},
+  { signal, backend }: VoiceOverSessionOptions = {},
 ): Promise<SessionFor<T>> {
-  return (await openLocalSession(input, signal)).session as SessionFor<T>;
+  return (await openLocalSession(input, signal, backend)).session as SessionFor<T>;
 }
 
 export async function withVoiceOver<T, TInput extends VoiceOverTarget = VoiceOverTarget>(
   input: TInput,
   use: (session: SessionFor<TInput>) => Promise<T> | T,
-  { signal }: { signal?: AbortSignal } = {},
+  { signal, backend }: VoiceOverSessionOptions = {},
 ): Promise<T> {
-  const { session, close, lostFocus } = await openLocalSession(input, signal);
+  const { session, close, lostFocus } = await openLocalSession(input, signal, backend);
 
   const cancel = () => {
     void close(errorMessage(signal?.reason), true);

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>voiceover-observer</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>CFBundleIdentifier</key>
+    <string>com.accesslint.voiceover.observer</string>
+    <key>CFBundleName</key>
+    <string>AccessLint VoiceOver Observer</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Read VoiceOver announcements and move its cursor during Safari accessibility tests.</string>
+</dict>
+</plist>

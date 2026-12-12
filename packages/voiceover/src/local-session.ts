@@ -11,6 +11,7 @@ import {
   type SessionCommand,
   type SessionReceipt,
   type VoiceOverApplicationSession,
+  type VoiceOverBackend,
   type VoiceOverCleanup,
   type VoiceOverCommand,
   VoiceOverCommandError,
@@ -21,6 +22,7 @@ import {
   type VoiceOverTarget,
   type VoiceOverWindow,
 } from './session';
+import { checkAppleEvents, createAppleEventsRunner } from './apple-events-runner';
 import { createVoiceOverActions } from './desktop-actions';
 import { acquireDesktopLock, createDesktopJournal } from './desktop-lock';
 import { createDesktopRunner, prepareXCTest, XCTestCommandError } from './desktop-runner';
@@ -53,18 +55,51 @@ interface CommandRecord {
   receipt?: SessionReceipt;
 }
 
-export async function openLocalSession(input: VoiceOverTarget, openingSignal?: AbortSignal) {
+async function prepareAppleEvents(signal?: AbortSignal) {
+  try {
+    const observer = await checkAppleEvents({ signal });
+    signal?.throwIfAborted();
+
+    return observer;
+  } catch (error) {
+    throw new VoiceOverStartupError(error, {
+      status: 'verified',
+      voiceover: 'unchanged',
+      browser: 'not-launched',
+      reason: errorMessage(error),
+    });
+  }
+}
+
+export async function openLocalSession(
+  input: VoiceOverTarget,
+  openingSignal?: AbortSignal,
+  backend: VoiceOverBackend = 'xctest',
+) {
   const target = parseTarget(input);
+  if (backend === 'apple-events' && !('url' in target)) {
+    throw new Error('The Apple Events backend requires a Safari URL target.');
+  }
   const focusLostReason =
     'url' in target
       ? 'The Safari automation window lost focus.'
       : 'The target application window lost focus.';
-  openingSignal?.throwIfAborted();
-  const { launch, observer } = prepareXCTest();
+  if (backend === 'xctest') {
+    openingSignal?.throwIfAborted();
+  }
+  const xctest = backend === 'xctest' ? prepareXCTest() : undefined;
+  const observer = xctest?.observer ?? (await prepareAppleEvents(openingSignal));
   const journal = createDesktopJournal(acquireDesktopLock());
-  const runner = createDesktopRunner(launch, journal, interruptForFocusLoss);
+  const runner = xctest
+    ? createDesktopRunner(xctest.launch, journal, interruptForFocusLoss)
+    : createAppleEventsRunner(observer, interruptForFocusLoss);
   const desktopActions = createVoiceOverActions(observer);
-  const safari = 'url' in target ? createSafariTarget(target.url, journal) : undefined;
+  let safari: ReturnType<typeof createSafariTarget> | undefined;
+  if ('url' in target) {
+    safari = xctest
+      ? createSafariTarget(target.url, journal)
+      : createSafariTarget(target.url, journal, true);
+  }
 
   const stop = new AbortController();
   const runnerStop = new AbortController();
@@ -92,7 +127,8 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     idleExpiresAt = undefined;
 
     const preserveFailure = failure !== undefined && closeReason === undefined;
-    closeReason ??= failure === undefined ? 'XCTest ended the session.' : errorMessage(failure);
+    closeReason ??=
+      failure === undefined ? 'The VoiceOver runner ended the session.' : errorMessage(failure);
     stop.abort(new Error(closeReason));
     // A cancelled AppleScript can still be in flight after XCTest exits.
     await pendingDesktopCommand;
@@ -176,17 +212,17 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
   }
 
   let startupTimeoutMessage = safari
-    ? 'XCTest could not match the page to a foreground Safari window.'
-    : 'XCTest could not match the foreground application window.';
+    ? 'The VoiceOver runner could not match the page to a foreground Safari window.'
+    : 'The VoiceOver runner could not match the foreground application window.';
   try {
     await runner.waitForTargetMatch(startupSignal);
 
     startupTimeoutMessage = 'Timed out confirming the Safari page.';
-    await safari?.confirm(startupSignal);
+    const confirmedTitle = await safari?.confirm(startupSignal);
     startupSignal.throwIfAborted();
     checkOpen();
 
-    runner.confirmTarget();
+    runner.confirmTarget(confirmedTitle);
 
     startupTimeoutMessage = 'Timed out waiting for macOS VoiceOver to become ready.';
     await runner.waitUntilReady(startupSignal);
@@ -296,7 +332,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     });
   }
 
-  async function executeXCTest(
+  async function executeNavigation(
     op: RunnerOperation,
     commandSignal?: AbortSignal,
   ): Promise<RunnerReceipt> {
@@ -316,7 +352,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
 
         if (op === 'scope') {
           if (!reply.target) {
-            throw new Error('XCTest did not identify the foreground window.');
+            throw new Error('The VoiceOver runner did not identify the foreground window.');
           }
           window = reply.target;
         }
@@ -325,7 +361,13 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
           outcome: 'completed',
           dispatch: 'sent',
           speech: reply.speech ?? null,
-          source: op === 'read' ? 'current-speech' : 'move-response',
+          source: xctest
+            ? op === 'read'
+              ? 'current-speech'
+              : 'move-response'
+            : op === 'read'
+              ? 'cursor-text'
+              : 'move-announcement',
           ...(window && { target: window }),
           ...(reply.cursorProgress !== undefined && { cursorProgress: reply.cursorProgress }),
           ...(reply.cursorProgressSource !== undefined && {
@@ -355,7 +397,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     }
 
     if (!receipt.target) {
-      throw new Error('XCTest did not identify the foreground window.');
+      throw new Error('The VoiceOver runner did not identify the foreground window.');
     }
 
     return receipt.target;
@@ -368,7 +410,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     let dispatch: VoiceOverCommandReceipt['dispatch'] = 'not-sent';
     try {
       const signal = commandSignal ? AbortSignal.any([stop.signal, commandSignal]) : stop.signal;
-      const window = commandWindow(await executeXCTest('scope', signal));
+      const window = commandWindow(await executeNavigation('scope', signal));
       signal.throwIfAborted();
       const observation =
         command.kind === 'observe'
@@ -378,7 +420,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
               sendInput:
                 command.action === 'vo-to-keyboard' && window.bundleId === 'com.apple.Safari'
                   ? async () => {
-                      const receipt = await executeXCTest('recenter', signal);
+                      const receipt = await executeNavigation('recenter', signal);
                       if (receipt.outcome !== 'completed') {
                         throw new VoiceOverCommandError(receipt);
                       }
@@ -389,7 +431,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
         dispatch = observation.actionStatus;
       }
 
-      const after = commandWindow(await executeXCTest('scope', signal));
+      const after = commandWindow(await executeNavigation('scope', signal));
       if (
         after.bundleId !== window.bundleId ||
         after.processId !== window.processId ||
@@ -413,7 +455,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
 
   async function completedCommand(command: VoiceOverCommand, signal?: AbortSignal) {
     const op = operation(command);
-    const receipt = await runCommand(Symbol(), op, signal, () => executeXCTest(op, signal));
+    const receipt = await runCommand(Symbol(), op, signal, () => executeNavigation(op, signal));
     if (receipt.outcome !== 'completed') {
       throw new VoiceOverCommandError(receipt);
     }
@@ -440,6 +482,9 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     let key: string;
     let execute: () => Promise<SessionReceipt>;
     if (command?.kind === 'act' || command?.kind === 'observe') {
+      if (!xctest) {
+        return blocked('The Apple Events backend supports read and move commands.');
+      }
       const parsed = desktopCommandSchema.safeParse(command);
       if (!parsed.success) {
         return blocked('Provide a supported VoiceOver action or observation.');
@@ -457,7 +502,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
     } else {
       const op = operation(command);
       key = op;
-      execute = () => executeXCTest(op, signal);
+      execute = () => executeNavigation(op, signal);
     }
 
     const existing = receipts.get(id);
@@ -479,7 +524,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
   const session: VoiceOverSession | VoiceOverApplicationSession = {
     ...target,
     signal: stop.signal,
-    capabilities: Object.freeze(['read', 'move', 'observe', 'act']),
+    capabilities: Object.freeze(xctest ? ['read', 'move', 'observe', 'act'] : ['read', 'move']),
 
     async currentSpeech({ signal } = {}) {
       return (await completedCommand({ kind: 'read' }, signal)).speech;
@@ -491,7 +536,7 @@ export async function openLocalSession(input: VoiceOverTarget, openingSignal?: A
 
     async window({ signal } = {}) {
       return commandWindow(
-        await runCommand(undefined, 'scope', signal, () => executeXCTest('scope', signal)),
+        await runCommand(undefined, 'scope', signal, () => executeNavigation('scope', signal)),
       );
     },
 

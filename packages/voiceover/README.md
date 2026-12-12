@@ -16,6 +16,10 @@
 npm install @accesslint/voiceover
 ```
 
+For read and move commands in a dedicated Safari test window, pass `{ backend: 'apple-events' }` to `openVoiceOver()` or `withVoiceOver()`. This backend uses the observer shipped in the npm package and runs without Xcode or Command Line Tools on Apple silicon macOS 27 or later. Enable Safari WebDriver, start VoiceOver, and grant **AccessLint VoiceOver Observer** Accessibility and VoiceOver Automation access in the logged-in account. From a source checkout, build the observer with `bun run --filter @accesslint/voiceover build:observer`.
+
+Apple Events read receipts report the text under the verified VoiceOver cursor as `cursor-text`. Move receipts use `move-announcement` and return `null` when a fresh phrase cannot be matched to a cursor change. This backend supports Safari URL targets and keeps the test window on its starting URL.
+
 Run your script in the logged-in desktop session on the Mac you want to test. The SDK builds the XCTest runner and Swift observation helper on first use and caches them under `~/Library/Caches/com.accesslint.voiceover/xcode`. Allow extra time for the first run. Playwright and Vitest use the same local SDK.
 
 If you previously used a menu bar app, quit it and remove the SDK access export from your shell. Run only trusted tests. Your Node process now controls the desktop directly. For [keyboard actions and observations](#guarded-actions-and-observations), check the permissions of the terminal, IDE or test runner that launches Node.

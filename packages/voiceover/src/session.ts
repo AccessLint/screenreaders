@@ -13,6 +13,8 @@ export type VoiceOverDirection = Extract<VoiceOverCommand, { kind: 'move' }>['di
 
 export type VoiceOverCursorProgress = 'changed' | 'unchanged' | 'unknown';
 export type VoiceOverCursorProgressSource = 'cursor-sample' | 'speech';
+export type VoiceOverBackend = 'xctest' | 'apple-events';
+export type VoiceOverSessionOptions = { signal?: AbortSignal; backend?: VoiceOverBackend };
 
 export type RejectedReceipt = {
   outcome: 'blocked' | 'interrupted';
@@ -26,7 +28,7 @@ export type VoiceOverCommandReceipt =
       outcome: 'completed';
       dispatch: 'sent';
       speech: string | null;
-      source: 'current-speech' | 'move-response';
+      source: 'current-speech' | 'move-response' | 'cursor-text' | 'move-announcement';
       cursorProgress?: VoiceOverCursorProgress;
       cursorProgressSource?: VoiceOverCursorProgressSource;
     }
