@@ -2,6 +2,8 @@
 
 Run the AccessLint VoiceOver MCP worker over local stdio or hosted HTTPS in a logged-in account on a dedicated Apple silicon Mac or Tart VM. The service uses the SDK’s Apple Events backend to read VoiceOver announcements and move the cursor in a Safari WebDriver window. Its runtime requires macOS 27 or later, Node 22 or later, and the prebuilt observer from the release archive.
 
+Each time you run `voiceover-vm` in local or hosted mode, it turns off **Reopen windows when logging in** for the guest user. This keeps macOS from restoring a regular Safari window before WebDriver starts. If a regular Safari window is already open in the guest, quit Safari before starting a session.
+
 ## Build the worker
 
 On an Apple silicon build Mac with the macOS 27 SDK from Xcode or the standalone Command Line Tools, run from the repository root.
@@ -41,7 +43,14 @@ Both release workflows use a temporary runner keychain and the following GitHub 
 
 ## Use a local Tart VM from Codex or Claude Code
 
-Install `accesslint/tap/voiceover-mcp` in the guest and enable Safari WebDriver. Turn on VoiceOver and enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility inside the guest. Run the permission request from the host, allow **AccessLint VoiceOver Observer** to control VoiceOver, and enable the observer in **System Settings → Privacy & Security → Accessibility**. Run the command again to confirm both permissions.
+From the host Mac, provision a dedicated guest for stdio. The local setup installs the worker and enables Safari WebDriver. It finishes before the hosted enrollment and tunnel steps.
+
+```sh
+brew install accesslint/tap/voiceover-vm
+voiceover-vm --local my-voiceover-mac
+```
+
+These Homebrew commands require the published formulae. You can also install the built release archive and Node in an existing Tart guest. Turn on VoiceOver and enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility inside the guest. Run the permission request from the host, allow **AccessLint VoiceOver Observer** to control VoiceOver, and enable the observer in **System Settings → Privacy & Security → Accessibility**. Run the command again to confirm both permissions.
 
 ```sh
 tart exec my-voiceover-mac /opt/homebrew/bin/voiceover-mcp authorize
@@ -67,6 +76,45 @@ In the plugin's MCP configuration, use the following server entry. Codex portabl
 
 Tart forwards the plugin's stdin and stdout over its guest agent connection. Use `-i` so requests reach the guest and leave terminal allocation off to preserve MCP framing. Diagnostic messages go to stderr. The process exposes the same open, command, status and close tools as the hosted service. Each connection owns its sessions. A second client receives `busy` while the desktop is leased. Closing stdin starts cleanup, and a desktop with unverified cleanup retains its lease marker. [Codex stdio configuration](https://developers.openai.com/plugins/deploy/desktop-only) · [Claude Code plugin MCP servers](https://code.claude.com/docs/en/mcp#plugin-provided-mcp-servers)
 
+### Reuse an approved local guest
+
+Prepare a dedicated, private VM using `voiceover-vm --local vo-template` and complete the steps above. Verify a session, close it, and wait for verified cleanup. Shut down the template before cloning it. A clone copies the entire guest account, so use a clean template without enrollment credentials, browser sign-ins, or private test data.
+
+```sh
+tart stop vo-template
+tart clone vo-template my-voiceover-mac
+tart run my-voiceover-mac
+```
+
+After guest login, run `tart exec my-voiceover-mac /opt/homebrew/bin/voiceover-mcp authorize` in another host terminal. Keep the same observer build and guest account. If macOS requests approval again, confirm the observer’s permissions in the clone. Configure the plugin with the clone’s name.
+
+## Provision a VM from the host Mac
+
+Once the two formulae are published to the AccessLint tap, run these commands on an Apple silicon Mac that supports the macOS 27 guest.
+
+```sh
+brew install accesslint/tap/voiceover-vm
+voiceover-vm my-voiceover-mac
+```
+
+The host command clones the Cirrus Labs Golden Gate base image on first use, starts the VM with a desktop window, and waits for the guest agent. In the guest it installs the worker, enables Safari WebDriver, runs enrollment, starts the Aqua LaunchAgent, and checks that the assigned tunnel serves this worker’s MCP resource metadata. Repeating the command reuses the named VM and its enrollment. Use a second name to provision another VM. Keep the VM running while using the hosted MCP. Stop it with `tart stop my-voiceover-mac` after closing its session. [Tart quick start](https://tart.run/quick-start/) · [Base images](https://github.com/cirruslabs/macos-image-templates) · [Guest agent](https://github.com/openai/tart-guest-agent)
+
+In an interactive host terminal, the installer opens the approval link in your browser. You can also follow the printed link. Sign in to AccessLint, select the workspace, enter a name and the exact Safari test URL, and approve. Rails provisions the tunnel and returns its assigned HTTPS endpoint to the guest. The enrollment credential lives under the guest user's `~/Library/Application Support/AccessLint/VoiceOverMCP`. Enroll each VM after cloning.
+
+If you disconnected the VM in AccessLint, run `voiceover-vm --renew my-voiceover-mac`. The guest checks its saved enrollment first. When Rails rejects it, the guest creates a fresh credential for the same Rails origin. Approve the new link in your browser. The host restarts the service and waits for the new tunnel. To resume an interrupted approval, rerun the command without `--renew`.
+
+In the guest, turn on VoiceOver and enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility. Approve Accessibility and VoiceOver Automation for **AccessLint VoiceOver Observer** when macOS prompts. A running launchd job can still be waiting for approval. The host command waits up to three minutes for the tunnel. The hosted connector separately verifies a signed MCP tools request before opening a session. [VoiceOver Utility settings](https://support.apple.com/guide/voiceover/cpvougen/mac)
+
+For staging, pass the Rails HTTPS origin as the second argument to `voiceover-vm`. To try a PR build before publishing a tap, install Tart on the host and point the provisioner at the built archive. The script verifies the transfer and installs the worker through a development tap inside the guest.
+
+```sh
+brew install openai/tools/tart
+VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.1.0-darwin-arm64.tgz" \
+  packages/voiceover-mcp/deploy/provision-tart.sh my-voiceover-mac https://accesslint-app-staging.herokuapp.com
+```
+
+Use a Rails deployment running the managed enrollment changes. When using a GitHub Actions artifact, extract the artifact zip and point `VOICEOVER_MCP_ARCHIVE` at its checked tarball.
+
 ## Enroll an existing Mac directly
 
 Install `accesslint/tap/voiceover-mcp` as the desktop user. Enable Safari WebDriver, turn on VoiceOver and its AppleScript control setting, and run the following commands in that account.
@@ -83,12 +131,14 @@ After disconnecting this Mac in AccessLint, run `voiceover-mcp enroll --renew` t
 
 Use `voiceover-mcp doctor` to check the assignment and local VoiceOver permissions for the observer app. Stop the service before upgrading and verify cleanup of the active session.
 
-## Publish the Homebrew formula
+## Publish the Homebrew formulae
 
-Host the versioned archive on a trusted HTTPS release URL. From the extracted archive, render the worker formula into the AccessLint tap using the checksum of those exact bytes.
+Host the versioned archive on a trusted HTTPS release URL. Render both formulae into the AccessLint tap using the checksum of those exact bytes.
 
 ```sh
-node deploy/render-homebrew-formula.mjs "$RELEASE_URL" "$VERSION" "$ARCHIVE_SHA256" > Formula/voiceover-mcp.rb
+for formula in voiceover-vm voiceover-mcp; do
+  node deploy/render-homebrew-formula.mjs "$RELEASE_URL" "$VERSION" "$ARCHIVE_SHA256" "$formula" > "Formula/$formula.rb"
+done
 ```
 
 ## Use the hosted MCP

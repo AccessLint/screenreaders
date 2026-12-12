@@ -1,0 +1,19 @@
+class VoiceoverVm < Formula
+  desc "Provision a Tart VM for AccessLint VoiceOver"
+  homepage "https://github.com/AccessLint/screenreaders"
+  url "@ARTIFACT@"
+  version "@VERSION@"
+  sha256 "@SHA256@"
+  license "MIT"
+
+  depends_on arch: :arm64
+  depends_on "openai/tools/tart"
+
+  def install
+    bin.install "deploy/provision-tart.sh" => "voiceover-vm"
+  end
+
+  test do
+    system "/bin/bash", "-n", bin/"voiceover-vm"
+  end
+end
