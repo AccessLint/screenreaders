@@ -1,19 +1,33 @@
 # AccessLint screen reader automation
 
-Test websites with macOS VoiceOver from Codex, Claude Code, TypeScript, Playwright, or Vitest. The SDK uses XCTest by default. VoiceOver MCP uses the prebuilt Apple Events observer and runs without Xcode.
+Test websites with macOS VoiceOver from [Codex or Claude Code](#voiceover-mcp), or automate tests in TypeScript, Playwright, or Vitest. The SDK uses XCTest by default. VoiceOver MCP uses Apple Events and a prebuilt observer, so the VM can run without Xcode.
 
 | Package | Use it to |
 | --- | --- |
-| [VoiceOver MCP](packages/voiceover-mcp/README.md) | Ask Codex or Claude Code to navigate Safari in a local Tart VM or connect through AccessLint. |
+| [`@accesslint/voiceover-mcp`](packages/voiceover-mcp/README.md) | Ask an MCP client to read and move the VoiceOver cursor in Safari on a local Tart VM or through AccessLint. |
 | [`@accesslint/voiceover`](packages/voiceover/README.md) | Navigate Safari or a foreground macOS app with VoiceOver and read its speech from TypeScript. |
 | [`@accesslint/voiceover-playwright`](packages/voiceover-playwright/README.md) | Run a VoiceOver session in a Playwright test. |
 | [`@accesslint/voiceover-vitest`](packages/voiceover-vitest/README.md) | Run a VoiceOver session in a Vitest test. |
 
 Keep the Safari automation window in the foreground during SDK-backed tests. The runner stops if that window loses focus.
 
-## Test a local site with VoiceOver MCP
+## VoiceOver MCP
 
-On an Apple silicon Mac, [prepare the Tart VM and connect your client](packages/voiceover-mcp/README.md#use-a-local-tart-vm-from-codex-or-claude-code) once. Start your development server on the Mac. With `voiceover-vm` 0.4.0 or later, run this in a separate terminal, replacing 3000 with your server’s port.
+On an Apple silicon Mac that supports a macOS 27 guest, install the host CLI and prepare a local Tart VM. Setup installs `voiceover-mcp` in the guest. Follow the [VoiceOver permission prompts](packages/voiceover-mcp/README.md#grant-permissions-in-the-vm) during setup.
+
+```sh
+brew install openai/tools/softnet openai/tools/tart accesslint/tap/voiceover-vm
+voiceover-vm setup
+voiceover-vm doctor
+```
+
+[Install VoiceOver in Tart for Codex or Claude Code](packages/voiceover-mcp/README.md#install-the-plugin) and start a new chat. The plugin runs `voiceover-vm mcp` on the host and connects to `voiceover-mcp stdio` in the guest. Local sessions need no AccessLint account. Give the agent any HTTP or HTTPS URL the VM can reach.
+
+For [hosted MCP](packages/voiceover-mcp/README.md#use-the-hosted-mcp), enroll a separate Mac or VM with AccessLint and connect your client to `https://mcp.accesslint.com/mcp`. Hosted sessions use the exact URL approved during enrollment.
+
+### Test a local site with VoiceOver MCP
+
+Start your development server on the Mac. With `voiceover-vm` 0.4.0 or later, run this in a separate terminal, replacing 3000 with your server’s port.
 
 ```sh
 voiceover-vm forward 3000
