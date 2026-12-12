@@ -78,7 +78,9 @@ For later local sessions, reuse the same VM and permissions.
 
 ### Test a development server on your Mac
 
-Inside Safari, `localhost` points to the guest. With host CLI 0.4.0 or later, start your app on the Mac and run this command in a separate terminal. Substitute the port your app uses.
+Inside the VM, `localhost` points to the guest. Use host CLI 0.4.0 or later to forward a port to your Mac. If you have host CLI 0.3.0 and guest worker 0.2.0, run `brew update` and `brew upgrade accesslint/tap/voiceover-vm`. You can keep your existing template and clone.
+
+Start your app on the Mac and run this command in a separate terminal. Substitute the port your app uses.
 
 ```sh
 voiceover-vm forward 3000
