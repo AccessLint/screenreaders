@@ -18,9 +18,16 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: '24'
-      - name: Build the Apple Events observer
+      - name: Sign and notarize the Apple Events observer
+        env:
+          VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}
+          VOICEOVER_CERTIFICATE_PASSWORD: ${{ secrets.VOICEOVER_CERTIFICATE_PASSWORD }}
+          VOICEOVER_NOTARY_KEY_BASE64: ${{ secrets.VOICEOVER_NOTARY_KEY_BASE64 }}
+          VOICEOVER_NOTARY_KEY_ID: ${{ secrets.VOICEOVER_NOTARY_KEY_ID }}
+          VOICEOVER_NOTARY_ISSUER: ${{ secrets.VOICEOVER_NOTARY_ISSUER }}
+        run: bash .github/scripts/release-voiceover-observer.sh
+      - name: Preserve the notarized app bundle for npm
         run: |
-          node packages/voiceover/scripts/build-observer.mjs
           tar -C packages/voiceover -cf "$RUNNER_TEMP/voiceover-observer.tar" "native/darwin-arm64/AccessLint VoiceOver Observer.app"
       - uses: actions/upload-artifact@v7.0.2
         with:

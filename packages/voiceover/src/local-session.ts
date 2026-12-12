@@ -92,7 +92,7 @@ export async function openLocalSession(
   const journal = createDesktopJournal(acquireDesktopLock());
   const runner = xctest
     ? createDesktopRunner(xctest.launch, journal, interruptForFocusLoss)
-    : createAppleEventsRunner(observer, interruptForFocusLoss);
+    : createAppleEventsRunner(observer, journal, interruptForFocusLoss);
   const desktopActions = createVoiceOverActions(observer);
   let safari: ReturnType<typeof createSafariTarget> | undefined;
   if ('url' in target) {
@@ -218,11 +218,9 @@ export async function openLocalSession(
     await runner.waitForTargetMatch(startupSignal);
 
     startupTimeoutMessage = 'Timed out confirming the Safari page.';
-    const confirmedTitle = await safari?.confirm(startupSignal);
+    await safari?.confirm(startupSignal);
     startupSignal.throwIfAborted();
     checkOpen();
-
-    runner.confirmTarget(confirmedTitle);
 
     startupTimeoutMessage = 'Timed out waiting for macOS VoiceOver to become ready.';
     await runner.waitUntilReady(startupSignal);

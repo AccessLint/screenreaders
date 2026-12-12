@@ -1,0 +1,26 @@
+{
+  "name": "@accesslint/voiceover-mcp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "VoiceOver service for the AccessLint hosted MCP connector",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "files": ["lib"],
+  "bin": { "voiceover-mcp": "lib/cli.js" },
+  "scripts": {
+    "build": "rimraf lib && tsc",
+    "check": "tsc --project test/tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@accesslint/voiceover": "workspace:*",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "jose": "6.3.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
+  }
+}

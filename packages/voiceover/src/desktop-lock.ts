@@ -12,7 +12,7 @@ const desktopRecordName = 'state.json';
 const pidSchema = z.int32().positive();
 
 const voiceOverStateSchema = z.discriminatedUnion('state', [
-  z.object({ state: z.enum(['untouched', 'restored']) }),
+  z.object({ state: z.enum(['untouched', 'restored', 'move-pending']) }),
   z.object({
     state: z.enum(['pending', 'settled']),
     initiallyEnabled: z.boolean(),
@@ -170,6 +170,10 @@ function cleanupIssue(record: DesktopRecord): string | undefined {
 
   if (record.browser === 'safari-pending') {
     return 'The previous Safari WebDriver session did not report verified teardown.';
+  }
+
+  if (record.voiceover.state === 'move-pending') {
+    return 'The previous VoiceOver move did not report completion.';
   }
 
   if (record.voiceover.state === 'pending') {
@@ -424,6 +428,8 @@ export function createDesktopJournal(lease: DesktopLease) {
   return {
     file,
     recordXCTest: (xcodebuild: DesktopRecord['xcodebuild']) => persist({ xcodebuild }),
+    recordMovePending: () => persist({ voiceover: { state: 'move-pending' } }),
+    recordMoveComplete: () => persist({ voiceover: { state: 'untouched' } }),
     recordSafariStarting: () => persist({ browser: 'safari-pending' }),
     recordSafariClosed: () => persist({ browser: 'closed' }),
     recordEvent,

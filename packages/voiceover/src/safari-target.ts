@@ -231,7 +231,7 @@ export function createSafariTarget(url: string, journal: SafariJournal, stayOnTa
     async confirm(signal: AbortSignal) {
       await verify(signal);
       if (stayOnTarget) {
-        return marker;
+        return;
       }
       const restored = await request('POST', `${sessionPath}/execute/sync`, signal, {
         script:
@@ -243,8 +243,6 @@ export function createSafariTarget(url: string, journal: SafariJournal, stayOnTa
           'The Safari page title changed before VoiceOver attachment could be confirmed.',
         );
       }
-
-      return originalTitle;
     },
 
     verify,

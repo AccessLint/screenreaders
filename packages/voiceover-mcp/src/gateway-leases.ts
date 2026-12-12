@@ -1,0 +1,333 @@
+import { lstatSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  VoiceOverStartupError,
+  type VoiceOverCleanup,
+  type VoiceOverCommand,
+  type VoiceOverSession,
+} from '@accesslint/voiceover';
+
+type OpenSession = (url: URL, options: { signal: AbortSignal }) => Promise<VoiceOverSession>;
+type CommandRequest = { sessionId: string; commandId: string; command: VoiceOverCommand };
+type Output = Record<string, unknown>;
+type Lease = {
+  id: string;
+  principal: string;
+  expiresAt: number;
+  idleUntil: number;
+  session?: VoiceOverSession;
+  startup: AbortController;
+  opening: Promise<VoiceOverSession>;
+  closing?: Promise<void>;
+};
+const idleMs = 45_000;
+const lifetimeMs = 5 * 60_000;
+const receiptLimit = 256;
+
+function unavailable() {
+  return { outcome: 'missing' };
+}
+
+function cleanupReceipt(cleanup?: VoiceOverCleanup) {
+  if (!cleanup) {
+    return { status: 'unverified' };
+  }
+  const verified =
+    cleanup.status === 'verified' &&
+    (cleanup.browser === 'closed' || cleanup.browser === 'not-launched') &&
+    (cleanup.voiceover === 'restored' || cleanup.voiceover === 'unchanged');
+
+  return {
+    status: verified ? 'verified' : 'unverified',
+    browser: cleanup.browser,
+    voiceover: cleanup.voiceover,
+  };
+}
+
+export function createGatewayLeases(
+  stateDirectory: string,
+  testUrl: string,
+  openSession: OpenSession,
+) {
+  mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
+  const state = lstatSync(stateDirectory);
+  if (!state.isDirectory() || state.uid !== process.getuid?.() || state.mode & 0o077) {
+    throw new Error('The gateway state directory must be private and owned by its service user.');
+  }
+
+  const marker = join(stateDirectory, 'desktop.lease');
+  const permitted = new URL(testUrl).href;
+  const completed = new Map<string, { principal: string; receipt: Output }>();
+  let active: Lease | undefined;
+  let stopping = false;
+
+  function finish(lease: Lease, receipt: Output, reusable: boolean) {
+    if (active !== lease) {
+      return;
+    }
+    active = undefined;
+    completed.set(lease.id, { principal: lease.principal, receipt });
+    if (completed.size > receiptLimit) {
+      const oldest = completed.keys().next().value;
+      if (oldest !== undefined) {
+        completed.delete(oldest);
+      }
+    }
+
+    if (reusable) {
+      try {
+        unlinkSync(marker);
+      } catch {
+        console.error('Could not release the hosted VoiceOver desktop lease.');
+      }
+    } else {
+      console.error('The hosted VoiceOver desktop needs cleanup verification before reuse.');
+    }
+  }
+
+  function close(lease: Lease) {
+    lease.closing ??= (async () => {
+      lease.startup.abort(new Error('The hosted VoiceOver session is closing.'));
+      const timeout = new AbortController();
+      const inspectCleanup = async () => {
+        const session = await lease.opening;
+
+        return cleanupReceipt(await session.close());
+      };
+      let cleanup: ReturnType<typeof cleanupReceipt>;
+      try {
+        cleanup = await Promise.race([
+          inspectCleanup(),
+          delay(35_000, cleanupReceipt(), { signal: timeout.signal }),
+        ]);
+      } catch {
+        cleanup = cleanupReceipt();
+      } finally {
+        timeout.abort();
+      }
+      finish(
+        lease,
+        { sessionId: lease.id, phase: 'closed', cleanup },
+        cleanup.status === 'verified',
+      );
+    })();
+
+    return lease.closing;
+  }
+
+  function scheduleClose(lease: Lease) {
+    void close(lease).catch(() => {
+      console.error('Could not finish closing the hosted VoiceOver session.');
+    });
+  }
+
+  const sweep = setInterval(() => {
+    if (active?.session && Date.now() >= Math.min(active.idleUntil, active.expiresAt)) {
+      scheduleClose(active);
+    }
+  }, 1000);
+  sweep.unref();
+
+  function allocate(principal: string, id: string, signal: AbortSignal): Lease | undefined {
+    if (active) {
+      return;
+    }
+
+    try {
+      writeFileSync(marker, `${id}\n`, { flag: 'wx', mode: 0o600, flush: true });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+        return;
+      }
+
+      throw error;
+    }
+
+    const now = Date.now();
+    const startup = new AbortController();
+    const openingSignal = AbortSignal.any([signal, startup.signal, AbortSignal.timeout(120_000)]);
+    const lease: Lease = {
+      id,
+      principal,
+      expiresAt: now + lifetimeMs,
+      idleUntil: now + lifetimeMs,
+      startup,
+      opening: Promise.resolve().then(() =>
+        openSession(new URL(permitted), { signal: openingSignal }),
+      ),
+    };
+
+    active = lease;
+
+    return lease;
+  }
+
+  function owned(principal: string, id: string) {
+    return active?.id === id && active.principal === principal ? active : undefined;
+  }
+
+  function terminal(principal: string, id: string) {
+    const entry = completed.get(id);
+
+    return entry?.principal === principal ? entry.receipt : unavailable();
+  }
+
+  return {
+    idleReport(reservation: string | null, canReleaseIdle: boolean) {
+      if (!reservation || active || (!completed.has(reservation) && !canReleaseIdle)) {
+        return {};
+      }
+      try {
+        lstatSync(marker);
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+          return { reservation, idle: true, completed: completed.has(reservation) };
+        }
+        throw error;
+      }
+
+      return {};
+    },
+
+    async open(
+      principal: string,
+      input: string,
+      signal: AbortSignal,
+      id: string,
+      openUntil?: number,
+    ) {
+      if (URL.parse(input)?.href !== permitted) {
+        return { outcome: 'blocked', reason: 'The test URL is outside the gateway allowlist.' };
+      }
+
+      if (stopping || signal.aborted) {
+        return { outcome: 'blocked', reason: 'The gateway cannot start this session.' };
+      }
+
+      if ((openUntil !== undefined && Date.now() >= openUntil * 1000) || completed.has(id)) {
+        return { outcome: 'blocked', reason: 'The reservation has expired or already finished.' };
+      }
+      const lease = allocate(principal, id, signal);
+      if (!lease) {
+        return { outcome: 'busy', reason: 'The VoiceOver desktop is unavailable.' };
+      }
+
+      let session: VoiceOverSession;
+      try {
+        session = await lease.opening;
+      } catch (error) {
+        const busy =
+          error instanceof Error && 'code' in error && error.code === 'VOICEOVER_DESKTOP_BUSY';
+        const cleanup = cleanupReceipt(
+          error instanceof VoiceOverStartupError ? error.cleanup : undefined,
+        );
+        finish(lease, unavailable(), busy || cleanup.status === 'verified');
+
+        return {
+          outcome: busy ? 'busy' : 'blocked',
+          reason: 'The desktop could not open a VoiceOver session.',
+        };
+      }
+
+      lease.session = session;
+      if (session.signal.aborted || signal.aborted || stopping || lease.closing) {
+        scheduleClose(lease);
+
+        return { outcome: 'blocked', reason: 'The session closed during startup.' };
+      }
+      session.signal.addEventListener('abort', () => scheduleClose(lease), { once: true });
+      lease.idleUntil = Date.now() + idleMs;
+
+      return {
+        outcome: 'opened',
+        phase: 'ready',
+        sessionId: lease.id,
+        url: permitted,
+        capabilities: ['read', 'move'],
+        expiresAt: lease.expiresAt,
+        idleExpiresAt: lease.idleUntil,
+      };
+    },
+
+    async command(
+      principal: string,
+      { sessionId, commandId, command }: CommandRequest,
+      signal: AbortSignal,
+    ) {
+      const lease = owned(principal, sessionId);
+      if (!lease) {
+        return { ...unavailable(), dispatch: 'not-sent' };
+      }
+
+      if (lease.closing || Date.now() >= Math.min(lease.idleUntil, lease.expiresAt)) {
+        scheduleClose(lease);
+
+        return { outcome: 'blocked', dispatch: 'not-sent', reason: 'The session is closing.' };
+      }
+
+      const { session } = lease;
+      if (!session || (session.status().phase === 'busy' && !session.receipt(commandId))) {
+        return { outcome: 'busy', dispatch: 'not-sent' };
+      }
+
+      lease.idleUntil = Date.now() + idleMs;
+      try {
+        const reply = await session.run({ id: commandId, command }, { signal });
+        if (signal.aborted || (reply.outcome === 'interrupted' && reply.dispatch === 'unknown')) {
+          scheduleClose(lease);
+        }
+
+        return {
+          sessionId,
+          commandId,
+          outcome: reply.outcome,
+          dispatch: reply.dispatch,
+          speech: 'speech' in reply ? reply.speech : undefined,
+          source: 'source' in reply ? reply.source : undefined,
+          cursorProgress: 'cursorProgress' in reply ? reply.cursorProgress : undefined,
+        };
+      } catch {
+        scheduleClose(lease);
+
+        return { outcome: 'interrupted', dispatch: 'unknown' };
+      }
+    },
+
+    status(principal: string, id: string) {
+      const lease = owned(principal, id);
+      if (!lease) {
+        return terminal(principal, id);
+      }
+
+      if (!lease.session && !lease.closing) {
+        return { sessionId: id, phase: 'opening', expiresAt: lease.expiresAt };
+      }
+
+      return {
+        sessionId: id,
+        phase: lease.closing ? 'closing' : lease.session?.status().phase,
+        expiresAt: lease.expiresAt,
+        idleExpiresAt: lease.idleUntil,
+      };
+    },
+
+    close(principal: string, id: string) {
+      const lease = owned(principal, id);
+      if (!lease) {
+        return terminal(principal, id);
+      }
+      scheduleClose(lease);
+
+      return { sessionId: id, phase: 'closing' };
+    },
+
+    async shutdown() {
+      stopping = true;
+      clearInterval(sweep);
+      if (active) {
+        await close(active);
+      }
+    },
+  };
+}
