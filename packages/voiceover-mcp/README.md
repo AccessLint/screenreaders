@@ -4,7 +4,7 @@ Test Safari with VoiceOver locally or [through AccessLint](#use-the-hosted-mcp).
 
 ## Local VoiceOver testing
 
-[Screen Reader Lab](https://github.com/AccessLint/skills/tree/main/plugins/screen-reader-lab) sets up a local Tart VM and connects to it over stdio. You need Homebrew and an Apple silicon Mac that supports a macOS 27 guest.
+[VoiceOver Lab](https://github.com/AccessLint/skills/tree/main/plugins/voiceover-lab) sets up a local Tart VM and connects to it over stdio. You need Homebrew and an Apple silicon Mac that supports a macOS 27 guest.
 
 ### Install the plugin
 
@@ -14,19 +14,19 @@ Install from the AccessLint marketplace on the host Mac. If you already added th
 
 ```sh
 codex plugin marketplace add AccessLint/skills
-codex plugin add screen-reader-lab@accesslint
+codex plugin add voiceover-lab@accesslint
 ```
 
 **Claude Code**
 
 ```sh
 claude plugin marketplace add AccessLint/skills
-claude plugin install screen-reader-lab@accesslint
+claude plugin install voiceover-lab@accesslint
 ```
 
 Choose setup after installation or ask in a new local chat.
 
-> Set up Screen Reader Lab on this Mac and verify VoiceOver in Safari.
+> Set up VoiceOver Lab on this Mac and verify VoiceOver in Safari.
 
 The setup skill installs missing tools, prepares the template and checks the working VM. [Grant permissions inside the VM](#grant-permissions-in-the-vm) when prompted. Once setup finishes, [test a page](#run-a-voiceover-session).
 

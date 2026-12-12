@@ -1,6 +1,6 @@
 # AccessLint screen reader automation
 
-Use [Screen Reader Lab](#voiceover-mcp) to test websites with macOS VoiceOver, or automate tests in TypeScript, Playwright, or Vitest. The SDK uses XCTest by default. VoiceOver MCP uses Apple Events and a prebuilt observer, so the VM can run without Xcode.
+Use [VoiceOver Lab](#voiceover-mcp) to test websites with macOS VoiceOver, or automate tests in TypeScript, Playwright, or Vitest. The SDK uses XCTest by default. VoiceOver MCP uses Apple Events and a prebuilt observer, so the VM can run without Xcode.
 
 | Package | Use it to |
 | --- | --- |
@@ -13,11 +13,11 @@ Keep the Safari automation window in the foreground during SDK-backed tests. The
 
 ## VoiceOver MCP
 
-Screen Reader Lab bundles guided VM setup and a local VoiceOver MCP connection for Codex and Claude Code. You need Homebrew and an Apple silicon Mac that supports a macOS 27 guest.
+VoiceOver Lab bundles guided VM setup and a local VoiceOver MCP connection for Codex and Claude Code. You need Homebrew and an Apple silicon Mac that supports a macOS 27 guest.
 
 [Install the plugin](packages/voiceover-mcp/README.md#install-the-plugin) from the AccessLint marketplace and ask in a local chat.
 
-> Set up Screen Reader Lab on this Mac and verify VoiceOver in Safari.
+> Set up VoiceOver Lab on this Mac and verify VoiceOver in Safari.
 
 [Grant permissions in the VM](packages/voiceover-mcp/README.md#grant-permissions-in-the-vm) when prompted. Once setup finishes, ask the agent to test any HTTP or HTTPS page the VM can reach. Local sessions need no AccessLint account. You can also [prepare the VM manually](packages/voiceover-mcp/README.md#install-tart-and-the-host-cli).
 
@@ -31,7 +31,7 @@ Start your development server on the Mac. Run this in a separate terminal, repla
 voiceover-vm forward 3000
 ```
 
-Complete any SSH prompts for the guest’s `admin` account. Leave the terminal open and ask Screen Reader Lab to test the page.
+Complete any SSH prompts for the guest’s `admin` account. Leave the terminal open and ask VoiceOver Lab to test the page.
 
 > Open http://127.0.0.1:3000/ with VoiceOver. Read the first item, move forward once, then close the session and confirm cleanup.
 
