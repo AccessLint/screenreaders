@@ -8,7 +8,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import type { VoiceOverCleanup, VoiceOverSession } from '@accesslint/voiceover';
+import type {
+  VoiceOverCleanup,
+  VoiceOverCommandReceipt,
+  VoiceOverSession,
+} from '@accesslint/voiceover';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createGatewayHandler } from '../src/gateway-handler.ts';
 import { metadataPath } from '../src/gateway-oauth.ts';
@@ -28,6 +32,7 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
     endDesktopSession = () => lifecycle.abort();
     let cleanup: VoiceOverCleanup | undefined;
 
+    const receipts = new Map<string, VoiceOverCommandReceipt>();
     const session: VoiceOverSession = {
       url: url.href,
       signal: lifecycle.signal,
@@ -41,16 +46,24 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
       async window() {
         throw new Error('Window verification belongs to the engine.');
       },
-      receipt() {},
-      async run({ command }) {
+      receipt(id) {
+        return receipts.get(id);
+      },
+      async run({ id, command }) {
+        const prior = receipts.get(id);
+        if (prior) {
+          return prior;
+        }
         calls.push(command.kind);
-
-        return {
+        const receipt = {
           outcome: 'completed',
           dispatch: 'sent',
           source: command.kind === 'read' ? 'cursor-text' : 'move-announcement',
           speech: 'heading level 1 Example',
-        };
+        } as const;
+        receipts.set(id, receipt);
+
+        return receipt;
       },
       status() {
         return { phase: cleanup ? 'closed' : 'ready', expiresAt: Date.now() + 10_000, cleanup };
@@ -86,9 +99,15 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
   const issuer = 'https://issuer.example.test';
   const target = 'https://tests.example.test/fixture';
   gateway = createGatewayHandler(
-    { resource, oauth: { issuer, jwksUrl: `${base}/jwks` }, testUrl: target, stateDirectory },
+    {
+      resource,
+      oauth: { issuer, jwksUrl: `${base}/jwks` },
+      testUrl: target,
+      stateDirectory,
+      port: address.port,
+      binding,
+    },
     open,
-    binding,
   );
   const clients: Client[] = [];
   t.after(async () => {

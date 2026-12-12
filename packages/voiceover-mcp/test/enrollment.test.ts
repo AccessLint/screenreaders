@@ -23,6 +23,10 @@ test('enrollment resumes on the same VM and keeps each VM credential private', a
     startEnrollment(join(dir, 'second', 'enrollment.json')).saved.secret,
     saved.secret,
   );
+  const renewed = startEnrollment(path, saved.railsUrl, saved.secret);
+  assert.notEqual(renewed.link.href, link.href);
+  assert.equal(renewed.link.origin, saved.railsUrl);
+  assert.deepEqual(startEnrollment(path).saved, renewed.saved);
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   await chmod(path, 0o644);
   assert.throws(() => readEnrollment(path));

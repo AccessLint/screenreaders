@@ -20,3 +20,5 @@ export const configSchema = z.strictObject({
   stateDirectory: z.string().refine(isAbsolute),
   port: z.int().min(1).max(65_535).default(18443),
 });
+
+export type ServiceConfig = z.infer<typeof configSchema>;

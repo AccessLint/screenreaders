@@ -35,6 +35,8 @@ node packages/voiceover-mcp/lib/cli.js serve
 
 Use `node packages/voiceover-mcp/lib/cli.js doctor` to check the assignment and permissions. Run `node packages/voiceover-mcp/lib/cli.js wait` in another terminal to verify the assigned tunnel. Set `VOICEOVER_CLOUDFLARED` to an absolute executable path if cloudflared is outside the launch environment's PATH.
 
+After disconnecting this Mac in AccessLint, run `node packages/voiceover-mcp/lib/cli.js enroll --renew` to request a fresh approval link. Normal enrollment resumes with the saved credential.
+
 ## Use the hosted MCP
 
 Clients connect to their AccessLint MCP endpoint. Open the approved URL with `voiceover_session_open`. The hosted connector checks the tunnel, reserves a Mac and returns a session ID. Use `voiceover_session_command` with that session ID and a unique command ID to read or move. Retry the same command ID after a lost reply. Call `voiceover_session_close` and poll `voiceover_session_status` for the cleanup receipt. The service preserves its desktop lease marker if cleanup is unverified.

@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -33,7 +34,7 @@ export function readEnrollment(path: string) {
   return enrollment.parse(JSON.parse(readFileSync(path, 'utf8')));
 }
 
-export function startEnrollment(path: string, requestedOrigin?: string) {
+export function startEnrollment(path: string, requestedOrigin?: string, previousSecret?: string) {
   const railsUrl = origin.parse(requestedOrigin ?? 'https://app.accesslint.com');
   const directory = dirname(resolve(path));
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -45,11 +46,19 @@ export function startEnrollment(path: string, requestedOrigin?: string) {
       JSON.stringify({ railsUrl, secret: randomBytes(32).toString('base64url') }),
       { mode: 0o600 },
     );
-    try {
-      linkSync(file, path);
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
-        throw error;
+    if (previousSecret) {
+      const current = readEnrollment(path);
+      if (current.secret !== previousSecret || current.railsUrl !== railsUrl) {
+        throw new Error('The saved enrollment changed. Run enrollment again.');
+      }
+      renameSync(file, path);
+    } else {
+      try {
+        linkSync(file, path);
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
+          throw error;
+        }
       }
     }
   } finally {
@@ -103,10 +112,24 @@ export async function checkIn(
   return { status: 200, assignment: assigned.parse(await reply.json()) } as const;
 }
 
-export async function enroll(path: string, requestedOrigin?: string, approvalUrlOnly = false) {
-  const { saved, link } = startEnrollment(path, requestedOrigin);
+export async function enroll(
+  path: string,
+  {
+    railsUrl,
+    approvalUrlOnly,
+    renew,
+  }: { railsUrl?: string; approvalUrlOnly?: boolean; renew?: boolean } = {},
+) {
+  let { saved, link } = startEnrollment(path, railsUrl);
   const signal = AbortSignal.timeout(10 * 60_000);
   let reply = await checkIn(saved, {}, signal);
+  if (renew) {
+    if (reply.status !== 401) {
+      throw new Error('Disconnect this Mac in AccessLint before renewing its enrollment.');
+    }
+    ({ saved, link } = startEnrollment(path, saved.railsUrl, saved.secret));
+  }
+
   if (approvalUrlOnly) {
     if (reply.status === 401) {
       console.log(link.href);

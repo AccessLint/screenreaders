@@ -1,21 +1,11 @@
 import type { AuthInfo } from '@modelcontextprotocol/server';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import type { ServiceConfig } from './config.js';
 
 export const voiceOverScope = 'voiceover:run';
 export const metadataPath = '/.well-known/oauth-protected-resource/mcp';
 
-export interface WorkerBinding {
-  worker_id: string;
-  account_id: string;
-  user_id: string;
-}
-
-export interface GatewayAuthorization {
-  resource: string;
-  oauth: { issuer: string; jwksUrl: string };
-}
-
-export function gatewayOAuth({ resource, oauth }: GatewayAuthorization, binding: WorkerBinding) {
+export function gatewayOAuth({ resource, oauth, binding }: ServiceConfig) {
   const keys = createRemoteJWKSet(new URL(oauth.jwksUrl));
   const metadataUrl = new URL(metadataPath, resource).href;
   const challenge = `Bearer resource_metadata="${metadataUrl}", scope="${voiceOverScope}"`;

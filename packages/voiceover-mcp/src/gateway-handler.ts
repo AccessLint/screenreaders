@@ -4,19 +4,14 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
 import { createVoiceOverServer } from './mcp-server.js';
 import { createGatewayLeases } from './gateway-leases.js';
-import {
-  type GatewayAuthorization,
-  type WorkerBinding,
-  gatewayOAuth,
-  metadataPath,
-} from './gateway-oauth.js';
+import type { ServiceConfig } from './config.js';
+import { gatewayOAuth, metadataPath } from './gateway-oauth.js';
 
 export function createGatewayHandler(
-  config: GatewayAuthorization & { stateDirectory: string; testUrl: string },
+  config: ServiceConfig,
   open: Parameters<typeof createGatewayLeases>[2],
-  binding: WorkerBinding,
 ) {
-  const oauth = gatewayOAuth(config, binding);
+  const oauth = gatewayOAuth(config);
   const leases = createGatewayLeases(config.stateDirectory, config.testUrl, open);
   const host = new URL(config.resource).host;
   const handler = createMcpHandler(

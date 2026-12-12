@@ -37,10 +37,8 @@ async function serve(path: string) {
       throw new Error('Finish enrollment before starting the service.');
     }
     const config = serviceConfig(path, reply.assignment);
-    const gateway = createGatewayHandler(
-      config,
-      (target, { signal }) => openVoiceOver(target, { signal, backend: 'apple-events' }),
-      config.binding,
+    const gateway = createGatewayHandler(config, (target, { signal }) =>
+      openVoiceOver(target, { signal, backend: 'apple-events' }),
     );
     const server = createServer((request, response) => {
       void gateway.request(request, response).catch(() => {
@@ -131,6 +129,7 @@ async function main() {
     options: {
       enrollment: { type: 'string' },
       'rails-url': { type: 'string' },
+      renew: { type: 'boolean' },
       'approval-url': { type: 'boolean' },
       'test-url': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -139,7 +138,7 @@ async function main() {
   const [command] = positionals;
   if (values.help || !command) {
     console.log(
-      'Usage: voiceover-mcp serve | stdio --test-url URL | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] | wait | doctor | authorize. Use --enrollment PATH to choose the credential file.',
+      'Usage: voiceover-mcp serve | stdio --test-url URL | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] [--renew] | wait | doctor | authorize. Use --enrollment PATH to choose the credential file.',
     );
 
     return;
@@ -150,7 +149,7 @@ async function main() {
   }
 
   const path = values.enrollment ?? defaultFile;
-  if ((values['rails-url'] || values['approval-url']) && command !== 'enroll') {
+  if ((values['rails-url'] || values['approval-url'] || values.renew) && command !== 'enroll') {
     throw new Error('Use enrollment options with the enroll command.');
   }
 
@@ -177,7 +176,11 @@ async function main() {
     );
     await runStdio(leases);
   } else if (command === 'enroll') {
-    await enroll(path, values['rails-url'], values['approval-url']);
+    await enroll(path, {
+      railsUrl: values['rails-url'],
+      approvalUrlOnly: values['approval-url'],
+      renew: values.renew,
+    });
   } else if (command === 'serve') {
     await serve(path);
   } else if (command === 'wait') {
