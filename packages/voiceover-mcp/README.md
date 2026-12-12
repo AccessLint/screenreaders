@@ -24,7 +24,7 @@ claude plugin marketplace add AccessLint/skills
 claude plugin install voiceover-lab@accesslint
 ```
 
-Choose setup after installation or ask in a new local chat.
+If `voiceover-vm doctor` already passed, [test a page](#run-a-voiceover-session). Otherwise, choose setup after installation or ask in a new local chat.
 
 > Set up VoiceOver Lab on this Mac and verify VoiceOver in Safari.
 
@@ -32,10 +32,12 @@ The setup skill installs missing tools, prepares the template and checks the wor
 
 ### Install Tart and the host CLI
 
-For manual setup, run these commands in Terminal on your Mac to create a reusable macOS template.
+For manual setup, run these commands in Terminal on your Mac to create a reusable macOS template. Add the OpenAI tap first so Homebrew can find Tart and Softnet.
 
 ```sh
-brew install openai/tools/softnet openai/tools/tart accesslint/tap/voiceover-vm
+brew tap openai/tools
+brew install openai/tools/softnet openai/tools/tart
+brew install accesslint/tap/voiceover-vm
 voiceover-vm setup
 ```
 

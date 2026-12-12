@@ -13,13 +13,21 @@ Keep the Safari automation window in the foreground during SDK-backed tests. The
 
 ## VoiceOver MCP
 
-VoiceOver Lab bundles guided VM setup and a local VoiceOver MCP connection for Codex and Claude Code. You need Homebrew and an Apple silicon Mac that supports a macOS 27 guest.
+VoiceOver Lab connects Codex and Claude Code to a local macOS VM. Local sessions need no AccessLint account.
 
-[Install the plugin](packages/voiceover-mcp/README.md#install-the-plugin) from the AccessLint marketplace and ask in a local chat.
+### Prerequisites for VoiceOver Lab
 
-> Set up VoiceOver Lab on this Mac and verify VoiceOver in Safari.
+You need Homebrew and an Apple silicon Mac that supports a macOS 27 guest. Run these commands one at a time in Terminal on your Mac. [Grant permissions inside the VM](packages/voiceover-mcp/README.md#grant-permissions-in-the-vm) when prompted.
 
-[Grant permissions in the VM](packages/voiceover-mcp/README.md#grant-permissions-in-the-vm) when prompted. Once setup finishes, ask the agent to test any HTTP or HTTPS page the VM can reach. Local sessions need no AccessLint account. You can also [prepare the VM manually](packages/voiceover-mcp/README.md#install-tart-and-the-host-cli).
+```sh
+brew tap openai/tools
+brew install openai/tools/softnet openai/tools/tart
+brew install accesslint/tap/voiceover-vm
+voiceover-vm setup
+voiceover-vm doctor
+```
+
+Once `voiceover-vm doctor` passes, [install the plugin](packages/voiceover-mcp/README.md#install-the-plugin) from the AccessLint marketplace. Start a local chat and ask the agent to test any HTTP or HTTPS page the VM can reach.
 
 For [hosted MCP](packages/voiceover-mcp/README.md#use-the-hosted-mcp), enroll a separate Mac or VM with AccessLint and connect your client to `https://mcp.accesslint.com/mcp`. Hosted sessions use the exact URL approved during enrollment.
 
