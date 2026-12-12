@@ -8,7 +8,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,7 +18,6 @@ import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('../deploy/provision-tart.sh', import.meta.url));
 const template = 'accesslint-voiceover-template';
 const local = 'accesslint-voiceover-local';
-const fixture = 'https://fixture.test/checkout?a=1&b=2#payment';
 const mac = { skip: process.platform !== 'darwin' };
 
 function harness(t: TestContext) {
@@ -31,7 +29,6 @@ function harness(t: TestContext) {
   const env = {
     HOME: home,
     PATH: `${home}:/usr/bin:/bin`,
-    EXPECTED_URL: fixture,
   };
   const input = '{"jsonrpc":"2.0","id":1}\n';
 
@@ -60,19 +57,18 @@ function harness(t: TestContext) {
 }
 
 test(
-  'stdio requires a private URL, starts a separate clone and preserves both streams',
+  'stdio starts a separate clone without a preconfigured URL and preserves both streams',
   mac,
   (t) => {
     const { home, run, ok, input, calls } = harness(t);
-    assert.notEqual(run('mcp').status, 0);
-    for (const url of ['', 'file:///tmp/index', 'https://user:secret@fixture.test', 'https://']) {
-      assert.notEqual(run('configure', url).status, 0);
-    }
+    assert.notEqual(run('mcp', 'https://fixture.test/').status, 0);
     assert.equal(existsSync(join(home, 'calls')), false);
-    ok('configure', fixture);
-    const config = join(home, 'Library/Application Support/AccessLint/VoiceOverVM/url');
-    assert.equal(statSync(config).mode & 0o777, 0o600);
-    assert.equal(run('mcp').stdout, '');
+    const missing = run('mcp');
+    assert.notEqual(missing.status, 0);
+    assert.equal(missing.stdout, '');
+    assert.match(missing.stderr, /voiceover-vm setup/);
+    assert.notEqual(run('configure', 'https://fixture.test/').status, 0);
+    assert.equal(calls(), `get mcp\nget ${local}\n`);
     ok('setup');
     ok('setup');
     assert.equal(readFileSync(join(home, template, 'state'), 'utf8').trim(), 'stopped');
@@ -85,12 +81,25 @@ test(
     );
     assert.equal(calls().match(/^clone /gm)?.length, 2);
     assert.match(calls(), new RegExp(`exec -i ${local} /opt/homebrew/bin/voiceover-mcp stdio`));
-    assert.doesNotMatch(calls(), /enroll|services|cloudflared/);
-    ok('configure', '--clear');
-    assert.equal(existsSync(config), false);
-    assert.notEqual(run('mcp').status, 0);
+    assert.doesNotMatch(calls(), /enroll|services|cloudflared|--test-url/);
+    assert.equal(
+      existsSync(join(home, 'Library/Application Support/AccessLint/VoiceOverVM/url')),
+      false,
+    );
   },
 );
+
+test('doctor flags a worker that requires an upfront URL', mac, (t) => {
+  const { home, run, ok, calls } = harness(t);
+  ok('setup');
+  writeFileSync(join(home, 'old-worker'), '');
+  const result = run('doctor');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /voiceover-vm update and voiceover-vm reset/);
+  assert.match(calls(), /voiceover-mcp stdio$/m);
+  rmSync(join(home, 'old-worker'));
+  ok('doctor');
+});
 
 test('an incomplete or enrolled template cannot supply a local or hosted clone', mac, (t) => {
   const { home, run, ok, calls } = harness(t);

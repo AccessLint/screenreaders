@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { checkAppleEvents, openVoiceOver } from '@accesslint/voiceover';
 import { checkIn, defaultFile, enroll, readEnrollment, serviceConfig } from './enrollment.js';
 import { metadataPath } from './gateway-oauth.js';
-import { configSchema } from './config.js';
+import { testUrlSchema } from './config.js';
 import { createGatewayLeases } from './gateway-leases.js';
 import { runStdio } from './stdio.js';
 import { runTunnel } from './tunnel.js';
@@ -138,7 +138,7 @@ async function main() {
   const [command] = positionals;
   if (values.help || !command) {
     console.log(
-      'Usage: voiceover-mcp serve | stdio --test-url URL | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] [--renew] | wait | doctor | authorize. Use --enrollment PATH to choose the credential file.',
+      'Usage: voiceover-mcp serve | stdio [--test-url URL] | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] [--renew] | wait | doctor | authorize. Use --enrollment PATH to choose the credential file.',
     );
 
     return;
@@ -158,13 +158,15 @@ async function main() {
   }
 
   if (command === 'stdio') {
-    const testUrl = configSchema.shape.testUrl.safeParse(values['test-url']);
+    const testUrl = testUrlSchema.optional().safeParse(values['test-url']);
     if (!testUrl.success || values.enrollment !== undefined) {
-      throw new Error('Use voiceover-mcp stdio --test-url URL with an HTTP or HTTPS fixture URL.');
+      throw new Error(
+        'Use voiceover-mcp stdio [--test-url URL] with an optional HTTP or HTTPS URL and no enrollment.',
+      );
     }
     const leases = createGatewayLeases(
       join(dirname(defaultFile), 'desktop'),
-      testUrl.data,
+      testUrl.data === undefined ? 'per-session' : new URL(testUrl.data),
       async (target, { signal }) => {
         try {
           return await openVoiceOver(target, { signal, backend: 'apple-events' });

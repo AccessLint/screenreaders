@@ -45,7 +45,7 @@ case "$1" in
       /opt/homebrew/bin/brew)
         case "$2" in
           install) touch "$guest/installed" ;;
-          list) echo "voiceover-mcp 0.1.0" ;;
+          list) echo "voiceover-mcp 0.2.0" ;;
           services|upgrade|update) ;;
           *) exit 2 ;;
         esac
@@ -54,7 +54,7 @@ case "$1" in
         case "$2" in
           authorize) test ! -e "$HOME/pending" ;;
           stdio)
-            [[ $# = 4 && "$3" = --test-url && "$4" = "$EXPECTED_URL" ]]
+            [[ $# = 2 && ! -e "$HOME/old-worker" ]] || exit 1
             cat
             ;;
           enroll|wait) ;;

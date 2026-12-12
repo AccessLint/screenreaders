@@ -18,7 +18,6 @@ Usage: voiceover-vm [--renew] [VM_NAME [RAILS_HTTPS_ORIGIN]]
        voiceover-vm --from-template NEW_VM_NAME [RAILS_HTTPS_ORIGIN]
        voiceover-vm --local [VM_NAME]
        voiceover-vm setup | update | start | stop | reset | doctor | mcp
-       voiceover-vm configure TEST_URL | configure --clear
 USAGE
 }
 
@@ -160,7 +159,7 @@ prepare_template() {
   tart stop "$template"
   [[ "$(vm_field "$template" State)" = stopped ]] || fail 'The template did not stop.'
   mv -f "$config/pending" "$config/ready"
-  echo 'The local VoiceOver template is ready. Run voiceover-vm configure TEST_URL, then voiceover-vm start.'
+  echo 'The local VoiceOver template is ready. Run voiceover-vm doctor to check the working clone.'
   if exists "$local_vm"; then
     echo 'Use voiceover-vm reset to apply the template to your existing local VM.'
   fi
@@ -201,49 +200,20 @@ reset_local() {
   start_local
 }
 
-check_url() {
-  /usr/bin/ruby -ruri -e '
-    url = URI.parse(ARGV.fetch(0)) rescue nil
-    exit(url.is_a?(URI::HTTP) && !url.host.to_s.empty? && !url.userinfo && url.port.between?(1, 65535) && ARGV.first.size <= 8192)
-  ' -- "$1" || fail 'Supply an exact HTTP or HTTPS test URL without credentials.'
-}
-
 is_local_command() {
   case "$1" in
-    setup|update|start|stop|reset|doctor|configure|mcp) return 0 ;;
+    setup|update|start|stop|reset|doctor|mcp) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 local_command() {
-  local test_url pending
+  [[ $# = 1 ]] || fail "Usage: voiceover-vm $1"
   lock_lifecycle
-  if [[ "$1" = configure ]]; then
-    [[ $# = 2 ]] || fail 'Usage: voiceover-vm configure TEST_URL | configure --clear'
-    if [[ "$2" != --clear ]]; then check_url "$2"; fi
-  else
-    [[ $# = 1 ]] || fail "Usage: voiceover-vm $1"
-  fi
-  if [[ "$1" = doctor || "$1" = mcp ]]; then
-    [[ -s "$config/url" ]] || fail 'Run voiceover-vm configure TEST_URL first.'
-    test_url=$(<"$config/url")
-    check_url "$test_url"
-  fi
   if exists "$1"; then
     fail "A VM named $1 already exists. Rename it with tart rename $1 NEW_NAME before using this command."
   fi
   case "$1" in
-    configure)
-      if [[ "$2" = --clear ]]; then
-        rm -f "$config/url"
-        echo 'Test URL cleared. Restart the plugin connection to apply it.'
-      else
-        pending=$(mktemp "$config/url.XXXXXXXX")
-        printf '%s\n' "$2" > "$pending"
-        mv -f "$pending" "$config/url"
-        echo 'Test URL saved on this Mac. Restart the plugin connection to apply it.'
-      fi
-      ;;
     setup|update) prepare_template "$1" ;;
     start) start_local ;;
     stop) stop_local ;;
@@ -255,20 +225,21 @@ local_command() {
       fi
       start_local </dev/null >&2
       if [[ "$1" = doctor ]]; then
-        if ! printf '' | tart exec -i "$local_vm" "$worker" stdio --test-url "$test_url"; then
-          fail 'The worker could not start with the configured test URL. Check the URL and retry.'
+        if ! printf '' | tart exec -i "$local_vm" "$worker" stdio; then
+          fail 'The worker could not start stdio. For a 0.1.0 worker, run voiceover-vm update and voiceover-vm reset.'
         fi
         tart exec "$local_vm" "$worker" authorize
         return
       fi
       unlock_lifecycle
-      exec tart exec -i "$local_vm" "$worker" stdio --test-url "$test_url"
+      exec tart exec -i "$local_vm" "$worker" stdio
       ;;
   esac
 }
 
 case "${1:-}" in
   --help|-h) usage; exit 0 ;;
+  configure) fail 'Pass the URL when opening a local MCP session.' ;;
 esac
 if is_local_command "${1:-}"; then
   local_command "$@"

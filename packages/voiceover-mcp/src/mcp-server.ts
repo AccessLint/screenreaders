@@ -37,7 +37,8 @@ export function createVoiceOverServer(
   server.registerTool(
     'voiceover_session_open',
     {
-      description: 'Open the configured Safari test URL on this Mac.',
+      description:
+        'Open an HTTP or HTTPS URL in Safari. Hosted sessions require the exact approved URL.',
       inputSchema: z.strictObject({ url: z.string().min(1).max(8192) }),
     },
     async ({ url }, { mcpReq: { signal } }) => result(await open(url, signal)),

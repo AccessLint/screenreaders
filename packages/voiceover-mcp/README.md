@@ -29,16 +29,18 @@ Keep the template free of sign-ins, credentials, and test data. Every clone copi
 3. In **System Settings → Privacy & Security**, grant the observer **Accessibility** access (**Device Control and Data Access** on macOS 27.2).
 4. Press Return in the host terminal if prompted. Setup verifies the permissions and shuts down the template.
 
-### Choose a page and check the working VM
+### Check the working VM
+
+Check the host CLI version with `brew list --versions voiceover-vm`.
+
+- **0.2.0** requires a page before the first check. Run `voiceover-vm configure 'https://example.com/'` on the host. To change pages later, repeat the command with the new URL and reconnect your client.
+- **0.3.0 or later** lets you choose a page in each session. Skip `configure`. This requires guest worker 0.2.0 or later. If you upgraded an existing template, [update the worker and refresh the clone](MAINTENANCE.md#manage-a-local-vm).
 
 ```sh
-voiceover-vm configure 'https://example.com/'
 voiceover-vm doctor
 ```
 
-Choose one exact HTTP or HTTPS URL reachable from Safari in the VM. For a development server on your Mac, use a host address the guest can reach. Inside the VM, `localhost` points to the guest.
-
-The first `doctor` starts a working clone of the approved template. It checks that the worker accepts the URL and verifies observer permissions without loading the page. If macOS asks again, grant access in the clone and rerun `voiceover-vm doctor`.
+The first check starts a working clone of the approved template. It verifies the worker and observer permissions without opening Safari. If macOS prompts again, grant access in the clone and rerun `voiceover-vm doctor`.
 
 ### Install the plugin
 
@@ -62,7 +64,7 @@ The [VoiceOver in Tart plugin](https://github.com/AccessLint/skills/tree/main/pl
 
 ## Run a VoiceOver session
 
-Give your agent the exact URL you configured.
+Choose an HTTP or HTTPS page that Safari can reach from inside the VM. Keep credentials out of URLs. For a development server on your Mac, use a host address the guest can reach. Inside the VM, `localhost` points to the guest. On host CLI 0.2.0 or in a hosted session, use the exact URL you configured or approved.
 
 > Open https://example.com/ with VoiceOver. Read the current item, move forward once, and report what VoiceOver says at each step. Close the session and confirm cleanup.
 
@@ -70,7 +72,7 @@ Keep the Safari test window in the foreground. Sessions end after 45 seconds wit
 
 For later local sessions, reuse the same VM and permissions.
 
-- To change pages, run `voiceover-vm configure 'https://example.com/another-page'` and reconnect the client.
+- With host CLI 0.3.0 or later, wait for verified cleanup, then request a different URL on the same connection. The plugin ignores previously saved URLs. To restrict a local connection to one page, [use direct stdio with `--test-url`](MAINTENANCE.md#configure-a-named-local-guest).
 - If the client times out while macOS starts, run `voiceover-vm start` and reconnect.
 - After cleanup, run `voiceover-vm stop` to shut down the working VM. The template stays on your Mac.
 

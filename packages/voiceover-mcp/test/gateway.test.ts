@@ -171,6 +171,10 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
   const owner = await client('alice');
   const other = await client('bob');
   assert.equal(
+    (await owner('voiceover_session_open', { url: `${target}?different=1` })).outcome,
+    'blocked',
+  );
+  assert.equal(
     (await owner('voiceover_session_open', { url: 'https://elsewhere.example.test/' })).outcome,
     'blocked',
   );
