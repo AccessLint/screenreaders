@@ -114,8 +114,11 @@ test(
 
 test('setup starts VoiceOver in the template once and resumes without relaunching it', mac, (t) => {
   const { home, run, ok, calls } = harness(t);
+  writeFileSync(join(home, 'slow-launch'), '');
   writeFileSync(join(home, 'pending'), '');
-  assert.equal(run('setup').status, 1);
+  const pending = run('setup');
+  assert.equal(pending.status, 1);
+  assert.match(pending.stderr, /allow AccessLint VoiceOver Observer/);
   assert.doesNotMatch(calls(), /authorize/);
   assert.match(
     calls(),

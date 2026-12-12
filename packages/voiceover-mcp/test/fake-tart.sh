@@ -40,14 +40,21 @@ case "$1" in
         exit 1
         ;;
       /bin/bash)
+        if [[ -e "$HOME/slow-launch" && ! -e "$guest/registered" ]]; then
+          echo 'VoiceOver is not registered yet.' >&2
+          exit 1
+        fi
         function /usr/bin/open {
           [[ "$1 $2 $3" = "-n -g -a" && "$5" = --stdout && "$7 $8" = "--args --reply" ]] || exit 2
-          if [[ "${9:-}" = preflight ]]; then
+          [[ "$4" = '/opt/homebrew/opt/voiceover-mcp/libexec/packages/voiceover/native/darwin-arm64/AccessLint VoiceOver Observer.app' ]] || exit 2
+          if [[ $# = 9 && "$9" = preflight ]]; then
             if [[ -e "$HOME/pending" && ! -e "$HOME/authorized" ]]; then
               echo '{"code":1,"output":"Pending"}'
             else
               echo '{"code":0,"output":""}'
             fi
+          elif [[ $# != 8 ]]; then
+            exit 2
           elif [[ -e "$HOME/scripting-off" && ! -e "$HOME/scripting-enabled" ]]; then
             echo '{"code":1,"output":"Scripting disabled"}'
           elif [[ -e "$HOME/invalid-observation" ]]; then
@@ -90,6 +97,14 @@ case "$1" in
         esac
         ;;
       /usr/bin/pgrep) test -e "$guest/voiceover" ;;
+      /usr/bin/lsappinfo)
+        [[ "$2 $3" = "find bundleID=com.apple.VoiceOver" && -f "$guest/voiceover" ]] || exit 2
+        if [[ -e "$HOME/slow-launch" && ! -e "$guest/registered" ]]; then
+          touch "$guest/registered"
+        else
+          echo 'ASN:0x0-0x51051-"VoiceOver":'
+        fi
+        ;;
       /usr/bin/open)
         case "$3" in
           com.apple.VoiceOver) touch "$guest/voiceover" ;;

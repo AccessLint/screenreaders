@@ -123,11 +123,12 @@ require_template() {
 
 start_voiceover() {
   local deadline
-  if tart exec "$template" /usr/bin/pgrep -x VoiceOver >/dev/null; then return; fi
-  tart exec "$template" /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
-  tart exec "$template" /usr/bin/open -b com.apple.VoiceOver
+  if ! tart exec "$template" /usr/bin/pgrep -x VoiceOver >/dev/null; then
+    tart exec "$template" /usr/bin/defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
+    tart exec "$template" /usr/bin/open -b com.apple.VoiceOver
+  fi
   deadline=$((SECONDS + 30))
-  until tart exec "$template" /usr/bin/pgrep -x VoiceOver >/dev/null; do
+  until tart exec "$template" /usr/bin/lsappinfo find bundleID=com.apple.VoiceOver | grep -q '^ASN:'; do
     if (( SECONDS >= deadline )); then
       fail "VoiceOver did not start in $template. Check the guest desktop and rerun voiceover-vm setup."
     fi
@@ -175,7 +176,7 @@ GUEST
 verify_template() {
   local status deadline=$((SECONDS + 300)) requested=false opened=false
   while true; do
-    status=$(observer_status "$template")
+    status=$(observer_status "$template") || fail "Could not check the signed observer in $template. Check the guest and rerun voiceover-vm setup."
     case "$status" in
       ready) return ;;
       permissions)
@@ -183,7 +184,7 @@ verify_template() {
           echo "In $template, allow AccessLint VoiceOver Observer to control VoiceOver and grant it Accessibility (Device Control and Data Access on macOS 27.2)." >&2
           [[ -t 0 ]] || break
           requested=true
-          tart exec "$template" "$worker" authorize || echo 'Waiting for guest permissions…' >&2
+          tart exec "$template" "$worker" authorize || echo 'Waiting for approval in System Settings → Privacy & Security…' >&2
           continue
         fi
         ;;
@@ -200,7 +201,7 @@ verify_template() {
     if (( SECONDS >= deadline )); then break; fi
     sleep 2
   done
-  fail 'Finish approval in the guest, then rerun voiceover-vm setup.'
+  fail 'Run voiceover-vm setup again in an interactive terminal to finish approval in the guest.'
 }
 
 prepare_template() {
