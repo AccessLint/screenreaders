@@ -54,7 +54,7 @@ case "$1" in
         case "$2" in
           authorize) test ! -e "$HOME/pending" ;;
           stdio)
-            [[ $# = 4 && "$3" = --test-url && "$4" = "$EXPECTED_URL" ]]
+            [[ $# = 4 && "$3" = --test-url && "$4" = "$EXPECTED_URL" ]] || exit 1
             cat
             ;;
           enroll|wait) ;;

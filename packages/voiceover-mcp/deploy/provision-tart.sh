@@ -208,9 +208,19 @@ check_url() {
   ' -- "$1" || fail 'Supply an exact HTTP or HTTPS test URL without credentials.'
 }
 
+is_local_command() {
+  case "$1" in
+    setup|update|start|stop|reset|doctor|configure|mcp) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 local_command() {
   local test_url pending
   lock_lifecycle
+  if exists "$1"; then
+    fail "A VM named $1 already exists. Rename it with tart rename $1 NEW_NAME before using this command."
+  fi
   if [[ "$1" = configure ]]; then
     [[ $# = 2 ]] || fail 'Usage: voiceover-vm configure TEST_URL | configure --clear'
     if [[ "$2" = --clear ]]; then
@@ -231,19 +241,22 @@ local_command() {
     start) start_local ;;
     stop) stop_local ;;
     reset) reset_local ;;
-    doctor)
-      require_template
-      echo "Template ready with $(<"$config/ready") on $(<"$config/base")."
-      [[ -s "$config/url" ]] || fail 'Run voiceover-vm configure TEST_URL first.'
-      check_url "$(<"$config/url")"
-      start_local
-      tart exec "$local_vm" "$worker" authorize
-      ;;
-    mcp)
+    doctor|mcp)
+      if [[ "$1" = doctor ]]; then
+        require_template
+        echo "Template ready with $(<"$config/ready") on $(<"$config/base")."
+      fi
       [[ -s "$config/url" ]] || fail 'Run voiceover-vm configure TEST_URL first.'
       test_url=$(<"$config/url")
       check_url "$test_url"
       start_local </dev/null >&2
+      if [[ "$1" = doctor ]]; then
+        if ! printf '' | tart exec -i "$local_vm" "$worker" stdio --test-url "$test_url"; then
+          fail 'The worker could not start with the configured test URL. Check the URL and retry.'
+        fi
+        tart exec "$local_vm" "$worker" authorize
+        return
+      fi
       unlock_lifecycle
       exec tart exec -i "$local_vm" "$worker" stdio --test-url "$test_url"
       ;;
@@ -252,8 +265,11 @@ local_command() {
 
 case "${1:-}" in
   --help|-h) usage; exit 0 ;;
-  setup|update|start|stop|reset|doctor|configure|mcp) local_command "$@"; exit 0 ;;
 esac
+if is_local_command "${1:-}"; then
+  local_command "$@"
+  exit 0
+fi
 
 mode=hosted
 case "${1:-}" in
@@ -270,8 +286,10 @@ fi
 shopt -s nocasematch
 case "$vm" in
   "$template"|"$local_vm"|"$local_vm"-backup-*) fail "The VM name $vm is reserved for local template management." ;;
-  setup|start|stop|reset|configure|mcp|doctor|update) fail "Choose a VM name other than $vm." ;;
 esac
+if is_local_command "$vm" && ! exists "$vm"; then
+  fail "Choose a VM name other than $vm."
+fi
 shopt -u nocasematch
 if [[ "$mode" = clone ]]; then
   lock_lifecycle

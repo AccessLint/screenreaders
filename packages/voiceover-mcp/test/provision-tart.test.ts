@@ -68,7 +68,7 @@ test(
     for (const url of ['', 'file:///tmp/index', 'https://user:secret@fixture.test', 'https://']) {
       assert.notEqual(run('configure', url).status, 0);
     }
-    assert.equal(existsSync(join(home, 'calls')), false);
+    assert.match(calls(), /^(get (mcp|configure)\n)+$/);
     ok('configure', fixture);
     const config = join(home, 'Library/Application Support/AccessLint/VoiceOverVM/url');
     assert.equal(statSync(config).mode & 0o777, 0o600);
@@ -91,6 +91,34 @@ test(
     assert.notEqual(run('mcp').status, 0);
   },
 );
+
+test('doctor checks that the guest worker can open its stdio transport for the URL', mac, (t) => {
+  const { run, ok, calls } = harness(t);
+  ok('setup');
+  ok('configure', 'https://999.999.999.999/');
+  const result = run('doctor');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /configured test URL/);
+  assert.match(calls(), /stdio --test-url https:\/\/999\.999\.999\.999\//);
+  ok('configure', fixture);
+  ok('doctor');
+});
+
+test('a legacy VM name cannot trigger a local reset', mac, (t) => {
+  const { home, run, ok, calls } = harness(t);
+  ok('setup');
+  ok('start');
+  const legacy = join(home, 'reset');
+  mkdirSync(legacy);
+  writeFileSync(join(legacy, 'state'), 'stopped');
+  writeFileSync(join(legacy, 'id'), 'existing');
+  const result = run('reset');
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /tart rename/);
+  assert.doesNotMatch(calls(), /rename |stop accesslint-voiceover-local/);
+  ok('--renew', 'reset');
+  assert.match(calls(), /exec reset .* enroll --renew/);
+});
 
 test('an incomplete or enrolled template cannot supply a local or hosted clone', mac, (t) => {
   const { home, run, ok, calls } = harness(t);
