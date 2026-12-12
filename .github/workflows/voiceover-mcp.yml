@@ -2,10 +2,16 @@ name: VoiceOver MCP service
 
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Sign with Developer ID and notarize the observer for distribution
+        type: boolean
+        default: false
   pull_request:
     branches: [main, 'codex/direct-voiceover-sdk', 'codex/voiceover-*']
     paths:
       - '.github/workflows/voiceover-mcp.yml'
+      - '.github/scripts/release-voiceover-observer.sh'
       - 'packages/voiceover/**'
       - 'packages/voiceover-mcp/**'
       - 'package.json'
@@ -31,8 +37,32 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: node packages/voiceover/scripts/build-observer.mjs
       - run: bun run build:voiceover-mcp
+      - name: Build the development observer
+        if: github.event_name == 'pull_request' || !inputs.release
+        run: node packages/voiceover/scripts/build-observer.mjs
+      - name: Sign and notarize the release observer
+        if: github.event_name == 'workflow_dispatch' && inputs.release
+        env:
+          VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}
+          VOICEOVER_CERTIFICATE_PASSWORD: ${{ secrets.VOICEOVER_CERTIFICATE_PASSWORD }}
+          VOICEOVER_NOTARY_KEY_BASE64: ${{ secrets.VOICEOVER_NOTARY_KEY_BASE64 }}
+          VOICEOVER_NOTARY_KEY_ID: ${{ secrets.VOICEOVER_NOTARY_KEY_ID }}
+          VOICEOVER_NOTARY_ISSUER: ${{ secrets.VOICEOVER_NOTARY_ISSUER }}
+        run: bash .github/scripts/release-voiceover-observer.sh
+      - name: Package the worker
+        run: node packages/voiceover-mcp/scripts/package-release.mjs ${{ inputs.release && '--release' || '' }}
       - run: bun run --filter @accesslint/voiceover-mcp check
       - run: bun run --filter @accesslint/voiceover-mcp test
       - run: bun run --filter @accesslint/voiceover test
+      - name: Verify the extracted service and record its checksum
+        run: |
+          mkdir "$RUNNER_TEMP/voiceover-mcp"
+          tar -xzf tmp/voiceover-mcp/*.tgz -C "$RUNNER_TEMP/voiceover-mcp"
+          node "$RUNNER_TEMP/voiceover-mcp/packages/voiceover-mcp/lib/cli.js" --help
+          cd tmp/voiceover-mcp
+          shasum -a 256 ./*.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: voiceover-mcp-darwin-arm64${{ inputs.release && '-release' || '' }}
+          path: tmp/voiceover-mcp/
