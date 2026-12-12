@@ -27,7 +27,9 @@ With noninteractive input, setup checks existing grants without requesting new o
 | `voiceover-vm update` | Update the template's worker through Homebrew and check permissions again. Existing clones and the macOS image stay unchanged. |
 | `voiceover-vm reset` | Keep the old working VM under a timestamped backup name and start a fresh clone. Backups consume disk space and may contain test data. |
 
-When installing the worker, `voiceover-vm` turns off **Reopen windows when logging in** for the guest user. Quit any regular Safari windows in the VM before starting a test.
+On macOS 27.2, Tart can restart the guest with a regular Safari process even when **Reopen windows when logging back in** is off. WebDriver then times out. Before stopping the template or working VM, `voiceover-vm` 0.5.2 and later verify that the guest user's `TALBlockSavingAndLaunch` preference is saved. This disables app restoration at login for that guest. The preference is undocumented and may change in later macOS versions.
+
+For an existing clone, upgrade with `brew upgrade accesslint/tap/voiceover-vm`. After verified cleanup, run `voiceover-vm stop` and `voiceover-vm doctor` to apply the change. If doctor or MCP reports that Safari is already open, quit Safari with Command-Q inside the working VM and reconnect. Leave any unverified desktop lease in place.
 
 The CLI manages `accesslint-voiceover-template` and `accesslint-voiceover-local`. It checks the recorded Tart MAC addresses before reusing these names. Keep the template stopped between updates. Use `voiceover-vm --from-template my-hosted-mac` to make a **new** hosted clone with a separate enrollment. If interrupted after cloning, resume with `voiceover-vm my-hosted-mac`.
 

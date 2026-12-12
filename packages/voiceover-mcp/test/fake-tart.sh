@@ -40,11 +40,13 @@ case "$1" in
         exit 1
         ;;
       /bin/bash)
-        if [[ -e "$HOME/slow-launch" && ! -e "$guest/registered" ]]; then
-          echo 'VoiceOver is not registered yet.' >&2
-          exit 1
-        fi
+        export test_home="$HOME"
         function /usr/bin/open {
+          local HOME=$test_home
+          if [[ -e "$HOME/slow-launch" && ! -e "$guest/registered" ]]; then
+            echo 'VoiceOver is not registered yet.' >&2
+            exit 1
+          fi
           [[ "$1 $2 $3" = "-n -g -a" && "$5" = --stdout && "$7 $8" = "--args --reply" ]] || exit 2
           [[ "$4" = '/opt/homebrew/opt/voiceover-mcp/libexec/packages/voiceover/native/darwin-arm64/AccessLint VoiceOver Observer.app' ]] || exit 2
           if [[ $# = 9 && "$9" = preflight ]]; then
@@ -63,7 +65,18 @@ case "$1" in
             printf '%s\n' '{"code":0,"output":"{\"phrase\":\"Private speech\",\"voiceOverCursor\":\"\",\"keyboardCursor\":\"\"}"}'
           fi > "$6"
         }
-        { declare -f /usr/bin/open; cat; } | /bin/bash -s
+        function /usr/bin/defaults {
+          [[ "$*" = "write com.apple.loginwindow TALBlockSavingAndLaunch -bool true" ]] || exit 2
+          [[ ! -e "$guest/write-failed" ]] || exit 1
+          mkdir -p "$guest/Library/Preferences"
+          echo '{"TALBlockSavingAndLaunch":true}' > "$guest/Library/Preferences/com.apple.loginwindow.plist"
+        }
+        function /bin/ps {
+          if [[ -f "$guest/processes" ]]; then cat "$guest/processes"; fi
+        }
+        function /bin/sync { :; }
+        export guest
+        { declare -f /usr/bin/open /usr/bin/defaults /bin/ps /bin/sync; cat; } | HOME="$guest" /bin/bash -s
         ;;
       /bin/sh)
         if [[ "$2" = -s ]]; then

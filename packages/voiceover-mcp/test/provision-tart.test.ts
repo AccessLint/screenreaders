@@ -112,6 +112,45 @@ test(
   },
 );
 
+test('template and existing clone persist the relaunch block before stopping', mac, (t) => {
+  const { home, run, ok, calls } = harness(t);
+  const preferences = (vm: string) =>
+    join(home, vm, 'Library/Preferences/com.apple.loginwindow.plist');
+  ok('setup');
+  assert.equal(
+    JSON.parse(readFileSync(preferences(template), 'utf8')).TALBlockSavingAndLaunch,
+    true,
+  );
+  ok('start');
+  writeFileSync(join(home, local, 'write-failed'), '');
+  assert.match(run('stop').stderr, /app restoration/);
+  assert.doesNotMatch(calls(), new RegExp(`^stop ${local}$`, 'm'));
+  rmSync(join(home, local, 'write-failed'));
+  ok('stop');
+  assert.equal(JSON.parse(readFileSync(preferences(local), 'utf8')).TALBlockSavingAndLaunch, true);
+});
+
+test(
+  'regular Safari blocks doctor and MCP before stdio while automation Safari can be reused',
+  mac,
+  (t) => {
+    const { home, run, ok, calls, input } = harness(t);
+    ok('setup');
+    ok('start');
+    const processes = join(home, local, 'processes');
+    const safari = 'Safari /System/Applications/Safari.app/Contents/MacOS/Safari';
+    writeFileSync(processes, `${safari}\n`);
+    for (const command of ['doctor', 'mcp']) {
+      const result = run(command);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /Quit Safari in accesslint-voiceover-local/);
+      assert.doesNotMatch(calls(), /voiceover-mcp stdio/);
+    }
+    writeFileSync(processes, `${safari} -ApplePersistenceIgnoreStateQuietly YES --automation\n`);
+    assert.equal(ok('mcp'), input);
+  },
+);
+
 test('setup starts VoiceOver in the template once and resumes without relaunching it', mac, (t) => {
   const { home, run, ok, calls } = harness(t);
   writeFileSync(join(home, 'slow-launch'), '');

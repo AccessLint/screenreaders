@@ -66,6 +66,42 @@ start_guest() {
   done
 }
 
+stop_guest() {
+  local name=$1
+  if ! tart exec -i "$name" /bin/bash -s <<'GUEST'
+set -eu
+preferences="$HOME/Library/Preferences/com.apple.loginwindow.plist"
+restoration_disabled() {
+  [[ "$(/usr/bin/plutil -extract TALBlockSavingAndLaunch raw -expect bool -o - "$preferences" 2>/dev/null)" = true ]]
+}
+if ! restoration_disabled; then
+  /usr/bin/defaults write com.apple.loginwindow TALBlockSavingAndLaunch -bool true
+  for _ in {1..50}; do
+    restoration_disabled && break
+    sleep 0.1
+  done
+  restoration_disabled
+  /bin/sync
+fi
+GUEST
+  then
+    fail "Could not disable app restoration in $name. The VM is still running."
+  fi
+  require_idle "$name"
+  tart stop "$name"
+}
+
+require_safari_ready() {
+  if ! tart exec -i "$1" /bin/bash -s <<'GUEST'
+set -eo pipefail
+/bin/ps -ww -U "$(/usr/bin/id -u)" -o ucomm=,args= |
+  /usr/bin/awk '$1 == "Safari" && !/ --automation( |$)/ { exit 1 }'
+GUEST
+  then
+    fail "Could not confirm Safari is ready for automation. Quit Safari in $1 and reconnect VoiceOver Lab."
+  fi
+}
+
 install_guest() {
   local name=$1
   tart exec "$name" /usr/bin/defaults write com.apple.loginwindow TALLogoutSavesState -bool false
@@ -240,7 +276,7 @@ prepare_template() {
   require_idle "$template"
   tart exec "$template" "$brew_bin" list --versions "$formula" > "$config/pending"
   [[ -s "$config/pending" ]] || fail 'The signed Homebrew worker is missing.'
-  tart stop "$template"
+  stop_guest "$template"
   [[ "$(vm_field "$template" State)" = stopped ]] || fail 'The template did not stop.'
   mv -f "$config/pending" "$config/ready"
   echo 'The local VoiceOver template is ready. Run voiceover-vm doctor to check the working clone.'
@@ -267,7 +303,7 @@ stop_local() {
   if [[ "$(vm_field "$local_vm" State)" = running ]]; then
     require_local "$local_vm"
     require_idle "$local_vm"
-    tart stop "$local_vm"
+    stop_guest "$local_vm"
   fi
   [[ "$(vm_field "$local_vm" State)" = stopped ]] || fail "Could not stop $local_vm."
 }
@@ -325,6 +361,7 @@ local_command() {
         echo "Template ready with $(<"$config/ready") on $(<"$config/base")."
       fi
       start_local </dev/null >&2
+      require_safari_ready "$local_vm"
       if [[ "$1" = doctor ]]; then
         if ! printf '' | tart exec -i "$local_vm" "$worker" stdio; then
           fail 'The worker could not start stdio. For a 0.1.0 worker, run voiceover-vm update and voiceover-vm reset.'
