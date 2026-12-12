@@ -32,6 +32,18 @@
         "ajv": "8.20.0",
       },
     },
+    "packages/voiceover-mcp": {
+      "name": "@accesslint/voiceover-mcp",
+      "version": "0.1.0",
+      "bin": {
+        "voiceover-mcp": "lib/cli.js",
+      },
+      "dependencies": {
+        "@accesslint/voiceover": "workspace:*",
+        "@modelcontextprotocol/server": "2.4.0",
+        "zod": "4.6.7",
+      },
+    },
     "packages/voiceover-playwright": {
       "name": "@accesslint/voiceover-playwright",
       "version": "1.0.0",
@@ -63,6 +75,8 @@
   },
   "packages": {
     "@accesslint/voiceover": ["@accesslint/voiceover@workspace:packages/voiceover"],
+
+    "@accesslint/voiceover-mcp": ["@accesslint/voiceover-mcp@workspace:packages/voiceover-mcp"],
 
     "@accesslint/voiceover-playwright": ["@accesslint/voiceover-playwright@workspace:packages/voiceover-playwright"],
 
@@ -97,6 +111,10 @@
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
+
+    "@modelcontextprotocol/core": ["@modelcontextprotocol/core@2.4.0", "", { "dependencies": { "zod": "^4.2.0" } }, "sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q=="],
+
+    "@modelcontextprotocol/server": ["@modelcontextprotocol/server@2.4.0", "", { "dependencies": { "@modelcontextprotocol/core": "2.4.0", "zod": "^4.2.0" } }, "sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.160.0", "", {}, "sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA=="],
 

@@ -32,4 +32,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: node packages/voiceover/scripts/build-observer.mjs
-      - run: bun run test:voiceover
+      - run: bun run build:voiceover-mcp
+      - run: bun run --filter @accesslint/voiceover-mcp check
+      - run: bun run --filter @accesslint/voiceover-mcp test
+      - run: bun run --filter @accesslint/voiceover test
