@@ -1,14 +1,29 @@
 # AccessLint screen reader automation
 
-Test websites with macOS VoiceOver from TypeScript, Playwright, or Vitest. The SDK starts XCTest directly on the test Mac.
+Test websites with macOS VoiceOver from Codex, Claude Code, TypeScript, Playwright, or Vitest. The SDK uses XCTest by default. VoiceOver MCP uses the prebuilt Apple Events observer and runs without Xcode.
 
 | Package | Use it to |
 | --- | --- |
+| [VoiceOver MCP](packages/voiceover-mcp/README.md) | Ask Codex or Claude Code to navigate Safari in a local Tart VM or connect through AccessLint. |
 | [`@accesslint/voiceover`](packages/voiceover/README.md) | Navigate Safari or a foreground macOS app with VoiceOver and read its speech from TypeScript. |
 | [`@accesslint/voiceover-playwright`](packages/voiceover-playwright/README.md) | Run a VoiceOver session in a Playwright test. |
 | [`@accesslint/voiceover-vitest`](packages/voiceover-vitest/README.md) | Run a VoiceOver session in a Vitest test. |
 
 Keep the Safari automation window in the foreground during SDK-backed tests. The runner stops if that window loses focus.
+
+## Test a local site with VoiceOver MCP
+
+On an Apple silicon Mac, [prepare the Tart VM and connect your client](packages/voiceover-mcp/README.md#use-a-local-tart-vm-from-codex-or-claude-code) once. Start your development server on the Mac. With `voiceover-vm` 0.4.0 or later, run this in a separate terminal, replacing 3000 with your server’s port.
+
+```sh
+voiceover-vm forward 3000
+```
+
+Complete any SSH prompts for the guest’s `admin` account. Leave the terminal open and ask Codex or Claude Code to test the page.
+
+> Open http://127.0.0.1:3000/ with VoiceOver. Read the first item, move forward once, then close the session and confirm cleanup.
+
+Press Ctrl-C to [stop forwarding](packages/voiceover-mcp/README.md#test-a-development-server-on-your-mac). The VM stays running.
 
 ## GitHub Actions examples
 
