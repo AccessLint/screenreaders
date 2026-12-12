@@ -13,11 +13,18 @@ Keep the Safari automation window in the foreground during SDK-backed tests. The
 
 ## VoiceOver MCP
 
-On an Apple silicon Mac that supports a macOS 27 guest, install the host CLI and prepare a local Tart VM. Setup installs `voiceover-mcp` in the guest. Follow the [VoiceOver permission prompts](packages/voiceover-mcp/README.md#grant-permissions-in-the-vm) during setup.
+On an Apple silicon Mac that supports a macOS 27 guest, run these commands in an interactive terminal on your Mac to prepare a reusable Tart template.
 
 ```sh
 brew install openai/tools/softnet openai/tools/tart accesslint/tap/voiceover-vm
 voiceover-vm setup
+```
+
+With `voiceover-vm` 0.5.0 or later, setup installs `voiceover-mcp` and starts VoiceOver automatically. [Grant any missing permissions inside the VM](packages/voiceover-mcp/README.md#grant-permissions-in-the-vm). Setup checks that the observer can read the VoiceOver cursor, then shuts down the template.
+
+Once the template is ready, run this on your Mac to start and check the working VM.
+
+```sh
 voiceover-vm doctor
 ```
 
