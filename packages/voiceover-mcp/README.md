@@ -2,9 +2,37 @@
 
 Test Safari with VoiceOver locally or [through AccessLint](#use-the-hosted-mcp). Local tests need no account.
 
-## Use a local Tart VM from Codex or Claude Code
+## Local VoiceOver testing
 
-On an Apple silicon Mac with Homebrew, run these commands in Terminal to install the latest tools and create a reusable macOS template.
+[Screen Reader Lab](https://github.com/AccessLint/skills/tree/main/plugins/screen-reader-lab) sets up a local Tart VM and connects to it over stdio. You need Homebrew and an Apple silicon Mac that supports a macOS 27 guest.
+
+### Install the plugin
+
+Install from the AccessLint marketplace on the host Mac. If you already added the marketplace, refresh it before installing.
+
+**Codex**
+
+```sh
+codex plugin marketplace add AccessLint/skills
+codex plugin add screen-reader-lab@accesslint
+```
+
+**Claude Code**
+
+```sh
+claude plugin marketplace add AccessLint/skills
+claude plugin install screen-reader-lab@accesslint
+```
+
+Choose setup after installation or ask in a new local chat.
+
+> Set up Screen Reader Lab on this Mac and verify VoiceOver in Safari.
+
+The setup skill installs missing tools, prepares the template and checks the working VM. [Grant permissions inside the VM](#grant-permissions-in-the-vm) when prompted. Once setup finishes, [test a page](#run-a-voiceover-session).
+
+### Install Tart and the host CLI
+
+For manual setup, run these commands in Terminal on your Mac to create a reusable macOS template.
 
 ```sh
 brew install openai/tools/softnet openai/tools/tart accesslint/tap/voiceover-vm
@@ -21,28 +49,10 @@ Setup starts VoiceOver automatically. The VM’s default password is `admin`. Ne
 
 Keep accounts and test data out of the template. Setup verifies access and shuts it down automatically. If setup times out, rerun `voiceover-vm setup`.
 
-Back on your Mac, start and check a working copy.
+If you’re setting up manually, start and check a working copy on your Mac.
 
 ```sh
 voiceover-vm doctor
-```
-
-### Install the plugin
-
-Run the commands for your client on your Mac.
-
-**Codex**
-
-```sh
-codex plugin marketplace add AccessLint/skills
-codex plugin add voiceover-tart@accesslint
-```
-
-**Claude Code**
-
-```sh
-claude plugin marketplace add AccessLint/skills
-claude plugin install voiceover-tart@accesslint
 ```
 
 ## Run a VoiceOver session
@@ -65,7 +75,7 @@ Leave it open and ask your agent to test `http://127.0.0.1:3000/`. Press Ctrl-C 
 
 ## Use the hosted MCP
 
-[Set up the template](#use-a-local-tart-vm-from-codex-or-claude-code) and grant permissions, then create a separate VM for AccessLint.
+[Set up the template](#install-tart-and-the-host-cli) and grant permissions, then create a separate VM for AccessLint.
 
 ```sh
 voiceover-vm --from-template voiceover-hosted

@@ -33,9 +33,7 @@ The CLI manages `accesslint-voiceover-template` and `accesslint-voiceover-local`
 
 If a VM name matches a CLI command such as `reset`, rename it with `tart rename OLD_NAME NEW_NAME` before using that command.
 
-The plugin passes the requested URL directly to the worker when opening a session. Wait for verified cleanup before opening another page. If your template has the 0.1.0 worker, run `voiceover-vm update` and then `voiceover-vm reset` to refresh the working clone.
-
-As of host CLI 0.3.0, the plugin ignores any URL saved by `voiceover-vm configure`. A client with local access can request pages on private networks reachable from the guest. To restrict the connection to a single URL, use the direct stdio configuration below.
+Screen Reader Lab passes the requested URL to the worker when opening each session. Wait for verified cleanup before opening another page. A local client can request pages on private networks reachable from the guest. To restrict the connection to a single URL, use the direct stdio configuration below.
 
 ## Forward a development server
 
@@ -60,14 +58,14 @@ In the VM, turn on VoiceOver and enable **Allow VoiceOver to be controlled with 
 tart exec voiceover-local /opt/homebrew/bin/voiceover-mcp authorize
 ```
 
-Add this server to the plugin’s `mcp.json` (Codex) or `.mcp.json` (Claude Code). Substitute your VM name. Inside the VM, `localhost` refers to the VM itself.
+To connect directly, register the server with your client. Substitute your VM name and make sure `tart` is on the client’s PATH. Inside the VM, `localhost` refers to the VM itself.
 
 ```json
 {
   "mcpServers": {
     "voiceover": {
       "type": "stdio",
-      "command": "/opt/homebrew/bin/tart",
+      "command": "tart",
       "args": [
         "exec", "-i", "voiceover-local",
         "/opt/homebrew/bin/voiceover-mcp", "stdio"
