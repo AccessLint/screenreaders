@@ -64,7 +64,7 @@ The [VoiceOver in Tart plugin](https://github.com/AccessLint/skills/tree/main/pl
 
 ## Run a VoiceOver session
 
-Choose an HTTP or HTTPS page that Safari can reach from inside the VM. Keep credentials out of URLs. For a development server on your Mac, use a host address the guest can reach. Inside the VM, `localhost` points to the guest. On host CLI 0.2.0 or in a hosted session, use the exact URL you configured or approved.
+Choose an HTTP or HTTPS page that Safari can reach from inside the VM. Keep credentials out of URLs. For a [development server on your Mac](#test-a-development-server-on-your-mac), forward its port to the local VM. On host CLI 0.2.0 or in a hosted session, use the exact URL you configured or approved.
 
 > Open https://example.com/ with VoiceOver. Read the current item, move forward once, and report what VoiceOver says at each step. Close the session and confirm cleanup.
 
@@ -75,6 +75,20 @@ For later local sessions, reuse the same VM and permissions.
 - With host CLI 0.3.0 or later, wait for verified cleanup, then request a different URL on the same connection. The plugin ignores previously saved URLs. To restrict a local connection to one page, [use direct stdio with `--test-url`](MAINTENANCE.md#configure-a-named-local-guest).
 - If the client times out while macOS starts, run `voiceover-vm start` and reconnect.
 - After cleanup, run `voiceover-vm stop` to shut down the working VM. The template stays on your Mac.
+
+### Test a development server on your Mac
+
+Inside Safari, `localhost` points to the guest. With host CLI 0.4.0 or later, start your app on the Mac and run this command in a separate terminal. Substitute the port your app uses.
+
+```sh
+voiceover-vm forward 3000
+```
+
+The command starts or reuses the local VM. Follow any SSH prompts for the guest’s `admin` account. Leave the terminal open and ask your agent to test the forwarded page.
+
+> Open http://127.0.0.1:3000/checkout with VoiceOver. Read the first item, then close the session and confirm cleanup.
+
+Press Ctrl-C to stop forwarding. The VM stays running. See [port forwarding](MAINTENANCE.md#forward-a-development-server) for SSH and port troubleshooting.
 
 ## Use the hosted MCP
 

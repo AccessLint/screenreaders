@@ -18,6 +18,7 @@ Usage: voiceover-vm [--renew] [VM_NAME [RAILS_HTTPS_ORIGIN]]
        voiceover-vm --from-template NEW_VM_NAME [RAILS_HTTPS_ORIGIN]
        voiceover-vm --local [VM_NAME]
        voiceover-vm setup | update | start | stop | reset | doctor | mcp
+       voiceover-vm forward PORT
 USAGE
 }
 
@@ -200,21 +201,38 @@ reset_local() {
   start_local
 }
 
+forward_port() {
+  local port=$1 address mac
+  start_local
+  address=$(tart ip "$local_vm" --resolver=agent --wait=30) || fail "Could not get the IP address of $local_vm."
+  [[ "$address" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || fail "Tart did not return an IPv4 address for $local_vm."
+  mac=$(<"$config/$local_vm.mac")
+  unlock_lifecycle
+  echo "Once SSH connects, open http://127.0.0.1:$port/ in $local_vm. Press Ctrl-C to stop forwarding." >&2
+  exec ssh -NT -F none -o ExitOnForwardFailure=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 \
+    -o "HostKeyAlias=$local_vm-${mac//:/}" -R "127.0.0.1:$port:localhost:$port" "admin@$address"
+}
+
 is_local_command() {
   case "$1" in
-    setup|update|start|stop|reset|doctor|mcp) return 0 ;;
+    setup|update|start|stop|reset|doctor|mcp|forward) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 local_command() {
-  [[ $# = 1 ]] || fail "Usage: voiceover-vm $1"
+  if [[ "$1" = forward ]]; then
+    [[ $# = 2 && ${2:-} =~ ^[1-9][0-9]{0,4}$ && $2 -le 65535 ]] || fail 'Usage: voiceover-vm forward PORT (1-65535)'
+  else
+    [[ $# = 1 ]] || fail "Usage: voiceover-vm $1"
+  fi
   lock_lifecycle
   if exists "$1"; then
     fail "A VM named $1 already exists. Rename it with tart rename $1 NEW_NAME before using this command."
   fi
   case "$1" in
     setup|update) prepare_template "$1" ;;
+    forward) forward_port "$2" ;;
     start) start_local ;;
     stop) stop_local ;;
     reset) reset_local ;;

@@ -17,6 +17,7 @@ Read `speech` from the command response. A read reports `cursor-text`. A move re
 | Host command | Effect |
 | --- | --- |
 | `voiceover-vm start` | Start the working VM before connecting a client with a short startup timeout. |
+| `voiceover-vm forward PORT` | Forward the guest’s `127.0.0.1:PORT` to the same port on your Mac's `localhost` until you press Ctrl-C. |
 | `voiceover-vm doctor` | Show the template version and base, start the clone, check that the worker can start over stdio, and request any missing observer permissions. |
 | `voiceover-vm stop` | Stop the working VM after closing the session. A pending lease blocks shutdown. |
 | `voiceover-vm update` | Update the template's worker through Homebrew and check permissions again. Existing clones and the macOS image stay unchanged. |
@@ -31,6 +32,14 @@ If a VM name matches a CLI command such as `reset`, rename it with `tart rename 
 The plugin passes the requested URL directly to the worker when opening a session. Wait for verified cleanup before opening another page. If your template has the 0.1.0 worker, run `voiceover-vm update` and then `voiceover-vm reset` to refresh the working clone.
 
 As of host CLI 0.3.0, the plugin ignores any URL saved by `voiceover-vm configure`. A client with local access can request pages on private networks reachable from the guest. To restrict the connection to a single URL, use the direct stdio configuration below.
+
+## Forward a development server
+
+Use `voiceover-vm forward 3000` on the host after template setup. The command checks the working VM’s identity and local-only status, looks up its address through the Tart guest agent, and runs [SSH remote forwarding](https://man.openbsd.org/ssh.1#R) in the foreground. MCP still uses stdio. Only the guest’s loopback interface listens for forwarded requests. Any process in that VM can use the port while the command runs.
+
+- SSH uses the guest’s `admin` account and a host key alias tied to the clone’s MAC address. It skips custom SSH configuration. If prompted, verify the fingerprint against the corresponding public host key inside the VM, then authenticate with the guest password or an authorized SSH key.
+- If SSH cannot connect, check that Remote Login is enabled in the working VM. If it cannot bind the requested port, check for another listener inside the guest or a port that requires elevated privileges.
+- Run one command per port. If Safari cannot load the page, confirm the app is running on the Mac and accepts `127.0.0.1` as a host. Use the original URL scheme and path. After a VM restart, run the forward command again.
 
 ## Configure a named local guest
 

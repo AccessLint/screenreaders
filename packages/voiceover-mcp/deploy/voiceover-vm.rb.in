@@ -18,6 +18,9 @@ class VoiceoverVm < Formula
   end
 
   test do
-    assert_match "voiceover-vm setup", shell_output("#{bin}/voiceover-vm --help")
+    help = shell_output("#{bin}/voiceover-vm --help")
+    assert_match "voiceover-vm setup", help
+    assert_match "voiceover-vm forward PORT", help
+    assert_match "Usage: voiceover-vm forward", shell_output("#{bin}/voiceover-vm forward 0 2>&1", 1)
   end
 end
