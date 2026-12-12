@@ -1,0 +1,35 @@
+name: VoiceOver MCP service
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, 'codex/direct-voiceover-sdk', 'codex/voiceover-*']
+    paths:
+      - '.github/workflows/voiceover-mcp.yml'
+      - 'packages/voiceover/**'
+      - 'packages/voiceover-mcp/**'
+      - 'package.json'
+      - 'bun.lock'
+      - 'bunfig.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: node packages/voiceover/scripts/build-observer.mjs
+      - run: bun run test:voiceover

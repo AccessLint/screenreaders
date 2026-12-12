@@ -13,9 +13,9 @@ struct VoiceOverAppleEvents {
         target = NSAppleEventDescriptor(processIdentifier: processIdentifier)
     }
 
-    var permission: OSStatus {
+    func permission(askUserIfNeeded: Bool = false) -> OSStatus {
         AEDeterminePermissionToAutomateTarget(
-            target.aeDesc, Self.eventClass, Self.getData, false)
+            target.aeDesc, Self.eventClass, Self.getData, askUserIfNeeded)
     }
 
     func read(_ property: NSAppleEventDescriptor, timeout: TimeInterval) throws
@@ -60,5 +60,43 @@ struct VoiceOverAppleEvents {
             NSAppleEventDescriptor(typeCode: code), forKeyword: AEKeyword(keyAEKeyData))
         record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
         return record.coerce(toDescriptorType: DescType(typeObjectSpecifier))
+    }
+
+    static func decodeBounds(_ value: NSAppleEventDescriptor) -> CGRect? {
+        let left: Int
+        let top: Int
+        let right: Int
+        let bottom: Int
+
+        switch value.descriptorType {
+        case DescType(typeAEList):
+            guard value.numberOfItems == 4,
+                let x1 = value.atIndex(1)?.coerce(toDescriptorType: DescType(typeSInt32)),
+                let y1 = value.atIndex(2)?.coerce(toDescriptorType: DescType(typeSInt32)),
+                let x2 = value.atIndex(3)?.coerce(toDescriptorType: DescType(typeSInt32)),
+                let y2 = value.atIndex(4)?.coerce(toDescriptorType: DescType(typeSInt32))
+            else { return nil }
+
+            (left, top, right, bottom) = (
+                Int(x1.int32Value), Int(y1.int32Value), Int(x2.int32Value), Int(y2.int32Value)
+            )
+        case DescType(typeQDRectangle):
+            let data = value.data
+            guard data.count == 4 * MemoryLayout<Int16>.size else { return nil }
+
+            (top, left, bottom, right) = data.withUnsafeBytes { bytes in
+                (
+                    Int(bytes.loadUnaligned(fromByteOffset: 0, as: Int16.self)),
+                    Int(bytes.loadUnaligned(fromByteOffset: 2, as: Int16.self)),
+                    Int(bytes.loadUnaligned(fromByteOffset: 4, as: Int16.self)),
+                    Int(bytes.loadUnaligned(fromByteOffset: 6, as: Int16.self))
+                )
+            }
+        default:
+            return nil
+        }
+
+        guard right > left, bottom > top else { return nil }
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 }

@@ -1,5 +1,6 @@
 export type { VoiceOverDesktopCommand } from './commands';
 export {
+  type PendingReceipt,
   VoiceOverCommandError,
   VoiceOverStartupError,
   type VoiceOverCleanup,
@@ -10,10 +11,13 @@ export {
   type VoiceOverDesktopCommandReceipt,
   type VoiceOverDirection,
   type VoiceOverApplicationSession,
+  type VoiceOverBackend,
   type VoiceOverSession,
+  type VoiceOverSessionOptions,
   type VoiceOverSessionStatus,
   type VoiceOverTarget,
   type VoiceOverWindow,
 } from './session';
 export { type VoiceOverActionLabel, voiceOverActions } from './actions';
+export { checkAppleEvents } from './apple-events-runner';
 export { openVoiceOver, withVoiceOver } from './voiceover';

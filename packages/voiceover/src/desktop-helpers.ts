@@ -10,10 +10,11 @@ const maxOutput = 256 * 1024;
 type Options = { signal?: AbortSignal };
 type KeyInput = Pick<z.infer<typeof voiceOverActionInput>, 'action' | 'text'>;
 
-async function runNative(
+export async function runNative(
   executable: string,
   args: string[],
   signal?: AbortSignal,
+  timeoutMs = 5000,
 ): Promise<string> {
   signal?.throwIfAborted();
 
@@ -31,7 +32,7 @@ async function runNative(
       child.kill('SIGKILL');
     }
 
-    const timeout = setTimeout(() => terminate('The macOS helper timed out.'), 5000);
+    const timeout = setTimeout(() => terminate('The macOS helper timed out.'), timeoutMs);
 
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
       if (stdout.length + chunk.length <= maxOutput) {

@@ -3,6 +3,7 @@
 /docs/
 lib/
 node_modules/
+packages/voiceover/native/darwin-arm64/
 tmp/
 
 # macOS and Xcode artifacts

@@ -8,13 +8,13 @@ private struct VoiceOverObservation: Encodable {
     let keyboardCursor: String
 }
 
-private struct ObservationError: LocalizedError {
-    let message: String
-
-    var errorDescription: String? { message }
+private struct ObserverReply: Encodable {
+    let code: Int32
+    let output: String
 }
 
 @main
+@MainActor
 private enum ObserveVoiceOver {
     private static let lastPhrase: OSType = 0x6C61_7072
     private static let phraseContent: OSType = 0x6C70_7478
@@ -22,17 +22,75 @@ private enum ObserveVoiceOver {
     private static let textUnderCursor: OSType = 0x766F_7478
     private static let missingValue: OSType = 0x6D73_6E67
 
-    static func main() {
+    static func main() async {
+        let reply = CommandLine.arguments.dropFirst().first == "--reply"
+        var output = Data()
+        var code: Int32 = 0
         do {
-            let data = try JSONEncoder().encode(observe())
-            FileHandle.standardOutput.write(data)
+            let arguments = Array(CommandLine.arguments.dropFirst(reply ? 2 : 1))
+            switch arguments.first {
+            case nil:
+                output = try JSONEncoder().encode(observe(voiceOverEvents()))
+            case "preflight", "authorize":
+                let prompt = arguments.first == "authorize"
+                let pid = try voiceOverPID()
+                let permission = await Task.detached {
+                    VoiceOverAppleEvents(processIdentifier: pid).permission(askUserIfNeeded: prompt)
+                }.value
+                if prompt {
+                    try VoiceOverDesktop.requireAccessibility(prompt: true)
+                }
+                try requirePermission(permission)
+                try VoiceOverDesktop.requireAccessibility()
+            case "window":
+                let window = try VoiceOverDesktop.foregroundWindow()
+                output = try JSONEncoder().encode(window)
+            case "sample":
+                guard arguments.count == 3, let processId = pid_t(arguments[1])
+                else { throw ObservationError(message: "Provide the Safari PID and window title.") }
+                let events = try voiceOverEvents()
+                let window = try VoiceOverDesktop.verifyWindow(processId, arguments[2])
+                try VoiceOverDesktop.verifyCursor(events, in: window)
+                let sample = try observe(events)
+                let after = try VoiceOverDesktop.verifyWindow(processId, arguments[2])
+                try VoiceOverDesktop.verifyCursor(events, in: after)
+                output = try JSONEncoder().encode(sample)
+            case "move":
+                guard arguments.count == 4, let direction = VoiceOverMove(rawValue: arguments[1]),
+                    let processId = pid_t(arguments[2])
+                else {
+                    throw ObservationError(message: "Provide a move, Safari PID, and window title.")
+                }
+                let events = try voiceOverEvents()
+                let window = try VoiceOverDesktop.verifyWindow(processId, arguments[3])
+                try VoiceOverDesktop.verifyCursor(events, in: window)
+                if reply {
+                    var info = stat()
+                    guard fstat(STDOUT_FILENO, &info) == 0, info.st_nlink > 0 else {
+                        throw ObservationError(message: "The observer request was cancelled.")
+                    }
+                }
+                try direction.send()
+            default:
+                throw ObservationError(message: "Unknown observer command.")
+            }
         } catch {
-            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
-            exit(EXIT_FAILURE)
+            code = error is ForegroundWindowError ? 2 : EXIT_FAILURE
+            output = Data("\(error.localizedDescription)\n".utf8)
         }
+        if reply {
+            let result = ObserverReply(code: code, output: String(decoding: output, as: UTF8.self))
+            guard var data = try? JSONEncoder().encode(result) else { exit(EXIT_FAILURE) }
+            data.append(0x0A)
+            FileHandle.standardOutput.write(data)
+        } else {
+            let destination = code == 0 ? FileHandle.standardOutput : FileHandle.standardError
+            destination.write(output)
+        }
+        exit(code)
     }
 
-    private static func observe() throws -> VoiceOverObservation {
+    private static func voiceOverPID() throws -> pid_t {
         let applications = NSRunningApplication.runningApplications(
             withBundleIdentifier: "com.apple.VoiceOver")
         guard let application = applications.first else {
@@ -44,13 +102,23 @@ private enum ObserveVoiceOver {
                 message: "The running VoiceOver instance could not be identified.")
         }
 
-        let events = VoiceOverAppleEvents(processIdentifier: application.processIdentifier)
-        let permission = events.permission
+        return application.processIdentifier
+    }
+
+    private static func requirePermission(_ permission: OSStatus) throws {
         guard permission == noErr else {
             throw ObservationError(
                 message: "VoiceOver Apple Events permission check failed (OSStatus \(permission)).")
         }
+    }
 
+    private static func voiceOverEvents() throws -> VoiceOverAppleEvents {
+        let events = VoiceOverAppleEvents(processIdentifier: try voiceOverPID())
+        try requirePermission(events.permission())
+        return events
+    }
+
+    private static func observe(_ events: VoiceOverAppleEvents) throws -> VoiceOverObservation {
         return VoiceOverObservation(
             phrase: try readText(phraseContent, of: lastPhrase, using: events),
             voiceOverCursor: try readText(
