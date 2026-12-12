@@ -12,9 +12,9 @@ Start with Homebrew and your preferred client. Run the commands on your host Mac
 brew install openai/tools/softnet openai/tools/tart accesslint/tap/voiceover-vm
 ```
 
-If you already have `voiceover-vm` 0.1.0, run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` before setup. Template support starts with the 0.2.0 host CLI.
+If you have `voiceover-vm` 0.4.0 or earlier, run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` before setup. Older versions may ask you to start VoiceOver manually and press Return.
 
-Run setup once in an interactive terminal to create a reusable macOS template. Setup installs the signed worker and prebuilt observer, enables Safari WebDriver and starts VoiceOver in the guest.
+Run setup in an interactive terminal on your Mac to create a reusable macOS template. Host CLI 0.5.0 or later installs the signed worker and prebuilt observer, enables Safari WebDriver, and starts VoiceOver in the VM.
 
 ```sh
 voiceover-vm setup
@@ -24,13 +24,17 @@ Keep the template free of sign-ins, credentials, and test data. Every clone copi
 
 ### Grant permissions in the VM
 
-Complete any missing approvals inside the VM. Host CLI 0.4.0 and earlier or a direct hosted install may ask you to start VoiceOver manually.
+During `voiceover-vm setup`, you have up to five minutes to grant any missing permissions inside `accesslint-voiceover-template`.
 
-1. Allow **AccessLint VoiceOver Observer** to control VoiceOver when macOS asks.
+1. Allow **AccessLint VoiceOver Observer** to control VoiceOver when macOS asks. If you denied the prompt, enable VoiceOver for the observer under **System Settings → Privacy & Security → Automation**.
 2. In **System Settings → Privacy & Security**, grant the observer **Accessibility** access (**Device Control and Data Access** on macOS 27.2).
-3. In **VoiceOver Utility → General**, enable **Allow VoiceOver to be controlled with AppleScript**. Setup opens the utility if it can't read VoiceOver after permission checks pass.
+3. If setup opens **VoiceOver Utility**, select **General** and enable **Allow VoiceOver to be controlled with AppleScript**.
 
-Setup checks again automatically, reads VoiceOver once to confirm scripting works, then shuts down the template. Older host versions may ask you to press Return. If setup times out, run `voiceover-vm setup` again to resume. [Template troubleshooting](MAINTENANCE.md#manage-a-local-vm)
+Setup rechecks automatically. Once the observer can read the VoiceOver cursor, setup shuts down the template and marks it ready. The cursor text stays inside the VM.
+
+If setup times out, rerun `voiceover-vm setup` in an interactive terminal on your Mac to resume the same template. Noninteractive runs check existing permissions without requesting new ones.
+
+Setup skips a prepared template while it's stopped. Use [`voiceover-vm update`](MAINTENANCE.md#manage-a-local-vm) to update the worker and repeat the checks.
 
 ### Check the working VM
 
@@ -103,7 +107,9 @@ To reuse the approved template, create a separate VM with a new name. Only this 
 voiceover-vm --from-template voiceover-hosted
 ```
 
-If you skipped template setup, [install the host CLI](#install-tart-and-the-host-cli), run `voiceover-vm voiceover-hosted` and [grant permissions in the VM](#grant-permissions-in-the-vm). To resume an interrupted enrollment, rerun `voiceover-vm voiceover-hosted` with the same name.
+If you skipped template setup, [install the host CLI](#install-tart-and-the-host-cli) and run `voiceover-vm voiceover-hosted`. In that VM, start VoiceOver manually, enable **Allow VoiceOver to be controlled with AppleScript** in **VoiceOver Utility → General**, and [grant the observer Automation and Accessibility access](#grant-permissions-in-the-vm).
+
+To resume an interrupted enrollment, rerun `voiceover-vm voiceover-hosted` with the same VM name.
 
 1. Follow the browser link and sign in to AccessLint. Select a workspace, name the Mac, enter the exact test URL, and choose **Approve Mac**.
 2. Wait for the terminal to report that VoiceOver MCP is reachable. Keep the hosted VM running.
