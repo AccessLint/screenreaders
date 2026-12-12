@@ -4,7 +4,7 @@ Navigate Safari with VoiceOver and read its announcements from Codex, Claude Cod
 
 ## Use a local Tart VM from Codex or Claude Code
 
-Local sessions need no AccessLint account. Install the Homebrew CLI and prepare a reusable VM template. If you already have 0.1.0, run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` before setup.
+Local sessions need no AccessLint account. Use host CLI 0.3.0 or later with guest worker 0.2.0 or later. If you have an earlier host CLI, run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` before setup. For an existing template, [update its worker and refresh the clone](MAINTENANCE.md#manage-a-local-vm).
 
 ```sh
 brew install accesslint/tap/voiceover-vm
@@ -18,16 +18,15 @@ voiceover-vm setup
 
 Setup stops the template when permissions are ready. Keep it free of sign-ins, credentials, and test data.
 
-### Choose a page and install the plugin
+### Check the VM and install the plugin
 
-Choose one exact URL that Safari can reach from inside the VM. Replace the example below with your page. In the VM, `localhost` refers to the VM itself.
+Run this check to start a working copy and verify the worker and permissions.
 
 ```sh
-voiceover-vm configure 'https://example.com/'
 voiceover-vm doctor
 ```
 
-`doctor` starts a working copy and checks the URL and permissions. Install **VoiceOver in Tart** for your client, then start a new chat.
+Install **VoiceOver in Tart** for your client, then start a new chat.
 
 **Codex**
 
@@ -43,11 +42,11 @@ claude plugin marketplace add AccessLint/skills
 claude plugin install voiceover-tart@accesslint
 ```
 
-The [plugin](https://github.com/AccessLint/skills/tree/main/plugins/voiceover-tart) runs `voiceover-vm mcp` automatically. To change pages, run `voiceover-vm configure URL` and reconnect the plugin.
+The [plugin](https://github.com/AccessLint/skills/tree/main/plugins/voiceover-tart) runs `voiceover-vm mcp` automatically. You can choose a different URL for every session on the same connection.
 
 ## Run a VoiceOver session
 
-Give your agent the exact URL you configured.
+Give your agent any HTTP or HTTPS URL reachable from Safari inside the local VM. In the VM, `localhost` points to the VM itself. Keep credentials out of URLs. For hosted sessions, use the exact URL approved during enrollment.
 
 > Open https://example.com/ with VoiceOver. Read the current item, move forward once, and report what VoiceOver says at each step. Close the session and confirm cleanup.
 

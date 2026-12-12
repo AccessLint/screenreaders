@@ -35,9 +35,13 @@ function fixtureSession(target: string, close: VoiceOverSession['close']): Voice
   };
 }
 
-test('stdio reserves the desktop until cleanup on client EOF', { timeout: 8000 }, async (t) => {
+test('stdio accepts a new URL per session and reserves the desktop until cleanup', {
+  timeout: 8000,
+}, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'voiceover-stdio-'));
-  const target = 'https://fixture.test/';
+  const target = 'https://fixture.test/checkout?a=1&b=2#payment';
+  const next = 'http://127.0.0.1:8080/other';
+  const visited: string[] = [];
   const cleanup = {
     status: 'verified',
     browser: 'closed',
@@ -45,24 +49,27 @@ test('stdio reserves the desktop until cleanup on client EOF', { timeout: 8000 }
     reason: 'Closed',
   } as const;
   let closes = 0;
-  const open = async () =>
-    fixtureSession(target, async () => {
+  const open = async (url: URL) => {
+    visited.push(url.href);
+
+    return fixtureSession(url.href, async () => {
       closes++;
 
       return cleanup;
     });
+  };
   const connections: Array<() => Promise<void>> = [];
   t.after(async () => {
     await Promise.all(connections.map((close) => close()));
     await rm(dir, { recursive: true, force: true });
   });
 
-  async function connect() {
+  async function connect(policy: URL | 'per-session' = 'per-session') {
     const input = new PassThrough();
     const output = new PassThrough();
     const lines = createInterface({ input: output })[Symbol.asyncIterator]();
     const done = runStdio(
-      createGatewayLeases(dir, target, open),
+      createGatewayLeases(dir, policy, open),
       new StdioServerTransport(input, output),
     );
     const close = async () => {
@@ -99,25 +106,48 @@ test('stdio reserves the desktop until cleanup on client EOF', { timeout: 8000 }
     };
   }
   const first = await connect();
-  const second = await connect();
-  assert.equal((await first.call('open', { url: target + 'outside' })).outcome, 'blocked');
+  const second = await connect(new URL(target));
+  assert.equal((await second.call('open', { url: next })).outcome, 'blocked');
+  for (const url of [
+    'file:///tmp/index',
+    'data:text/plain,hi',
+    'javascript:void(0)',
+    'https://user:secret@fixture.test',
+    'https://',
+    '/relative',
+    'https://999.999.999.999/',
+  ]) {
+    assert.equal((await first.call('open', { url })).outcome, 'blocked', url);
+  }
+  assert.deepEqual(visited, []);
+  assert.deepEqual(await readdir(dir), []);
   const opened = await first.call('open', { url: target });
   assert.equal(opened.outcome, 'opened');
+  assert.equal(opened.url, target);
   const session = { sessionId: opened.sessionId };
   assert.equal((await second.call('status', session)).outcome, 'missing');
   assert.equal((await second.call('open', { url: target })).outcome, 'busy');
+  assert.equal((await first.call('open', { url: next })).outcome, 'busy');
   const read = await first.call('command', {
     ...session,
     commandId: 'read',
     command: { kind: 'read' },
   });
   assert.equal(read.speech, 'Fixture');
+  await first.call('close', session);
+  const receipt = await first.call('status', session);
+  assert.equal(receipt.cleanup.status, 'verified');
+  const reopened = await first.call('open', { url: next });
+  assert.equal(reopened.outcome, 'opened');
+  assert.equal(reopened.url, next);
+  assert.notEqual(reopened.sessionId, opened.sessionId);
+  assert.deepEqual(visited, [target, next]);
   await first.close();
-  assert.equal(closes, 1);
+  assert.equal(closes, 2);
   assert.deepEqual(await readdir(dir), []);
   assert.equal((await second.call('open', { url: target })).outcome, 'opened');
   await second.close();
-  assert.equal(closes, 2);
+  assert.equal(closes, 3);
 });
 
 test('the gateway distinguishes startup and retries of a pending SDK command', async (t) => {
@@ -129,7 +159,7 @@ test('the gateway distinguishes startup and retries of a pending SDK command', a
     voiceover: 'unchanged',
     reason: 'Closed',
   }));
-  const leases = createGatewayLeases(dir, target, async () => session);
+  const leases = createGatewayLeases(dir, new URL(target), async () => session);
   t.after(async () => {
     await leases.shutdown();
     await rm(dir, { recursive: true, force: true });
