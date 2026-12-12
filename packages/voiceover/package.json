@@ -4,15 +4,19 @@
   "version": "1.2.0",
   "description": "Navigate Safari and read macOS VoiceOver speech",
   "files": [
-    "lib/voiceover/src",
-    "lib/voiceover-protocol/src"
+    "lib",
+    "native/send-key.applescript",
+    "native/*.swift",
+    "native/VoiceOverBundleIdentifier.plist",
+    "native/VoiceOverRunner.xcodeproj/project.pbxproj",
+    "native/VoiceOverRunner.xcodeproj/xcshareddata/xcschemes/*.xcscheme"
   ],
-  "main": "./lib/voiceover/src/index.js",
-  "types": "./lib/voiceover/src/index.d.ts",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
   "exports": {
     ".": {
-      "types": "./lib/voiceover/src/index.d.ts",
-      "default": "./lib/voiceover/src/index.js"
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
     }
   },
   "repository": "https://github.com/AccessLint/screenreaders",
@@ -31,12 +35,22 @@
   },
   "scripts": {
     "build": "rimraf lib && tsc",
-    "prepack": "bun run build"
+    "prepack": "bun run build",
+    "schema:generate": "bun scripts/export-runner-schema.ts",
+    "schema:check": "bun scripts/export-runner-schema.ts --check",
+    "test": "bun test"
   },
   "devDependencies": {
-    "@types/node": "^22"
+    "@types/bun": "1.4.5",
+    "@types/node": "^22",
+    "@types/ws": "8.18.2",
+    "ajv": "8.20.0"
   },
   "dependencies": {
+    "ws": "8.23.1",
     "zod": "4.6.7"
+  },
+  "bin": {
+    "voiceover-diagnostics": "lib/diagnostics.js"
   }
 }

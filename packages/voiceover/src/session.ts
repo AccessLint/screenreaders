@@ -1,14 +1,15 @@
+import type { z } from 'zod';
 import {
   applicationIdSchema,
-  type directions,
+  type navigationCommandSchema,
   parseURL,
   type ActResult,
   type ObserveResult,
   type VoiceOverDesktopCommand,
 } from './commands';
 
-export type VoiceOverDirection = (typeof directions)[number];
-export type VoiceOverCommand = { kind: 'read' } | { kind: 'move'; direction: VoiceOverDirection };
+export type VoiceOverCommand = z.infer<typeof navigationCommandSchema>;
+export type VoiceOverDirection = Extract<VoiceOverCommand, { kind: 'move' }>['direction'];
 
 export type VoiceOverCursorProgress = 'changed' | 'unchanged' | 'unknown';
 export type VoiceOverCursorProgressSource = 'cursor-sample' | 'speech';

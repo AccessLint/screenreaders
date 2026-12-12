@@ -69,6 +69,11 @@ export const voiceOverActionInput = z.strictObject({
     ),
 });
 
+export const navigationCommandSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('read') }),
+  z.strictObject({ kind: z.literal('move'), direction: z.enum(directions) }),
+]);
+
 export const desktopCommandSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('observe') }),
   voiceOverActionInput.extend({ kind: z.literal('act') }),

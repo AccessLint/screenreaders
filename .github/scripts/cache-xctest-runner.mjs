@@ -4,8 +4,8 @@ import { basename } from 'node:path';
 import {
   resolveXCTestBuild,
   xcodeBuildArguments,
-} from '../../packages/voiceover-engine/lib/desktop-runner.js';
-import { ensureXCTestProducts } from '../../packages/voiceover-engine/lib/xcode-build.js';
+} from '../../packages/voiceover/lib/desktop-runner.js';
+import { ensureXCTestProducts } from '../../packages/voiceover/lib/xcode-build.js';
 
 const build = resolveXCTestBuild();
 
@@ -17,7 +17,7 @@ switch (process.argv[2]) {
     );
     break;
   case 'prepare':
-    await ensureXCTestProducts(build.derivedData, async () => {
+    await ensureXCTestProducts(build, async () => {
       console.log('Building the XCTest runner');
       execFileSync('/usr/bin/xcodebuild', xcodeBuildArguments(build), {
         env: build.env,

@@ -1,4 +1,4 @@
-import { applicationIdSchema } from '@accesslint/voiceover-protocol';
+import { applicationIdSchema } from './commands';
 import * as z from 'zod';
 
 const sequence = z.int().positive();

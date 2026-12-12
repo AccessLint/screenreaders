@@ -1,8 +1,0 @@
-{
-  "extends": "../../tsconfig.voiceover.json",
-  "compilerOptions": {
-    "rootDir": "src",
-    "outDir": "lib"
-  },
-  "include": ["src"]
-}

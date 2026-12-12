@@ -1,13 +1,12 @@
 # AccessLint screen reader automation
 
-Test websites with macOS VoiceOver from TypeScript, a test runner, or a coding agent.
+Test websites with macOS VoiceOver from TypeScript, Playwright, or Vitest. The SDK starts XCTest directly on the test Mac.
 
 | Package | Use it to |
 | --- | --- |
 | [`@accesslint/voiceover`](packages/voiceover/README.md) | Navigate Safari or a foreground macOS app with VoiceOver and read its speech from TypeScript. |
 | [`@accesslint/voiceover-playwright`](packages/voiceover-playwright/README.md) | Run a VoiceOver session in a Playwright test. |
 | [`@accesslint/voiceover-vitest`](packages/voiceover-vitest/README.md) | Run a VoiceOver session in a Vitest test. |
-| [VoiceOver Companion MCP](packages/voiceover-mcp/README.md) | Run scoped VoiceOver sessions through the AccessLint MCP connector. |
 
 Keep the Safari automation window in the foreground during SDK-backed tests. The runner stops if that window loses focus.
 
@@ -24,9 +23,9 @@ bun install --frozen-lockfile --ignore-scripts
 bun run test:voiceover
 ```
 
-The test command checks the SDK session lifecycle through the [companion engine](packages/voiceover-engine/README.md), the native runner protocol, and the hosted MCP session workflow. The **VoiceOver tests** workflow also checks packed packages. Run **VoiceOver examples** for live SDK, Playwright, and Vitest checks on a Mac desktop. [VoiceOver setup](packages/voiceover/README.md#requirements)
+The test command builds the SDK and checks session handling and the native runner protocol. The **VoiceOver tests** workflow also checks packed packages and builds the native runner on macOS. [VoiceOver setup](packages/voiceover/README.md#requirements)
 
-Run **VoiceOver regressions** for WebKit bug cases and **VoiceOver ARIA-AT** for the assistive technology compatibility cases. [WebKit regressions](tests/voiceover-regressions/README.md) · [ARIA-AT suite](tests/voiceover-aria-at/README.md)
+For live checks on a Mac, see the [WebKit regressions](tests/voiceover-regressions/README.md) and the [ARIA-AT suite](tests/voiceover-aria-at/README.md).
 
 ### Lint and build
 
