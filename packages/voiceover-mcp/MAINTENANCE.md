@@ -1,0 +1,150 @@
+# VoiceOver MCP maintenance
+
+For installation and a first session, see the [VoiceOver MCP README](README.md).
+
+## Call the MCP tools directly
+
+1. Call `voiceover_session_open` with the exact `url`. Save the returned `sessionId`.
+2. Call `voiceover_session_command` with `sessionId`, a new `commandId`, and a `command`. Reuse a command ID only to retry the same command.
+   - `{"kind":"read"}` reads the current item.
+   - `{"kind":"move","direction":"forward"}` moves to the next item.
+3. Call `voiceover_session_close` with `sessionId`. Poll `voiceover_session_status` with the same ID until the phase is `closed` and check that `cleanup.status` is `verified`.
+
+Read `speech` from the command response. A read reports `cursor-text`. A move reports `move-announcement` and can return no speech when VoiceOver cannot match a new announcement to the cursor change. If cleanup is unverified, the worker keeps the desktop locked.
+
+## Manage a local VM
+
+| Host command | Effect |
+| --- | --- |
+| `voiceover-vm start` | Start the working VM before connecting a client with a short startup timeout. |
+| `voiceover-vm doctor` | Show the template version and base, start the clone, check the URL with the guest worker, and request any missing observer permissions. |
+| `voiceover-vm stop` | Stop the working VM after closing the session. A pending lease blocks shutdown. |
+| `voiceover-vm update` | Update the template's worker through Homebrew and check permissions again. Existing clones and the macOS image stay unchanged. |
+| `voiceover-vm reset` | Keep the old working VM under a timestamped backup name and start a fresh clone. Backups consume disk space and may contain test data. |
+
+When installing the worker, `voiceover-vm` turns off **Reopen windows when logging in** for the guest user. Quit any regular Safari windows in the VM before starting a test.
+
+The CLI manages `accesslint-voiceover-template` and `accesslint-voiceover-local`. It checks the recorded Tart MAC addresses before reusing these names. Keep the template stopped between updates. Use `voiceover-vm --from-template my-hosted-mac` to make a **new** hosted clone with a separate enrollment. If interrupted after cloning, resume with `voiceover-vm my-hosted-mac`.
+
+If a VM name matches a CLI command such as `reset`, rename it with `tart rename OLD_NAME NEW_NAME` before using that command.
+
+The host stores the selected page in `~/Library/Application Support/AccessLint/VoiceOverVM/url`. Run `voiceover-vm configure --clear` to remove it. Reconnect the plugin after any URL change.
+
+## Configure a named local guest
+
+On the host Mac, create a separate VM for local use.
+
+```sh
+brew install accesslint/tap/voiceover-vm
+voiceover-vm --local voiceover-local
+```
+
+In the VM, turn on VoiceOver and enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility. Run this command on the host, grant **AccessLint VoiceOver Observer** Accessibility and Automation access in the VM, then repeat the command to confirm.
+
+```sh
+tart exec voiceover-local /opt/homebrew/bin/voiceover-mcp authorize
+```
+
+Add this server to the plugin’s `mcp.json` (Codex) or `.mcp.json` (Claude Code). Replace the URL with a page reachable from the VM. Inside the VM, `localhost` refers to the VM itself.
+
+```json
+{
+  "mcpServers": {
+    "voiceover": {
+      "type": "stdio",
+      "command": "/opt/homebrew/bin/tart",
+      "args": [
+        "exec", "-i", "voiceover-local",
+        "/opt/homebrew/bin/voiceover-mcp", "stdio",
+        "--test-url", "https://example.com/"
+      ]
+    }
+  }
+}
+```
+
+## Check a hosted VM
+
+If the tunnel check times out, run `tart exec accesslint-voiceover /opt/homebrew/bin/voiceover-mcp doctor` with your VM name. If the permissions and assignment pass, allow time for DNS to refresh, then retry `tart exec accesslint-voiceover /opt/homebrew/bin/voiceover-mcp wait`.
+
+## Build the worker
+
+On an Apple silicon build Mac with the macOS 27 SDK from Xcode or the standalone Command Line Tools, run from the repository root.
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+bun run package:voiceover-mcp
+```
+
+This produces a development archive under `tmp/voiceover-mcp/`. Development builds use an ad hoc signature by default. The VM launches the prebuilt **AccessLint VoiceOver Observer** app through macOS Launch Services. This gives the observer its own Automation and Accessibility identity even when the parent process is the Tart guest agent.
+
+## Build a release
+
+On the release Mac, install the Developer ID Application certificate and private key in Keychain. Save your Apple notarization credentials once using the interactive prompt.
+
+```sh
+xcrun notarytool store-credentials accesslint-voiceover
+```
+
+Run `bun run release:voiceover-mcp` from the repository root. It signs the observer with the hardened runtime, Apple Events entitlement and secure timestamp, submits the app to Apple, staples the accepted ticket, and verifies the packaged copy. The release archive goes under `tmp/voiceover-mcp-release/`.
+
+The build selects the only valid Developer ID Application identity. To choose among multiple identities, set `VOICEOVER_SIGNING_IDENTITY` to the full certificate name or SHA-1 fingerprint. Use `VOICEOVER_NOTARY_PROFILE` to select a different Keychain profile. Keep the observer’s bundle ID and designated requirement stable across updates. Switching from an ad hoc build may require fresh approval. [Apple code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) · [Notarization](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+### GitHub Actions
+
+Run [VoiceOver MCP service](../../.github/workflows/voiceover-mcp.yml) manually with **release** enabled to produce the `voiceover-mcp-darwin-arm64-release` artifact and checksum. Pull requests use development builds. [Publish VoiceOver SDK](../../.github/workflows/publish-voiceover.yml) always requires a notarized observer before staging the npm package.
+
+Both release workflows use a temporary runner keychain and the following GitHub Actions secrets.
+
+| Secret | Value |
+| --- | --- |
+| `VOICEOVER_CERTIFICATE_BASE64` | Base64-encoded Developer ID Application certificate and private key exported as a password-protected `.p12` |
+| `VOICEOVER_CERTIFICATE_PASSWORD` | Password for the export |
+| `VOICEOVER_NOTARY_KEY_BASE64` | Base64-encoded App Store Connect API private key (`.p8`) |
+| `VOICEOVER_NOTARY_KEY_ID` | API key ID |
+| `VOICEOVER_NOTARY_ISSUER` | Issuer UUID for a team API key. Leave unset for an individual key. |
+
+## Publish the Homebrew formulae
+
+The host CLI and guest worker can ship separately. Set `TAP` to the path of your [tap checkout](https://github.com/AccessLint/homebrew-tap). For each release, set `FORMULA` to `voiceover-vm` or `voiceover-mcp`, then set `RELEASE_URL`, `VERSION`, and `ARCHIVE_SHA256` for that artifact. Run from the repository root.
+
+```sh
+node packages/voiceover-mcp/deploy/render-homebrew-formula.mjs \
+  "$RELEASE_URL" "$VERSION" "$ARCHIVE_SHA256" "$FORMULA" > "$TAP/Formula/$FORMULA.rb"
+```
+
+## Test a development build in Tart
+
+For staging, pass the Rails HTTPS origin as the second argument to `voiceover-vm`. To try a PR build before publishing a tap, install Tart on the host and point the provisioner at the built archive. The script verifies the transfer and installs the worker through a development tap inside the guest.
+
+```sh
+brew install openai/tools/tart
+VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.1.0-darwin-arm64.tgz" \
+  packages/voiceover-mcp/deploy/provision-tart.sh my-voiceover-mac https://accesslint-app-staging.herokuapp.com
+```
+
+When using a GitHub Actions artifact, extract the artifact zip and point `VOICEOVER_MCP_ARCHIVE` at its checked tarball.
+
+## Reuse an approved local guest
+
+Prepare a dedicated, private VM using `voiceover-vm --local vo-template` and follow the [manual guest instructions](#configure-a-named-local-guest) with that VM name. Verify a session, close it, and wait for verified cleanup. Shut down the template before cloning it. A clone copies the entire guest account, so use a clean template without enrollment credentials, browser sign-ins, or private test data.
+
+```sh
+tart stop vo-template
+tart clone vo-template my-voiceover-mac
+tart run my-voiceover-mac
+```
+
+After guest login, run `tart exec my-voiceover-mac /opt/homebrew/bin/voiceover-mcp authorize` in another host terminal. Keep the same observer build and guest account. If macOS requests approval again, confirm the observer’s permissions in the clone. Configure the plugin with the clone’s name.
+
+## Renew a hosted enrollment
+
+After disconnecting a VM in AccessLint, run `voiceover-vm --renew accesslint-voiceover` with its name. The guest checks its saved enrollment first. When Rails rejects it, the guest creates a fresh credential for the same Rails origin. Approve the new link in your browser. The host restarts the service and waits for the new tunnel. To resume an interrupted approval, rerun the command without `--renew`.
+
+For a dedicated Mac, disconnect it in AccessLint and run `voiceover-mcp enroll --renew` to request a fresh approval link. Normal enrollment resumes with the saved credential. Restart the service after approval.
+
+Use `voiceover-mcp doctor` to check the assignment and local VoiceOver permissions for the observer app. Stop the service before upgrading and verify cleanup of the active session.
+
+## Run a standalone release
+
+For a standalone release, extract the verified archive, install Node 22 or later and cloudflared 2025.4.0 or later, then run `node packages/voiceover-mcp/lib/cli.js enroll` and `node packages/voiceover-mcp/lib/cli.js serve`. Set `VOICEOVER_CLOUDFLARED` to an absolute executable path when it is outside the launch environment's PATH. The service fetches only its own tunnel token on startup and supplies it to cloudflared through a private temporary file. [Cloudflare token file](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/run-parameters/#token-file)

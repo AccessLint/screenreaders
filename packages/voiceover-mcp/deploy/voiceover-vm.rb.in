@@ -10,10 +10,14 @@ class VoiceoverVm < Formula
   depends_on "openai/tools/tart"
 
   def install
-    bin.install "deploy/provision-tart.sh" => "voiceover-vm"
+    deploy = buildpath/"deploy"
+    deploy = buildpath/"packages/voiceover-mcp/deploy" unless deploy.directory?
+    libexec.install deploy/"provision-tart.sh" => "voiceover-vm"
+    libexec.install deploy/"install-archive.sh"
+    bin.write_exec_script libexec/"voiceover-vm"
   end
 
   test do
-    system "/bin/bash", "-n", bin/"voiceover-vm"
+    assert_match "voiceover-vm setup", shell_output("#{bin}/voiceover-vm --help")
   end
 end
