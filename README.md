@@ -28,27 +28,9 @@ Once the template is ready, run this on your Mac to start and check the working 
 voiceover-vm doctor
 ```
 
-[Install VoiceOver in Tart for Codex or Claude Code](packages/voiceover-mcp/README.md#install-the-plugin) and start a new chat. The plugin runs `voiceover-vm mcp` on the host and connects to `voiceover-mcp stdio` in the guest. Local sessions need no AccessLint account. Give the agent any HTTP or HTTPS URL the VM can reach.
+[Install VoiceOver in Tart for Codex or Claude Code](packages/voiceover-mcp/README.md#install-the-plugin) and start a new chat. The plugin runs `voiceover-vm mcp` on the host and connects to `voiceover-mcp stdio` in the guest. Local sessions need no AccessLint account. Give the agent any HTTP or HTTPS URL the VM can reach. To [test a local site](packages/voiceover-mcp/README.md#test-a-local-site-with-voiceover-mcp), forward its port to the VM.
 
 For [hosted MCP](packages/voiceover-mcp/README.md#use-the-hosted-mcp), enroll a separate Mac or VM with AccessLint and connect your client to `https://mcp.accesslint.com/mcp`. Hosted sessions use the exact URL approved during enrollment.
-
-### Test a local site with VoiceOver MCP
-
-Start your development server on the Mac. With `voiceover-vm` 0.4.0 or later, run this in a separate terminal, replacing 3000 with your server’s port.
-
-```sh
-voiceover-vm forward 3000
-```
-
-Complete any SSH prompts for the guest’s `admin` account. Leave the terminal open and ask Codex or Claude Code to test the page.
-
-> Open http://127.0.0.1:3000/ with VoiceOver. Read the first item, move forward once, then close the session and confirm cleanup.
-
-Press Ctrl-C to [stop forwarding](packages/voiceover-mcp/README.md#test-a-development-server-on-your-mac). The VM stays running.
-
-## GitHub Actions examples
-
-Run **VoiceOver ARIA-AT** from the **Actions** tab to exercise Safari with VoiceOver on a GitHub-hosted Apple silicon Mac. The job summary links to the screen recording. [ARIA-AT workflow](.github/workflows/voiceover-aria-at.yml)
 
 ## Development
 
