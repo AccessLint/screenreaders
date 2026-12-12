@@ -1,33 +1,48 @@
 # VoiceOver MCP
 
-Navigate Safari with VoiceOver and read its announcements from Codex, Claude Code, or the [AccessLint connector](#use-the-hosted-mcp). Use an Apple silicon Mac that can run a macOS 27 Tart VM, or [enroll a dedicated Mac](#enroll-an-existing-mac-directly).
+Use Codex or Claude Code to navigate Safari and read what VoiceOver announces. Run locally on an Apple silicon Mac that supports a macOS 27 Tart VM, or [connect through AccessLint](#use-the-hosted-mcp).
 
 ## Use a local Tart VM from Codex or Claude Code
 
-Local sessions need no AccessLint account. Install the Homebrew CLI and prepare a reusable VM template. If you already have 0.1.0, run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` before setup.
+Start with Homebrew and your preferred client. Run the commands on your host Mac. Local sessions use stdio and need no AccessLint account, tunnel, or Xcode installation.
+
+### Install Tart and the host CLI
 
 ```sh
-brew install accesslint/tap/voiceover-vm
+brew install openai/tools/softnet openai/tools/tart accesslint/tap/voiceover-vm
+```
+
+If you already have `voiceover-vm` 0.1.0, run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` before setup. Template support starts with the 0.2.0 host CLI.
+
+Run setup once to create a reusable macOS template. It installs the signed worker and prebuilt observer, then enables Safari WebDriver.
+
+```sh
 voiceover-vm setup
 ```
 
+Keep the template free of sign-ins, credentials, and test data. Every clone copies the guest account.
+
 ### Grant permissions in the VM
 
-1. In the VM, turn on VoiceOver. In **VoiceOver Utility → General**, enable **Allow VoiceOver to be controlled with AppleScript**.
-2. Grant **AccessLint VoiceOver Observer** Automation access to VoiceOver and Accessibility access (**Device Control and Data Access** on macOS 27.2). Press Return in the host terminal when prompted.
+1. Turn on VoiceOver in the VM. In **VoiceOver Utility → General**, enable **Allow VoiceOver to be controlled with AppleScript**.
+2. Allow **AccessLint VoiceOver Observer** to control VoiceOver when macOS asks.
+3. In **System Settings → Privacy & Security**, grant the observer **Accessibility** access (**Device Control and Data Access** on macOS 27.2).
+4. Press Return in the host terminal if prompted. Setup verifies the permissions and shuts down the template.
 
-Setup stops the template when permissions are ready. Keep it free of sign-ins, credentials, and test data.
-
-### Choose a page and install the plugin
-
-Choose one exact URL that Safari can reach from inside the VM. Replace the example below with your page. In the VM, `localhost` refers to the VM itself.
+### Choose a page and check the working VM
 
 ```sh
 voiceover-vm configure 'https://example.com/'
 voiceover-vm doctor
 ```
 
-`doctor` starts a working copy and checks the URL and permissions. Install **VoiceOver in Tart** for your client, then start a new chat.
+Choose one exact HTTP or HTTPS URL reachable from Safari in the VM. For a development server on your Mac, use a host address the guest can reach. Inside the VM, `localhost` points to the guest.
+
+The first `doctor` starts a working clone of the approved template. It checks that the worker accepts the URL and verifies observer permissions without loading the page. If macOS asks again, grant access in the clone and rerun `voiceover-vm doctor`.
+
+### Install the plugin
+
+Choose your client, then start a new chat.
 
 **Codex**
 
@@ -43,7 +58,7 @@ claude plugin marketplace add AccessLint/skills
 claude plugin install voiceover-tart@accesslint
 ```
 
-The [plugin](https://github.com/AccessLint/skills/tree/main/plugins/voiceover-tart) runs `voiceover-vm mcp` automatically. To change pages, run `voiceover-vm configure URL` and reconnect the plugin.
+The [VoiceOver in Tart plugin](https://github.com/AccessLint/skills/tree/main/plugins/voiceover-tart) runs `voiceover-vm mcp` to start or reuse the working VM. If you prefer a direct Codex connection, skip the plugin and run `codex mcp add voiceover -- "$(command -v voiceover-vm)" mcp`.
 
 ## Run a VoiceOver session
 
@@ -51,20 +66,33 @@ Give your agent the exact URL you configured.
 
 > Open https://example.com/ with VoiceOver. Read the current item, move forward once, and report what VoiceOver says at each step. Close the session and confirm cleanup.
 
-Keep the Safari test window in the foreground. Sessions end after 45 seconds without a command or five minutes total. After cleanup, run `voiceover-vm stop` to shut down the local VM. [MCP tool calls and cleanup receipts](MAINTENANCE.md#call-the-mcp-tools-directly)
+Keep the Safari test window in the foreground. Sessions end after 45 seconds without a command or five minutes total. See [MCP tool calls and cleanup receipts](MAINTENANCE.md#call-the-mcp-tools-directly).
+
+For later local sessions, reuse the same VM and permissions.
+
+- To change pages, run `voiceover-vm configure 'https://example.com/another-page'` and reconnect the client.
+- If the client times out while macOS starts, run `voiceover-vm start` and reconnect.
+- After cleanup, run `voiceover-vm stop` to shut down the working VM. The template stays on your Mac.
 
 ## Use the hosted MCP
 
-Hosted sessions require **Settings → Connect a Mac** in AccessLint. On the host Mac, create a separate VM.
+To reuse the approved template, create a separate VM with a new name. Only this clone enrolls in AccessLint.
 
 ```sh
-brew install accesslint/tap/voiceover-vm
-voiceover-vm accesslint-voiceover
+voiceover-vm --from-template voiceover-hosted
 ```
 
-1. Follow the browser approval link. Choose a workspace, name the Mac, enter the exact test URL, and select **Approve Mac**.
-2. In the VM, [enable VoiceOver and grant observer permissions](#grant-permissions-in-the-vm). Wait for the terminal to report that VoiceOver MCP is reachable.
-3. Keep the VM running. Add `https://mcp.accesslint.com/mcp` to your MCP client, sign in with the same user and workspace, and [try a session](#run-a-voiceover-session).
+If you skipped template setup, [install the host CLI](#install-tart-and-the-host-cli), run `voiceover-vm voiceover-hosted` and [grant permissions in the VM](#grant-permissions-in-the-vm). To resume an interrupted enrollment, rerun `voiceover-vm voiceover-hosted` with the same name.
+
+1. Follow the browser link and sign in to AccessLint. Select a workspace, name the Mac, enter the exact test URL, and choose **Approve Mac**.
+2. Wait for the terminal to report that VoiceOver MCP is reachable. Keep the hosted VM running.
+3. Add `https://mcp.accesslint.com/mcp` to your client. Sign in with the same user and workspace, then [try a session](#run-a-voiceover-session) with the approved URL.
+
+For Codex, use this command to add the connector in step 3.
+
+```sh
+codex mcp add accesslint --url https://mcp.accesslint.com/mcp
+```
 
 ## Enroll an existing Mac directly
 
