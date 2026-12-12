@@ -26,6 +26,8 @@ Keep the template free of sign-ins, credentials, and test data. Every clone copi
 
 During `voiceover-vm setup`, you have up to five minutes to grant any missing permissions inside `accesslint-voiceover-template`.
 
+**If the VM asks for a password**, enter `admin` unless you changed the VM password. The [default username](https://tart.run/quick-start/#ssh-access) is also `admin`. Never enter your Mac’s login password in the VM.
+
 1. Allow **AccessLint VoiceOver Observer** to control VoiceOver when macOS asks. If you denied the prompt, enable VoiceOver for the observer under **System Settings → Privacy & Security → Automation**.
 2. In **System Settings → Privacy & Security**, grant the observer **Accessibility** access (**Device Control and Data Access** on macOS 27.2).
 3. If setup opens **VoiceOver Utility**, select **General** and enable **Allow VoiceOver to be controlled with AppleScript**.

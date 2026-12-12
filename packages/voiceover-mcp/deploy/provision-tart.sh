@@ -183,6 +183,7 @@ verify_template() {
         if [[ "$requested" = false ]]; then
           echo "In $template, allow AccessLint VoiceOver Observer to control VoiceOver and grant it Accessibility (Device Control and Data Access on macOS 27.2)." >&2
           [[ -t 0 ]] || break
+          echo "If System Settings asks, use the VM password (default 'admin'). Never enter your Mac's password in the VM." >&2
           requested=true
           tart exec "$template" "$worker" authorize || echo 'Waiting for approval in System Settings → Privacy & Security…' >&2
           continue
@@ -220,6 +221,9 @@ prepare_template() {
     remember_vm "$template"
   fi
   rm -f "$config/ready"
+  if [[ -t 0 ]]; then
+    echo "In $template, the default username and password are both 'admin'." >&2
+  fi
   start_guest "$template"
   require_local "$template"
   require_idle "$template"
