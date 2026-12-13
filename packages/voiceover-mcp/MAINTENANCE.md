@@ -51,7 +51,7 @@ The CLI manages `accesslint-voiceover-template` and `accesslint-voiceover-local`
 
 If a VM name matches a CLI command such as `reset`, rename it with `tart rename OLD_NAME NEW_NAME` before using that command.
 
-VoiceOver Lab passes the requested URL to the worker when opening each session. Wait for verified cleanup before opening another page. A local client can request pages on private networks reachable from the guest. To restrict the connection to a single URL, use the direct stdio configuration below.
+Screen Reader Lab passes the requested URL to the worker when opening each session. Wait for verified cleanup before opening another page. A local client can request pages on private networks reachable from the guest. To restrict the connection to a single URL, use the direct stdio configuration below.
 
 ## Forward a development server
 
