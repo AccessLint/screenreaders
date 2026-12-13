@@ -1,6 +1,6 @@
 import { EventEmitter, once } from 'node:events';
 import { accessSync, constants } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -70,16 +70,43 @@ async function runObserver(app: string, args: string[], signal?: AbortSignal, ti
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const directory = await mkdtemp(join(tmpdir(), 'voiceover-'));
   const reply = join(directory, 'reply');
+  let pipe: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    await writeFile(reply, '', { mode: 0o600 });
+    if (args[0] === 'preview') {
+      await runNative('/usr/bin/mkfifo', ['-m', '600', reply], stop);
+      pipe = await open(reply, constants.O_RDWR | constants.O_NONBLOCK);
+    } else {
+      await writeFile(reply, '', { mode: 0o600 });
+    }
     await runNative(
       '/usr/bin/open',
       ['-n', '-g', '-a', app, '--stdout', reply, '--args', '--reply', ...args],
       stop,
     );
+    const buffer = pipe && Buffer.alloc(65536);
+    let data = '';
     for (;;) {
       stop.throwIfAborted();
-      const data = await readFile(reply, 'utf8');
+      if (pipe && buffer) {
+        try {
+          const { bytesRead } = await pipe.read(buffer);
+          data += buffer.toString('utf8', 0, bytesRead);
+          if (data.length > 2_000_000) {
+            throw new Error('The Safari preview was too large.');
+          }
+
+          if (bytesRead && !data.endsWith('\n')) {
+            continue;
+          }
+        } catch (error) {
+          if (!(error instanceof Error && 'code' in error && error.code === 'EAGAIN')) {
+            throw error;
+          }
+        }
+      } else {
+        data = await readFile(reply, 'utf8');
+      }
+
       if (data.endsWith('\n')) {
         const { code, output } = observerReply.parse(JSON.parse(data));
         if (code !== 0) {
@@ -91,8 +118,13 @@ async function runObserver(app: string, args: string[], signal?: AbortSignal, ti
       await delay(20, undefined, { signal: stop });
     }
   } finally {
+    await pipe?.close();
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+export async function authorizePreview() {
+  await runObserver(observerApp(), ['authorize-preview'], undefined, 120_000);
 }
 
 export async function checkAppleEvents({
@@ -383,6 +415,24 @@ export function createAppleEventsRunner(
     async waitUntilReady(signal: AbortSignal) {
       await verify(signal);
       events.emit('ready');
+    },
+    async preview(
+      page: Pick<ReturnType<typeof createSafariTarget>, 'verify'>,
+      signal: AbortSignal,
+    ) {
+      if (!window) {
+        throw new FocusLost('The foreground Safari window changed.');
+      }
+      await page.verify(signal);
+      const frame = await native(
+        observer,
+        ['preview', String(window.processId), window.windowTitle],
+        signal,
+      );
+      await page.verify(signal);
+      signal.throwIfAborted();
+
+      return frame ? z.string().startsWith('/9j/').parse(frame) : null;
     },
     act(...args: Parameters<typeof act>) {
       return track(act(...args));

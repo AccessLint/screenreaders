@@ -540,8 +540,17 @@ export async function openLocalSession(
 
   armIdle();
 
+  async function preview(signal: AbortSignal) {
+    if (!safari || !('preview' in runner)) {
+      throw new Error('Preview requires an Apple Events Safari session.');
+    }
+
+    return runner.preview(safari, AbortSignal.any([signal, stop.signal]));
+  }
+
   const session: VoiceOverSession | VoiceOverApplicationSession = {
     ...target,
+    ...(!xctest && safari && { preview }),
     signal: stop.signal,
     capabilities: Object.freeze(
       xctest ? ['read', 'move', 'observe', 'act'] : ['read', 'move', 'act'],

@@ -43,6 +43,9 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
       async move() {
         throw new Error('Use a command receipt.');
       },
+      async preview() {
+        return '/9j/remote';
+      },
       async window() {
         throw new Error('Window verification belongs to the engine.');
       },
@@ -166,6 +169,14 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
       const result = await client.callTool({ name, arguments: args });
       assert.equal(result.isError, undefined, JSON.stringify(result));
 
+      if (name === 'voiceover_session_view' || name === 'voiceover_session_preview') {
+        assert.deepEqual(result.content, []);
+        assert.equal(result.structuredContent, undefined);
+        assert.ok(result._meta);
+
+        return result._meta;
+      }
+
       return result.structuredContent as Record<string, unknown>;
     };
   }
@@ -183,6 +194,13 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
   const opened = await owner('voiceover_session_open', { url: target });
   assert.equal(opened.outcome, 'opened');
   const session = { sessionId: opened.sessionId };
+  const enable = { ...session, enabled: true };
+  assert.equal((await other('voiceover_session_preview', enable)).watching, false);
+  assert.equal((await owner('voiceover_session_view', session)).frame, undefined);
+  assert.equal((await owner('voiceover_session_preview', enable)).frame, '/9j/remote');
+  assert.equal((await other('voiceover_session_view', session)).frame, undefined);
+  assert.equal((await owner('voiceover_session_view', session)).frame, '/9j/remote');
+  await owner('voiceover_session_preview', { ...session, enabled: false });
   const activate = {
     ...session,
     commandId: 'activate',

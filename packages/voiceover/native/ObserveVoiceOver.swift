@@ -1,6 +1,8 @@
 import AppKit
+import CoreImage
 import CoreServices
 import Foundation
+@preconcurrency import ScreenCaptureKit
 
 private struct VoiceOverObservation: Encodable {
     let phrase: String
@@ -42,6 +44,17 @@ private enum ObserveVoiceOver {
                 }
                 try requirePermission(permission)
                 try VoiceOverDesktop.requireAccessibility()
+            case "preflight-preview", "authorize-preview":
+                let prompt = arguments.first == "authorize-preview"
+                guard CGPreflightScreenCaptureAccess() || (prompt && CGRequestScreenCaptureAccess())
+                else {
+                    throw ObservationError(
+                        message: "Grant the observer Screen Recording in this guest and retry.")
+                }
+            case "preview":
+                guard arguments.count == 3, let processId = pid_t(arguments[1])
+                else { throw ObservationError(message: "Provide the Safari PID and window title.") }
+                output = try await preview(processId, arguments[2])
             case "window":
                 let window = try VoiceOverDesktop.foregroundWindow()
                 output = try JSONEncoder().encode(window)
@@ -82,6 +95,47 @@ private enum ObserveVoiceOver {
             destination.write(output)
         }
         exit(code)
+    }
+
+    private static func preview(_ processId: pid_t, _ title: String) async throws -> Data {
+        try VoiceOverDesktop.verifyWindow(processId, title)
+        guard CGPreflightScreenCaptureAccess() else { return Data() }
+        let content = try await SCShareableContent.excludingDesktopWindows(
+            true, onScreenWindowsOnly: true)
+        let matches = content.windows.filter {
+            $0.owningApplication?.processID == processId && $0.title == title && $0.windowLayer == 0
+        }
+        guard matches.count == 1, let browser = matches.first,
+            let display = content.displays.first(where: { $0.frame.intersects(browser.frame) })
+        else { throw ForegroundWindowError() }
+
+        let region = display.frame.intersection(browser.frame)
+        let voiceOver = try voiceOverPID()
+        let overlays = content.windows.filter {
+            $0.owningApplication?.processID == voiceOver && $0.frame.intersects(region)
+        }
+        let filter = SCContentFilter(display: display, including: [browser] + overlays)
+        let configuration = SCStreamConfiguration()
+        configuration.sourceRect = region.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+        let scale = min(1, 960 / region.width, 720 / region.height)
+        configuration.width = max(2, Int(region.width * scale))
+        configuration.height = max(2, Int(region.height * scale))
+        configuration.showsCursor = false
+        configuration.capturesAudio = false
+        configuration.ignoreShadowsDisplay = true
+        configuration.includeChildWindows = false
+        try VoiceOverDesktop.verifyWindow(processId, title)
+        let image = try await SCScreenshotManager.captureImage(
+            contentFilter: filter, configuration: configuration)
+        try VoiceOverDesktop.verifyWindow(processId, title)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let jpeg = CIContext().jpegRepresentation(
+                of: CIImage(cgImage: image), colorSpace: space,
+                options: [
+                    kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.7
+                ])
+        else { throw ObservationError(message: "Could not encode the Safari preview.") }
+        return jpeg.base64EncodedData()
     }
 
     private static func send(

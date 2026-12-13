@@ -56,6 +56,9 @@ function fixtureSession(target: string, close: VoiceOverSession['close']): Voice
 
   return {
     url: target,
+    async preview() {
+      return '/9j/fixture';
+    },
     signal: new AbortController().signal,
     capabilities: ['read', 'move', 'act'],
     async currentSpeech() {
@@ -185,6 +188,29 @@ test('stdio accepts a new URL per session and reserves the desktop until cleanup
   assert.equal(move.lastPhrase, null);
   assert.equal(move.speech, null);
   assert.equal(move.cursorProgress, 'changed');
+  const before = await first.call('status', session);
+  const widget = async (enabled?: boolean) => {
+    const reply = await first.request('tools/call', {
+      name: enabled === undefined ? 'voiceover_session_view' : 'voiceover_session_preview',
+      arguments: enabled === undefined ? session : { ...session, enabled },
+    });
+    assert.deepEqual(reply.content, []);
+    assert.equal(reply.structuredContent, undefined);
+
+    return reply._meta;
+  };
+  const initial = await widget();
+  assert.equal(initial.watching, false);
+  assert.equal(initial.frame, undefined);
+  assert.deepEqual(initial.sample, {
+    cursorText: 'Reviews link',
+    source: 'move-announcement',
+    lastPhrase: null,
+  });
+  assert.equal((await widget(true)).frame, '/9j/fixture');
+  assert.equal((await widget()).frame, '/9j/fixture');
+  assert.equal((await widget(false)).frame, undefined);
+  assert.equal((await first.call('status', session)).idleExpiresAt, before.idleExpiresAt);
   assert.deepEqual(opened.capabilities, ['read', 'move', 'act']);
   const type = { kind: 'act', action: 'type-test-text' };
   for (const command of [
@@ -226,6 +252,7 @@ test('stdio accepts a new URL per session and reserves the desktop until cleanup
   await first.call('close', session);
   const receipt = await first.call('status', session);
   assert.equal(receipt.cleanup.status, 'verified');
+  assert.deepEqual(await widget(), { phase: 'closed', watching: false, cleanup: 'verified' });
   const reopened = await first.call('open', { url: next });
   assert.equal(reopened.outcome, 'opened');
   assert.equal(reopened.url, next);
@@ -272,4 +299,42 @@ test('the gateway distinguishes startup and retries of a pending SDK command', a
   assert.equal(retry.dispatch, 'unknown');
   const other = await leases.command('owner', { ...input, commandId: 'other' }, signal);
   assert.equal(other.outcome, 'busy');
+});
+
+test('stopping the guest preview drops a pending frame and missing permission stops capture', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'voiceover-preview-'));
+  const target = 'https://fixture.test/';
+  const session = fixtureSession(target, async () => ({
+    status: 'verified',
+    browser: 'closed',
+    voiceover: 'unchanged',
+    reason: 'Closed',
+  }));
+  const leases = createGatewayLeases(dir, new URL(target), async () => session);
+  t.after(async () => {
+    await leases.shutdown();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const signal = new AbortController().signal;
+  await leases.open('owner', target, signal, 'session');
+  const view = (enabled?: boolean) => leases.view('owner', 'session', signal, enabled);
+  let captured = 0;
+  session.preview = async (stop) => {
+    captured++;
+    await new Promise<void>((resolve) => {
+      stop.addEventListener('abort', () => resolve(), { once: true });
+    });
+
+    return '/9j/pending';
+  };
+  const pending = view(true);
+  assert.equal((await view()).watching, true);
+  assert.equal(captured, 1);
+  assert.equal((await view(false)).watching, false);
+  assert.equal('frame' in (await pending), false);
+  session.preview = async () => null;
+  const denied = await view(true);
+  assert.equal(denied.watching, false);
+  assert.ok('error' in denied && denied.error?.includes('Screen Recording'));
+  assert.equal('frame' in (await view()), false);
 });

@@ -47,9 +47,12 @@ Setup starts VoiceOver automatically. The VM’s default password is `admin`. Ne
 
 1. Allow **AccessLint VoiceOver Observer** to control VoiceOver when prompted.
 2. In **System Settings → Privacy & Security**, grant the observer **Accessibility** access (**Device Control and Data Access**).
-3. If **VoiceOver Utility** opens, go to **General** and enable **Allow VoiceOver to be controlled with AppleScript**.
+3. In **System Settings → Privacy & Security → Screen & System Audio Recording**, allow **AccessLint VoiceOver Observer** to record the guest screen. The preview captures no audio.
+4. If **VoiceOver Utility** opens, go to **General** and enable **Allow VoiceOver to be controlled with AppleScript**.
 
 Keep accounts and test data out of the template. Setup verifies access and shuts it down automatically. If setup times out, rerun `voiceover-vm setup`.
+
+For a template created before live preview support, update the host CLI and run `voiceover-vm update` to upgrade the signed worker and approve Screen Recording. Existing VMs keep their own permissions. After closing any active session, `voiceover-vm reset` creates a fresh working copy and saves the previous local VM as a backup. Hosted VMs need a worker upgrade and permission in their own guest or a new clone of the updated template.
 
 If you’re setting up manually, start and check a working copy on your Mac.
 
@@ -64,6 +67,14 @@ Start a new chat. Use any HTTP or HTTPS URL the VM can reach.
 > Open https://example.com/ with VoiceOver. Read the current item, move forward once, and tell me what VoiceOver says at each step. Close the session and confirm cleanup.
 
 Keep Safari in the foreground inside the VM. After cleanup, you can test another URL or run `voiceover-vm stop`.
+
+### Watch a session
+
+In an MCP Apps client, opening a local or hosted session displays the Screen Reader Lab widget. It shows the latest cursor text and speech sample. Select **Watch live** to see the Safari test window and any VoiceOver overlays in the guest. You don’t need to select a window on your Mac. Keep private information out of the guest and the test page.
+
+The guest sends a JPEG only when the widget requests one. Frames travel in widget metadata. Select **Stop preview** to keep just the text. Capture stops when the session ends or the widget stops polling for six seconds. Watching does not extend the session.
+
+If Screen Recording is unavailable, the widget keeps displaying the transcript and explains which permission to grant. The guest uses ScreenCaptureKit for all preview images.
 
 ### Activate a control and enter text
 

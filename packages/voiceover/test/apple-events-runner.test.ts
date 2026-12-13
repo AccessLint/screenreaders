@@ -241,7 +241,7 @@ async function startActionRunner(activationError?: Error) {
       }
       sent.push([String(command), ...args]);
 
-      return '';
+      return command === 'preview' ? '/9j/fixture' : '';
     },
   );
   const running = runner.start({
@@ -265,6 +265,27 @@ async function startActionRunner(activationError?: Error) {
     },
   };
 }
+
+test('preview checks the page around capture and withholds a frame after navigation', async () => {
+  const { runner, signal, sent, close } = await startActionRunner();
+  let checks = 0;
+  const page = {
+    async verify() {
+      checks++;
+      if (checks === 4) {
+        throw new Error('Page changed');
+      }
+    },
+  };
+  try {
+    expect(await runner.preview(page, signal)).toBe('/9j/fixture');
+    expect(checks).toBe(2);
+    expect(sent).toEqual([['preview', '123', 'marker']]);
+    await expect(runner.preview(page, signal)).rejects.toThrow('Page changed');
+  } finally {
+    await close();
+  }
+});
 
 test('Apple Events activates only in the marked Safari window and samples the result', async () => {
   const { runner, sent, signal, loseFocus, close } = await startActionRunner();

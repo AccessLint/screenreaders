@@ -16,5 +16,7 @@
     <string>1</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Read VoiceOver announcements, move its cursor, and activate web items during Safari accessibility tests.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Show the test Safari window and VoiceOver cursor in the live session preview.</string>
 </dict>
 </plist>
