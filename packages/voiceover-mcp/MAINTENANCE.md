@@ -9,7 +9,7 @@ For installation and a first session, see the [VoiceOver MCP README](README.md).
    - `{"kind":"read"}` reads the current item.
    - `{"kind":"move","direction":"forward"}` moves to the next item.
    - When the opened session lists `act`, `{"kind":"act","action":"vo-activate"}` asks VoiceOver to perform the current web item's default action.
-   - To enter text, activate the field, then send `{"kind":"act","action":"type-test-text","text":"Ada"}` with a new command ID. Safari WebDriver types at the selection in the focused editable field. It preserves existing text outside the selection. Use 1–1,024 printable ASCII characters of synthetic data. Password fields are excluded. Text can appear in cursor and speech results.
+   - To enter text, activate the field, then send `{"kind":"act","action":"type-test-text","text":"Ada"}` with a new command ID. Safari WebDriver types at the selection in the focused editable field. It preserves existing text outside the selection. Use 1–1,024 printable ASCII characters of synthetic data. Text entry excludes password fields and fields inside iframes. Text can appear in cursor and speech results.
 3. Call `voiceover_session_close` with `sessionId`. Poll `voiceover_session_status` with the same ID until the phase is `closed` and check that `cleanup.status` is `verified`.
 
 If cleanup is unverified, the worker keeps the desktop locked.

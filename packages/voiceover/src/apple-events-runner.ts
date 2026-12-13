@@ -22,6 +22,9 @@ const foregroundWindow = z.object({
 
 class FocusLost extends Error {}
 
+const foregroundLost = 2;
+const outsideWebArea = 3;
+
 function nativeExit(error: unknown, code: number) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
 }
@@ -129,7 +132,7 @@ export function createAppleEventsRunner(
     try {
       return foregroundWindow.parse(JSON.parse(await native(observer, ['window'], signal)));
     } catch (error) {
-      if (nativeExit(error, 2)) {
+      if (nativeExit(error, foregroundLost)) {
         throw new FocusLost('Safari is not the foreground window.');
       }
       throw error;
@@ -169,12 +172,38 @@ export function createAppleEventsRunner(
     return { ...sampleSchema.parse(JSON.parse(value)), timeMs: Date.now() };
   }
 
+  function inputDelivery(signal: AbortSignal) {
+    let status: RunnerReply['dispatch'] = 'not-sent';
+
+    return {
+      get status() {
+        return status;
+      },
+      async send(deliver: () => Promise<unknown>) {
+        signal.throwIfAborted();
+        journal.recordInputPending();
+        status = 'unknown';
+        try {
+          await deliver();
+        } catch (error) {
+          if (nativeExit(error, foregroundLost) || nativeExit(error, outsideWebArea)) {
+            status = 'not-sent';
+            journal.recordInputComplete();
+          }
+          throw error;
+        }
+        status = 'sent';
+        journal.recordInputComplete();
+      },
+    };
+  }
+
   async function act(
     command: AppleEventsAction,
     signal: AbortSignal,
     page: Pick<ReturnType<typeof createSafariTarget>, 'prepareText' | 'verify'>,
   ): Promise<ActResult> {
-    let actionStatus: ActResult['actionStatus'] = 'not-sent';
+    const input = inputDelivery(signal);
     try {
       await page.verify(signal);
       const target = await verify(signal);
@@ -188,17 +217,12 @@ export function createAppleEventsRunner(
       if (!send) {
         return {
           outcome: 'blocked',
-          actionStatus,
+          actionStatus: input.status,
           message: 'Focus an editable non-password text field on the test page first.',
         };
       }
 
-      signal.throwIfAborted();
-      journal.recordInputPending();
-      actionStatus = 'unknown';
-      await send();
-      actionStatus = 'sent';
-      journal.recordInputComplete();
+      await input.send(send);
       let after: ActResult['after'];
       for (let index = 0; index < 4; index++) {
         await delay(125, undefined, { signal });
@@ -211,25 +235,31 @@ export function createAppleEventsRunner(
 
       await page.verify(signal);
 
-      return { outcome: 'observed', actionStatus, action: command.action, baseline, after };
+      return {
+        outcome: 'observed',
+        actionStatus: input.status,
+        action: command.action,
+        baseline,
+        after,
+      };
     } catch (error) {
-      if (error instanceof FocusLost || nativeExit(error, 2)) {
+      if (error instanceof FocusLost || nativeExit(error, foregroundLost)) {
         focusLost();
       }
 
-      if (actionStatus === 'unknown' && (nativeExit(error, 2) || nativeExit(error, 3))) {
-        actionStatus = 'not-sent';
-        journal.recordInputComplete();
-        if (nativeExit(error, 3)) {
-          return {
-            outcome: 'blocked',
-            actionStatus,
-            message: 'Move to an item on the web page first.',
-          };
-        }
+      if (nativeExit(error, outsideWebArea) && input.status === 'not-sent') {
+        return {
+          outcome: 'blocked',
+          actionStatus: input.status,
+          message: 'Move to an item on the web page first.',
+        };
       }
 
-      return { outcome: 'interrupted', actionStatus, message: 'VoiceOver input was interrupted.' };
+      return {
+        outcome: 'interrupted',
+        actionStatus: input.status,
+        message: 'VoiceOver input was interrupted.',
+      };
     }
   }
 
@@ -243,7 +273,7 @@ export function createAppleEventsRunner(
   }
 
   async function execute(operation: RunnerOperation, signal: AbortSignal): Promise<RunnerReply> {
-    let dispatch: RunnerReply['dispatch'] = 'not-sent';
+    const input = inputDelivery(signal);
     const reply = { sequence: ++sequence, dispatch: 'sent' as const };
     try {
       const target = await verify(signal);
@@ -270,12 +300,7 @@ export function createAppleEventsRunner(
         };
       }
 
-      signal.throwIfAborted();
-      journal.recordInputPending();
-      dispatch = 'unknown';
-      await native(observer, ['move', operation, ...targetArguments]);
-      dispatch = 'sent';
-      journal.recordInputComplete();
+      await input.send(() => native(observer, ['move', operation, ...targetArguments]));
       signal.throwIfAborted();
       let cursorText: string | null = null;
       let lastPhrase: string | null = null;
@@ -304,14 +329,10 @@ export function createAppleEventsRunner(
         ? { ...result, cursorProgress: 'changed', cursorProgressSource: 'cursor-sample' }
         : { ...result, cursorProgress: 'unknown' };
     } catch (error) {
-      if (error instanceof FocusLost || nativeExit(error, 2)) {
+      if (error instanceof FocusLost || nativeExit(error, foregroundLost)) {
         focusLost();
-        if (nativeExit(error, 2) && dispatch === 'unknown') {
-          dispatch = 'not-sent';
-          journal.recordInputComplete();
-        }
       }
-      throw new XCTestCommandError(error, dispatch);
+      throw new XCTestCommandError(error, input.status);
     }
   }
 

@@ -215,7 +215,7 @@ test.each(['acknowledged', 'unconfirmed'])(
   },
 );
 
-async function startActionRunner() {
+async function startActionRunner(activationError?: Error) {
   const stop = new AbortController();
   const sent: string[][] = [];
   let windowTitle = 'marker';
@@ -234,6 +234,10 @@ async function startActionRunner() {
           voiceOverCursor: 'Subscribe',
           keyboardCursor: '',
         });
+      }
+
+      if (activationError) {
+        throw activationError;
       }
       sent.push([String(command), ...args]);
 
@@ -340,5 +344,27 @@ test('an activation that leaves the test URL reports dispatch without returning 
     expect(reply.after).toBeUndefined();
   } finally {
     await close();
+  }
+});
+
+test('an observer refusal outside web content is safe to correct, while unknown delivery interrupts', async () => {
+  const page = {
+    async verify() {},
+    async prepareText() {
+      return undefined;
+    },
+  };
+  const command = { kind: 'act', action: 'vo-activate' } as const;
+  const outside = Object.assign(new Error('Outside the web area'), { code: 3 });
+  for (const [error, outcome, actionStatus] of [
+    [outside, 'blocked', 'not-sent'],
+    [new Error('No reply'), 'interrupted', 'unknown'],
+  ] as const) {
+    const { runner, signal, close } = await startActionRunner(error);
+    try {
+      expect(await runner.act(command, signal, page)).toMatchObject({ outcome, actionStatus });
+    } finally {
+      await close();
+    }
   }
 });

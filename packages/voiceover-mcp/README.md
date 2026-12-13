@@ -71,7 +71,7 @@ With VoiceOver MCP 0.3.0 or later, check that the opened session lists `act` in 
 
 > On the test form, find the Name field with VoiceOver, activate it, type “Ada” and read the field back. Leave the form unsubmitted and confirm cleanup.
 
-VoiceOver activates the item under its cursor. Safari WebDriver types into the focused field. The worker checks that the original page remains open and ends the session if the URL changes. See the [command examples](MAINTENANCE.md#call-the-mcp-tools-directly).
+VoiceOver activates the item under its cursor. Safari WebDriver types into the focused field on the main page. Text entry excludes password fields and fields inside iframes. The worker checks that the original page remains open and ends the session if the URL changes. See the [command examples](MAINTENANCE.md#call-the-mcp-tools-directly).
 
 ### Test a development server on your Mac
 

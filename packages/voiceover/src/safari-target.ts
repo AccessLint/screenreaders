@@ -253,15 +253,18 @@ export function createSafariTarget(url: string, journal: SafariJournal, stayOnTa
       const field = textFieldSchema.parse(
         await request('POST', `${sessionPath}/execute/sync`, signal, {
           script: `
+            if (location.href !== arguments[0] || document.title !== arguments[1]) {
+              throw new Error('Safari left the marked test page.');
+            }
             let field = document.activeElement;
             while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
-            if (!field || !document.hasFocus() || field.matches(':disabled') || field.readOnly) return null;
+            if (!field || !document.hasFocus() || field.matches(':disabled, iframe') || field.readOnly) return null;
             if (field instanceof HTMLInputElement) {
               return ['text', 'search', 'email', 'tel', 'url', 'number'].includes(field.type) ? field : null;
             }
             return field instanceof HTMLTextAreaElement || field.isContentEditable ? field : null;
           `,
-          args: [],
+          args: [new URL(url).href, marker],
         }),
       );
       if (!field) {
