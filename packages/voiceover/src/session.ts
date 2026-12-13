@@ -14,7 +14,11 @@ export type VoiceOverDirection = Extract<VoiceOverCommand, { kind: 'move' }>['di
 export type VoiceOverCursorProgress = 'changed' | 'unchanged' | 'unknown';
 export type VoiceOverCursorProgressSource = 'cursor-sample' | 'speech';
 export type VoiceOverBackend = 'xctest' | 'apple-events';
-export type VoiceOverSessionOptions = { signal?: AbortSignal; backend?: VoiceOverBackend };
+export type VoiceOverSessionOptions = {
+  signal?: AbortSignal;
+  backend?: VoiceOverBackend;
+  navigation?: 'exact-url' | 'same-site';
+};
 
 export type RejectedReceipt = {
   outcome: 'blocked' | 'interrupted';

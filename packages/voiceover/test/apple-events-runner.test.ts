@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDesktopJournal } from '../src/desktop-lock';
 import { createAppleEventsRunner } from '../src/apple-events-runner';
+import { NavigationBlocked } from '../src/safari-navigation';
 
 test('the Apple Events runner returns a changed announcement without replaying a stale phrase', async () => {
   const stop = new AbortController();
@@ -342,6 +343,29 @@ test('text goes through Safari only when the page has an editable field', async 
     });
     expect(entries).toEqual(['Ada 123!']);
     expect(sent).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
+test('a blocked navigation withholds the sample and leaves the session ready to read', async () => {
+  const { runner, sent, signal, close } = await startActionRunner();
+  const page = {
+    async verify() {
+      if (sent.length) {
+        throw new NavigationBlocked();
+      }
+    },
+    async prepareText() {
+      return undefined;
+    },
+  };
+  try {
+    const reply = await runner.act({ kind: 'act', action: 'vo-activate' }, signal, page);
+    expect(reply).toMatchObject({ outcome: 'blocked', actionStatus: 'sent' });
+    expect(reply.after).toBeUndefined();
+    expect(signal.aborted).toBe(false);
+    expect((await runner.request('read', signal)).speech).toBe('Subscribe');
   } finally {
     await close();
   }
