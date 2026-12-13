@@ -169,7 +169,11 @@ async function main() {
       testUrl.data === undefined ? 'per-session' : new URL(testUrl.data),
       async (target, { signal }) => {
         try {
-          return await openVoiceOver(target, { signal, backend: 'apple-events' });
+          return await openVoiceOver(target, {
+            signal,
+            backend: 'apple-events',
+            navigation: testUrl.data === undefined ? 'same-site' : 'exact-url',
+          });
         } catch (error) {
           console.error(error instanceof Error ? error.message : String(error));
           throw error;

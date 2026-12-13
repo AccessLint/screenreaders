@@ -6,6 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import * as z from 'zod';
 
 import type { createDesktopJournal } from './desktop-lock';
+import { createSiteNavigation } from './safari-navigation';
+import type { VoiceOverSessionOptions } from './session';
 
 type SafariJournal = Pick<
   ReturnType<typeof createDesktopJournal>,
@@ -82,8 +84,19 @@ async function stopDriver(driver: ChildProcess, exited: Promise<void>) {
   }
 }
 
-export function createSafariTarget(url: string, journal: SafariJournal, stayOnTarget = false) {
+export function createSafariTarget(
+  url: string,
+  journal: SafariJournal,
+  navigation?: VoiceOverSessionOptions['navigation'],
+) {
   const marker = `AccessLint VoiceOver ${randomUUID()}`;
+  const start = new URL(url);
+  const site =
+    navigation === 'same-site'
+      ? createSiteNavigation(start, marker, (method, path, signal, body) =>
+          request(method, sessionPath + path, signal, body),
+        )
+      : undefined;
   let endpoint: string;
   let driver: ChildProcess | undefined;
   let exited: Promise<void> | undefined;
@@ -133,9 +146,13 @@ export function createSafariTarget(url: string, journal: SafariJournal, stayOnTa
       );
     }
 
-    if (stayOnTarget) {
+    if (site) {
+      return site.verify(signal);
+    }
+
+    if (navigation === 'exact-url') {
       const current = z.string().parse(await request('GET', `${sessionPath}/url`, signal));
-      if (new URL(current).href !== new URL(url).href) {
+      if (new URL(current).href !== start.href) {
         throw new Error('Safari navigated away from the configured VoiceOver test URL.');
       }
 
@@ -220,6 +237,9 @@ export function createSafariTarget(url: string, journal: SafariJournal, stayOnTa
         .min(1)
         .parse(await request('GET', `${sessionPath}/window`, signal));
       await verify(signal);
+      if (site) {
+        return marker;
+      }
       originalTitle = z.string().parse(
         await request('POST', `${sessionPath}/execute/sync`, signal, {
           script: 'const title = document.title; document.title = arguments[0]; return title;',
@@ -232,7 +252,7 @@ export function createSafariTarget(url: string, journal: SafariJournal, stayOnTa
 
     async confirm(signal: AbortSignal) {
       await verify(signal);
-      if (stayOnTarget) {
+      if (navigation) {
         return;
       }
       const restored = await request('POST', `${sessionPath}/execute/sync`, signal, {
@@ -264,7 +284,7 @@ export function createSafariTarget(url: string, journal: SafariJournal, stayOnTa
             }
             return field instanceof HTMLTextAreaElement || field.isContentEditable ? field : null;
           `,
-          args: [new URL(url).href, marker],
+          args: [site?.href ?? start.href, marker],
         }),
       );
       if (!field) {

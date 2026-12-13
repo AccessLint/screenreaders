@@ -15,6 +15,7 @@ import { runNative } from './desktop-helpers';
 import type { createDesktopJournal } from './desktop-lock';
 import { type createDesktopRunner, XCTestCommandError } from './desktop-runner';
 import type { RunnerOperation, RunnerReply, RunnerTarget } from './runner-protocol';
+import { NavigationBlocked } from './safari-navigation';
 import type { createSafariTarget } from './safari-target';
 import type { VoiceOverWindow } from './session';
 
@@ -164,6 +165,7 @@ export function createAppleEventsRunner(
   const events = new EventEmitter();
   let target: Extract<RunnerTarget, { kind: 'safari' }> | undefined;
   let window: VoiceOverWindow | undefined;
+  let verifyPage: ((signal: AbortSignal) => Promise<void>) | undefined;
   let active: Promise<RunnerReply | ActResult> | undefined;
   let rotor: { id: number; dismiss: () => Promise<void> } | undefined;
   let sequence = 0;
@@ -198,7 +200,16 @@ export function createAppleEventsRunner(
   }
 
   async function verify(signal: AbortSignal) {
-    const candidate = await foreground(signal);
+    let candidate = await foreground(signal);
+    if (
+      verifyPage &&
+      candidate.processId === window?.processId &&
+      candidate.windowTitle !== window.windowTitle
+    ) {
+      await verifyPage(signal);
+      candidate = await foreground(signal);
+    }
+
     if (candidate.processId !== window?.processId || candidate.windowTitle !== window.windowTitle) {
       throw new FocusLost('The foreground Safari window changed.');
     }
@@ -207,7 +218,16 @@ export function createAppleEventsRunner(
   }
 
   async function sample(targetArguments: string[], signal: AbortSignal) {
-    const value = await native(observer, ['sample', ...targetArguments], signal);
+    const read = () => native(observer, ['sample', ...targetArguments], signal);
+    const value = await read().catch(async (error) => {
+      if (!verifyPage || !nativeExit(error, foregroundLost)) {
+        throw error;
+      }
+      await verifyPage(signal);
+      await verify(signal);
+
+      return read();
+    });
 
     return { ...sampleSchema.parse(JSON.parse(value)), timeMs: Date.now() };
   }
@@ -326,6 +346,7 @@ export function createAppleEventsRunner(
       let after: ActResult['after'];
       for (let index = 0; index < 4; index++) {
         await delay(125, undefined, { signal });
+        await page.verify(signal);
         after = await sample(targetArguments, signal);
         await verify(signal);
         if (after.phrase && after.phrase !== baseline.phrase) {
@@ -344,6 +365,10 @@ export function createAppleEventsRunner(
         after,
       };
     } catch (error) {
+      if (error instanceof NavigationBlocked) {
+        return { outcome: 'blocked', actionStatus: input.status, message: error.message };
+      }
+
       if (error instanceof FocusLost || nativeExit(error, foregroundLost)) {
         focusLost();
       }
@@ -449,7 +474,11 @@ export function createAppleEventsRunner(
   }
 
   return {
-    async start(options: Parameters<DesktopRunner['start']>[0]) {
+    async start(
+      options: Parameters<DesktopRunner['start']>[0] & {
+        verifyPage?: (signal: AbortSignal) => Promise<void>;
+      },
+    ) {
       if (options.target.kind !== 'safari') {
         throw new Error('The Apple Events backend requires a Safari URL target.');
       }
@@ -458,13 +487,20 @@ export function createAppleEventsRunner(
       );
       const signal = options.signal ? AbortSignal.any([options.signal, lifetime]) : lifetime;
       target = options.target;
+      verifyPage = options.verifyPage;
       events.emit('started');
       try {
         await once(events, 'ready', { signal });
         for (;;) {
           await delay(500, undefined, { signal });
           if (!active) {
-            await verify(signal);
+            try {
+              await verify(signal);
+            } catch (error) {
+              if (!(error instanceof NavigationBlocked)) {
+                throw error;
+              }
+            }
           }
         }
       } catch (error) {
