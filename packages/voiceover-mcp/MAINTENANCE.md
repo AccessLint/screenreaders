@@ -141,13 +141,13 @@ In that guest, enable Safari WebDriver with `sudo safaridriver --enable`, turn o
 
 ## Approve a hosted enrollment
 
-Use `voiceover-mcp` 0.6.0 or later for new pairings. Already connected Macs keep their worker credentials. Update the guest worker in any older template before cloning it for hosted use.
+Use `voiceover-mcp` 0.8.0 or later for new pairings. Already connected Macs keep their worker credentials.
 
-The host opens **Settings → Connect a Mac**. Enter the code printed by the guest in your terminal. Only enter a code from a Mac you control. To continue an interrupted setup, rerun enrollment. The worker reuses the same pending device grant until it expires. After ten minutes, rerun enrollment for a new code. If provisioning fails after approval, choose **Retry provisioning** in settings and run enrollment again.
+Open **Settings → Connect a Mac**. Enter the code printed by the worker in your terminal. Only enter a code from a Mac you control. To continue an interrupted setup, rerun enrollment. The worker reuses the same pending device grant until it expires. After ten minutes, rerun enrollment for a new code. If provisioning fails after approval, choose **Retry provisioning** in settings and run enrollment again.
 
 ## Renew a hosted enrollment
 
-After verified cleanup, stop the worker and disconnect the Mac in AccessLint. On the dedicated test desktop, run `voiceover-mcp enroll --renew`. Approve the new link and restart the worker. To resume an interrupted approval, run `voiceover-mcp enroll` again.
+After verified cleanup, stop the worker and disconnect the Mac in AccessLint. On the dedicated test desktop, run `voiceover-mcp enroll --renew`. Enter the new code in AccessLint, approve this Mac and restart the worker. To resume an interrupted approval, run `voiceover-mcp enroll` again.
 
 ## Run a standalone release
 

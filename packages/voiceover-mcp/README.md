@@ -106,7 +106,7 @@ brew install accesslint/tap/voiceover-mcp
 voiceover-mcp setup
 ```
 
-Enable Safari WebDriver and grant the observer Automation and Accessibility when prompted. If VoiceOver Utility opens, enable AppleScript control. Open the approval link on a trusted device. Choose the workspace, name this Mac and enter approved websites. If interrupted, rerun setup to resume enrollment.
+Enable Safari WebDriver and grant the observer Automation and Accessibility when prompted. If VoiceOver Utility opens, enable AppleScript control. Open the AccessLint link on a trusted device and enter the eight-character code shown in the terminal within ten minutes. Choose the workspace, name this Mac and enter approved websites. If interrupted, rerun setup to resume enrollment.
 
 By default the worker runs in this terminal. Stop it with Control-C and restart it with `voiceover-mcp serve`. Add `--preview` to setup to request Screen Recording for live previews. Use `--service` to run through Homebrew at login and check tunnel reachability. Both options can be combined. The Mac needs an active desktop session even when running as a service.
 

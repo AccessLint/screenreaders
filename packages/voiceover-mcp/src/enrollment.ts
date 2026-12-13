@@ -82,7 +82,7 @@ function markRegistered(path: string, { railsUrl, secret }: Enrollment) {
   saveEnrollment(path, { railsUrl, secret, registered: true }, secret);
 }
 
-async function pair(path: string, saved: Enrollment, link: URL, approvalUrlOnly: boolean) {
+async function pair(path: string, saved: Enrollment, link: URL) {
   if (saved.registered) {
     throw new Error(
       'AccessLint no longer authorizes this Mac. Check access or run voiceover-mcp enroll --renew.',
@@ -98,12 +98,6 @@ async function pair(path: string, saved: Enrollment, link: URL, approvalUrlOnly:
 
   if (pending !== saved.pending) {
     saveEnrollment(path, { railsUrl, secret, pending }, secret);
-  }
-
-  if (approvalUrlOnly) {
-    console.log(link.href);
-
-    return;
   }
 
   console.log(`Enter ${pending.user_code} at ${link.href} to approve this Mac.`);
@@ -177,16 +171,10 @@ export async function enroll(
   }
 
   if (reply.status === 401) {
-    await pair(path, saved, link, !!approvalUrlOnly);
-    if (!approvalUrlOnly) {
-      reply = await checkIn(saved, {}, AbortSignal.timeout(10_000));
-    }
+    await pair(path, saved, link);
+    reply = await checkIn(saved, {}, AbortSignal.timeout(10_000));
   } else if (!saved.registered) {
     markRegistered(path, saved);
-  }
-
-  if (approvalUrlOnly) {
-    return;
   }
 
   if (reply.status === 202) {
