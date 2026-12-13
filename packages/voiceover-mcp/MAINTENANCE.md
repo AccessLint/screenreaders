@@ -4,7 +4,7 @@ For installation and a first session, see the [VoiceOver MCP README](README.md).
 
 ## Call the MCP tools directly
 
-1. Call `voiceover_session_open` with `{"url":"https://example.com/"}`, substituting your page. Save the returned `sessionId`. Local sessions accept any HTTP or HTTPS URL without embedded credentials. Hosted sessions require the exact enrolled URL.
+1. Call `voiceover_session_open` with `{"url":"https://example.com/"}`, substituting your page. Save the returned `sessionId`. Local sessions accept any HTTP or HTTPS URL without embedded credentials. For a managed Mac, call `voiceover_workers_list` with `{}` and pass the chosen string ID in `{"workerId":"42","url":"https://example.com/"}`. Omit the ID to use the default or the automatic pool. Check `workerId` and `workerName` on the opened session. Subsequent calls use only the session ID to identify the Mac.
 2. Call `voiceover_session_command` with `sessionId`, a new `commandId`, and a `command`. Reuse a command ID only to retry the same command.
    - `{"kind":"read"}` reads the current item.
    - `{"kind":"move","direction":"forward"}` moves to the next item.
@@ -36,7 +36,7 @@ On a read, `speech` is the cursor text (`source: "cursor-text"`). A matching `la
 
 An action returns `outcome: "observed"` after the worker samples the cursor. With `source: "action-sample"`, `speech` and `lastPhrase` contain a changed phrase or `null`. The phrase can reflect earlier activity. Read the control again to check the result. A dispatch of `sent` confirms delivery only. Never repeat a possibly delivered action with a fresh ID.
 
-Local sessions allow navigation within the starting registrable domain, including sibling subdomains. The worker blocks external links and form submissions. A server redirect can reach another domain before the worker detects it and returns to the previous page. The command reports `blocked` without a destination sample. Continue with a new command in the same session. Hosted sessions and `--test-url` sessions still close if Safari leaves the exact URL.
+Local sessions allow navigation within the starting registrable domain, including sibling subdomains. The worker blocks external links and form submissions. A server redirect can reach another domain before the worker detects it and returns to the previous page. The command reports `blocked` without a destination sample. Continue with a new command in the same session. Hosted sessions allow navigation between [approved domains](README.md#choose-a-mac-and-approved-websites). A hosted page approved only by its exact URL and a local `--test-url` session close if Safari leaves the page.
 
 While the rotor is open, `cursorText` can still identify the page item. Use `lastPhrase` to follow the menu and treat a null phrase as inconclusive. The [observer](../voiceover/native/VoiceOverRotor.swift) uses Control-Option-U and checks the system menu window before sending each navigation key. macOS 27.2 draws this menu in AccessibilityVisualsAgent at window layer 2999. Verify that identity and the default keyboard shortcut when testing new macOS versions.
 

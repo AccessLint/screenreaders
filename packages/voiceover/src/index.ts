@@ -1,3 +1,4 @@
+export { validVoiceOverDomain, matchesVoiceOverDomains } from './safari-navigation';
 export { createVoiceOverReservation } from './desktop-lock';
 export { appleEventsCommandSchema } from './commands';
 export type { VoiceOverDesktopCommand, VoiceOverRotorCommand } from './commands';

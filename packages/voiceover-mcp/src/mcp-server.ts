@@ -64,7 +64,7 @@ export function createSessionServer(handlers: {
     {
       ...(handlers.widget && { _meta: { ui: { resourceUri: viewUri } } }),
       description:
-        'Open an HTTP or HTTPS URL in Safari. Hosted sessions require the exact approved URL.',
+        'Open an HTTP or HTTPS URL in Safari. Hosted sessions require a URL approved for this Mac.',
       inputSchema: z.strictObject({ url: z.string().min(1).max(8192) }),
     },
     (args, { mcpReq: { signal } }) => handlers.open(args, signal),
@@ -73,7 +73,7 @@ export function createSessionServer(handlers: {
     'voiceover_session_command',
     {
       description:
-        'Read or move the VoiceOver cursor. With the rotor capability, open the rotor on a web item, browse lists and items, then select to jump or cancel to dismiss. With act, use vo-activate on the current web item or type-test-text to enter printable ASCII test data in the focused field. Never enter secrets. Activation can submit forms. Local sessions allow navigation within the starting domain and its subdomains. Other domains are blocked. Hosted and pinned sessions require the exact URL. cursorText identifies the item. lastPhrase may be null. Retry only with the same command ID and payload.',
+        'Read or move the VoiceOver cursor. With the rotor capability, open the rotor on a web item, browse lists and items, then select to jump or cancel to dismiss. With act, use vo-activate on the current web item or type-test-text to enter printable ASCII test data in the focused field. Never enter secrets. Activation can submit forms. Local sessions allow navigation within the starting domain and its subdomains. Other domains are blocked. Hosted sessions follow the approved website rules. Pinned sessions require the exact URL. cursorText identifies the item. lastPhrase may be null. Retry only with the same command ID and payload.',
       inputSchema: commandInput,
     },
     (args, { mcpReq: { signal } }) => handlers.command(args, signal),

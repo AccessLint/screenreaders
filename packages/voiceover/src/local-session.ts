@@ -170,7 +170,7 @@ export async function openLocalSession(
         signal: runnerStop.signal,
         sessionDeadline: deadline,
         target: runnerTarget,
-        ...(navigation === 'same-site' && safari && { verifyPage: safari.verify }),
+        ...(navigation !== 'exact-url' && safari && { verifyPage: safari.verify }),
       });
     })
     .then(() => finish(), finish);

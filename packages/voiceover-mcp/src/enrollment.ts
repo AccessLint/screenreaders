@@ -82,7 +82,8 @@ const assigned = z.object({
   account_id: z.string(),
   user_id: z.string(),
   resource: z.string(),
-  test_url: z.string(),
+  test_url: z.string().optional(),
+  test_targets: z.array(z.string()).optional(),
   connector_url: origin,
   tunnel_token: z.string().min(1).optional(),
   reservation: z.uuid().nullable(),
@@ -159,7 +160,7 @@ export function serviceConfig(path: string, assignment: z.infer<typeof assigned>
   return configSchema.parse({
     resource,
     binding: { worker_id, user_id, account_id },
-    testUrl: test_url,
+    ...(assignment.test_targets ? { testTargets: assignment.test_targets } : { testUrl: test_url }),
     stateDirectory: join(dirname(resolve(path)), 'desktop'),
     oauth: {
       issuer: new URL('/voiceover-gateway', connector_url).href,

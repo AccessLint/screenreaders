@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -37,8 +39,8 @@ async function serve(path: string) {
       throw new Error('Finish enrollment before starting the service.');
     }
     const config = serviceConfig(path, reply.assignment);
-    const gateway = createGatewayHandler(config, (target, { signal }) =>
-      openVoiceOver(target, { signal, backend: 'apple-events' }),
+    const gateway = createGatewayHandler(config, (target, { signal, navigation }) =>
+      openVoiceOver(target, { signal, navigation, backend: 'apple-events' }),
     );
     const server = createServer((request, response) => {
       void gateway.request(request, response).catch(() => {
@@ -62,6 +64,7 @@ async function serve(path: string) {
             if (next.status !== 200 || next.assignment.resource !== config.resource) {
               throw new Error('Rails no longer authorizes this worker.');
             }
+            gateway.updateTargets(serviceConfig(path, next.assignment));
             assignment = next.assignment;
             await delay(3000, undefined, { signal: stop.signal });
           }
@@ -123,6 +126,43 @@ async function waitForTunnel(path: string) {
   );
 }
 
+async function setup(path: string, preview: boolean, service: boolean) {
+  if (process.platform !== 'darwin' || process.getuid?.() === 0) {
+    throw new Error('Run setup as the signed-in desktop user on the test Mac.');
+  }
+
+  let plist: string | undefined;
+  if (service) {
+    const prefix = execFileSync('brew', ['--prefix'], { encoding: 'utf8' }).trim();
+    plist = join(prefix, 'etc/voiceover-mcp/homebrew.mxcl.voiceover-mcp.plist');
+    if (!existsSync(plist)) {
+      throw new Error('Install the Homebrew service definition or run setup without --service.');
+    }
+  }
+
+  console.log('Enabling Safari WebDriver. macOS may request administrator approval.');
+  execFileSync('/usr/bin/safaridriver', ['--enable'], { stdio: 'inherit' });
+  console.log(
+    'Start VoiceOver and allow AppleScript control in VoiceOver Utility. Approve Automation and Accessibility for AccessLint VoiceOver Observer, then rerun setup if prompted.',
+  );
+  await checkAppleEvents({ prompt: true });
+  if (preview) {
+    console.log('Allow Screen Recording for the observer to enable live preview.');
+    await authorizePreview();
+  }
+
+  await enroll(path);
+  if (plist) {
+    execFileSync('brew', ['services', 'start', 'accesslint/tap/voiceover-mcp', '--file=' + plist], {
+      stdio: 'inherit',
+    });
+    await waitForTunnel(path);
+  } else {
+    console.log('Starting the worker in this terminal. Press Control-C to stop.');
+    await serve(path);
+  }
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -130,6 +170,8 @@ async function main() {
       enrollment: { type: 'string' },
       'rails-url': { type: 'string' },
       renew: { type: 'boolean' },
+      preview: { type: 'boolean' },
+      service: { type: 'boolean' },
       'approval-url': { type: 'boolean' },
       'test-url': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -138,7 +180,7 @@ async function main() {
   const [command] = positionals;
   if (values.help || !command) {
     console.log(
-      'Usage: voiceover-mcp serve | stdio [--test-url URL] | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] [--renew] | wait | doctor | authorize | authorize-preview. Use --enrollment PATH to choose the credential file.',
+      'Usage: voiceover-mcp serve | setup [--preview] [--service] | stdio [--test-url URL] | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] [--renew] | wait | doctor | authorize | authorize-preview. Use --enrollment PATH to choose the credential file.',
     );
 
     return;
@@ -157,7 +199,16 @@ async function main() {
     throw new Error('--test-url is available with stdio.');
   }
 
-  if (command === 'stdio') {
+  if ((values.preview || values.service) && command !== 'setup') {
+    throw new Error('Use --preview and --service only with setup.');
+  }
+
+  if (command === 'setup') {
+    if (values.service && path !== defaultFile) {
+      throw new Error('The Homebrew service requires the default enrollment file.');
+    }
+    await setup(path, !!values.preview, !!values.service);
+  } else if (command === 'stdio') {
     const testUrl = testUrlSchema.optional().safeParse(values['test-url']);
     if (!testUrl.success || values.enrollment !== undefined) {
       throw new Error(

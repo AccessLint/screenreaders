@@ -92,7 +92,7 @@ With VoiceOver MCP 0.3.0 or later, check that the opened session lists `act` in 
 
 > On the test form, find the Name field with VoiceOver, activate it, type “Ada” and read the field back. Leave the form unsubmitted and confirm cleanup.
 
-VoiceOver activates the item under its cursor. Safari WebDriver types into the focused field on the main page. Text entry excludes password fields and fields inside iframes. In the local VM, you can follow links between pages and subdomains of the same site in the original tab. A link to another domain returns `blocked` and the session stays open. Hosted sessions and sessions pinned with `--test-url` still require the exact URL. See the [command examples](MAINTENANCE.md#call-the-mcp-tools-directly).
+VoiceOver activates the item under its cursor. Safari WebDriver types into the focused field on the main page. Text entry excludes password fields and fields inside iframes. In the local VM, you can follow links between pages and subdomains of the same site in the original tab. A link to another domain returns `blocked` and the session stays open. Hosted sessions follow the websites approved for the selected Mac. Sessions pinned with `--test-url` stay on that page. See the [command examples](MAINTENANCE.md#call-the-mcp-tools-directly).
 
 ### Test a development server on your Mac
 
@@ -106,14 +106,38 @@ Leave it open and ask your agent to test `http://127.0.0.1:3000/`. Press Ctrl-C 
 
 ## Use the hosted MCP
 
-[Install the CLI](#install-tart-and-the-host-cli), run `voiceover-vm setup --template` and grant permissions, then create a separate VM for AccessLint.
+### Pair a dedicated Mac or macOS VM
+
+Use `voiceover-mcp` 0.6.0 or later. Run these commands **inside the test desktop**, including on a remote Mac. Use a supported Apple silicon Mac with an active graphical login. Start VoiceOver and allow AppleScript control in VoiceOver Utility.
 
 ```sh
-voiceover-vm --from-template voiceover-hosted
+brew install accesslint/tap/voiceover-mcp
+voiceover-mcp setup
 ```
 
-1. In AccessLint, select a workspace, name the Mac, enter the exact test URL, and choose **Approve Mac**.
-2. Wait for the terminal to confirm the connection. Keep the VM running.
-3. Add `https://mcp.accesslint.com/mcp` to your client. Sign in with the same account and workspace, then test the approved URL.
+Approve Safari automation, Accessibility and Automation when prompted. Open the approval link on a trusted device. Choose the workspace, name this Mac and enter approved websites. Setup resumes with the same enrollment if you run it again after granting permissions.
 
-See [maintenance and troubleshooting](https://github.com/AccessLint/screenreaders/blob/main/packages/voiceover-mcp/MAINTENANCE.md) for VM management and direct MCP calls.
+By default the worker runs in this terminal. Stop it with Control-C and restart it with `voiceover-mcp serve`. Add `--preview` to setup to request Screen Recording for live previews. Use `--service` to run through Homebrew at login and check tunnel reachability. Both options can be combined. The Mac needs an active desktop session even when running as a service.
+
+### Pair a Tart VM from your host
+
+[Install the host CLI](#install-tart-and-the-host-cli), run `voiceover-vm setup --template` and grant permissions. Create a separate VM for AccessLint with `voiceover-vm --from-template voiceover-hosted`. Follow the approval link and keep the VM running.
+
+### Choose a Mac and approved websites
+
+Add `https://mcp.accesslint.com/mcp` to the client. Sign in to the same workspace. Ask it to list your Macs and open a URL on one by name. Use **Connect a Mac** in Settings to set a default per workspace or switch back to automatic selection. An explicit selection overrides the default. If a selected Mac is busy, offline or does not allow the URL, the session will not move to a different Mac.
+
+Enter one rule per line. You can combine up to 50 URLs, domains and subdomain wildcards.
+
+| Rule | What it allows |
+| --- | --- |
+| `http://localhost:3000/fixture` | Only that URL, including its port and path |
+| `example.com` | All HTTPS pages on that host at the default port |
+| `*.example.com` | HTTPS subdomains at any depth at the default port, excluding `example.com` |
+| `*` on its own | Any HTTP or HTTPS site reachable from the Mac, including local and private network services |
+
+To cover a root domain and its subdomains, enter both rules. Domains can be used together for flows across sites. A page approved solely by a literal URL stays pinned to that page. URLs containing credentials are rejected. To change sites, close any active session, save the settings and wait for the next worker check-in.
+
+Use unrestricted access only on an isolated test Mac with appropriate network restrictions. Safari can contact a redirect destination before the worker detects it. The website rules do not filter all network traffic.
+
+See [maintenance and troubleshooting](MAINTENANCE.md) for VM management and direct MCP calls.

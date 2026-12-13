@@ -79,6 +79,8 @@ export function gatewayOAuth({ resource, oauth, binding }: ServiceConfig) {
             principal: JSON.stringify([payload.iss, payload.sub, payload.client_id]),
             reservation: payload.session_id,
             openUntil: payload.open_until,
+            targetHash: payload.target_hash,
+            policyHash: payload.policy_hash,
           },
         };
 

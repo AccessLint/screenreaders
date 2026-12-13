@@ -18,7 +18,7 @@ export type VoiceOverBackend = 'xctest' | 'apple-events';
 export type VoiceOverSessionOptions = {
   signal?: AbortSignal;
   backend?: VoiceOverBackend;
-  navigation?: 'exact-url' | 'same-site';
+  navigation?: 'exact-url' | 'same-site' | { domains: readonly string[] };
 };
 
 export type RejectedReceipt = {
