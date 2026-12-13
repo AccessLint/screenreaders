@@ -13,6 +13,7 @@ class VoiceoverVm < Formula
   def install
     libexec.install "deploy/voiceover-vm", "deploy/provision-tart.sh", "deploy/install-archive.sh"
     libexec.install "packages/voiceover-mcp/lib/tart-mcp.cjs"
+    libexec.install "deploy/session.html"
     bin.write_exec_script libexec/"voiceover-vm"
   end
 

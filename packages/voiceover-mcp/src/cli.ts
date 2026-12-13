@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { checkAppleEvents, openVoiceOver } from '@accesslint/voiceover';
+import { authorizePreview, checkAppleEvents, openVoiceOver } from '@accesslint/voiceover';
 import { checkIn, defaultFile, enroll, readEnrollment, serviceConfig } from './enrollment.js';
 import { metadataPath } from './gateway-oauth.js';
 import { testUrlSchema } from './config.js';
@@ -138,7 +138,7 @@ async function main() {
   const [command] = positionals;
   if (values.help || !command) {
     console.log(
-      'Usage: voiceover-mcp serve | stdio [--test-url URL] | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] [--renew] | wait | doctor | authorize. Use --enrollment PATH to choose the credential file.',
+      'Usage: voiceover-mcp serve | stdio [--test-url URL] | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] [--renew] | wait | doctor | authorize | authorize-preview. Use --enrollment PATH to choose the credential file.',
     );
 
     return;
@@ -195,6 +195,9 @@ async function main() {
     serviceConfig(path, reply.assignment);
     await checkAppleEvents();
     console.log('VoiceOver is running and the observer has Accessibility and Automation access.');
+  } else if (command === 'authorize-preview') {
+    await authorizePreview();
+    console.log('The observer has Screen Recording access.');
   } else if (command === 'authorize') {
     await checkAppleEvents({ prompt: true });
     console.log('The observer has Accessibility and Automation access.');

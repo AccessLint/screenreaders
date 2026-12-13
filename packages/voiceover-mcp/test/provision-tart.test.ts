@@ -202,13 +202,16 @@ test(
     const { home, interactiveSetup, ok, calls } = harness(t);
     writeFileSync(join(home, 'pending'), '');
     writeFileSync(join(home, 'scripting-off'), '');
+    writeFileSync(join(home, 'recording-pending'), '');
     const output = interactiveSetup();
+    assert.match(output, /Screen Recording/);
+    assert.equal(calls().match(/voiceover-mcp authorize-preview/g)?.length, 1);
     assert.match(output, /default username and password are both 'admin'/);
     assert.match(output, /System Settings.*VM password.*'admin'/);
     assert.match(output, /Never enter your Mac's password in the VM/);
     assert.match(output, /template is ready/);
     assert.doesNotMatch(output, /Press Return|Private speech/);
-    assert.equal(calls().match(/voiceover-mcp authorize/g)?.length, 1);
+    assert.equal(calls().match(/voiceover-mcp authorize$/gm)?.length, 1);
     assert.equal(calls().match(/open -b com.apple.VoiceOverUtility/g)?.length, 1);
     assert.doesNotMatch(interactiveSetup(), /password/);
     ok('start');

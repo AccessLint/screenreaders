@@ -79,6 +79,7 @@ interface VoiceOverSessionControls {
 
 export interface VoiceOverSession extends VoiceOverSessionControls {
   readonly url: string;
+  preview?(signal: AbortSignal): Promise<string | null>;
 }
 
 export interface VoiceOverApplicationSession extends VoiceOverSessionControls {

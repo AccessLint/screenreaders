@@ -55,6 +55,12 @@ case "$1" in
             else
               echo '{"code":0,"output":""}'
             fi
+          elif [[ $# = 9 && "$9" = preflight-preview ]]; then
+            if [[ -e "$HOME/recording-pending" && ! -e "$HOME/recording-authorized" ]]; then
+              echo '{"code":1,"output":"Pending"}'
+            else
+              echo '{"code":0,"output":""}'
+            fi
           elif [[ $# != 8 ]]; then
             exit 2
           elif [[ -e "$HOME/scripting-off" && ! -e "$HOME/scripting-enabled" ]]; then
@@ -95,6 +101,8 @@ case "$1" in
         ;;
       /opt/homebrew/bin/voiceover-mcp)
         case "$2" in
+          --help) echo 'voiceover-mcp authorize-preview' ;;
+          authorize-preview) touch "$HOME/recording-authorized" ;;
           authorize)
             if [[ -e "$HOME/pending" ]]; then
               touch "$HOME/authorized"

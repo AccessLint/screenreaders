@@ -1,11 +1,13 @@
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { testUrlSchema } from '../src/config.js';
 import { createSessionServer, result } from '../src/mcp-server.js';
 import { serveSession } from '../src/stdio.js';
 
-const launcher = process.argv[2];
-if (!launcher) {
+const [, bundle, launcher] = process.argv;
+if (!bundle || !launcher) {
   throw new Error('Missing VoiceOver VM launcher.');
 }
 
@@ -45,6 +47,10 @@ async function connect(script: string) {
 
 async function call(name: string, args: Record<string, unknown>, signal: AbortSignal) {
   if (!ready) {
+    if (name === 'view' || name === 'preview') {
+      return { content: [], _meta: { phase: 'closed', watching: false } };
+    }
+
     return result(
       name === 'command' ? { outcome: 'missing', dispatch: 'not-sent' } : { outcome: 'missing' },
     );
@@ -58,6 +64,7 @@ async function call(name: string, args: Record<string, unknown>, signal: AbortSi
 void serveSession(
   () =>
     createSessionServer({
+      widget: () => readFileSync(join(dirname(launcher), 'session.html'), 'utf8'),
       open(args, signal) {
         if (!testUrlSchema.safeParse(args.url).success) {
           return result({
@@ -72,6 +79,8 @@ void serveSession(
       command: (args, signal) => call('command', args, signal),
       status: (args, signal) => call('status', args, signal),
       close: (args, signal) => call('close', args, signal),
+      view: (args, signal) => call('view', args, signal),
+      preview: (args, signal) => call('preview', args, signal),
     }),
   async () => {
     await guest?.close();

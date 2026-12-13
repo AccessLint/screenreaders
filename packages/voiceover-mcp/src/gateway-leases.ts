@@ -9,6 +9,7 @@ import {
 } from '@accesslint/voiceover';
 import type { z } from 'zod/v4';
 import { testUrlSchema } from './config.js';
+import { createSessionView } from './session-view.js';
 
 type OpenSession = (url: URL, options: { signal: AbortSignal }) => Promise<VoiceOverSession>;
 type CommandRequest = {
@@ -16,13 +17,14 @@ type CommandRequest = {
   commandId: string;
   command: z.infer<typeof appleEventsCommandSchema>;
 };
-type Output = Record<string, unknown>;
+type Output = Record<string, unknown> & { cleanup?: ReturnType<typeof cleanupReceipt> };
 type Lease = {
   id: string;
   principal: string;
   expiresAt: number;
   idleUntil: number;
   session?: VoiceOverSession;
+  view: ReturnType<typeof createSessionView>;
   startup: AbortController;
   opening: Promise<VoiceOverSession>;
   closing?: Promise<void>;
@@ -93,6 +95,7 @@ export function createGatewayLeases(
 
   function close(lease: Lease) {
     lease.closing ??= (async () => {
+      lease.view.close();
       lease.startup.abort(new Error('The hosted VoiceOver session is closing.'));
       const timeout = new AbortController();
       const inspectCleanup = async () => {
@@ -163,6 +166,7 @@ export function createGatewayLeases(
       expiresAt: now + lifetimeMs,
       idleUntil: now + lifetimeMs,
       startup,
+      view: createSessionView(),
       opening: Promise.resolve().then(() => openSession(target, { signal: openingSignal })),
     };
 
@@ -254,6 +258,7 @@ export function createGatewayLeases(
 
       return {
         outcome: 'opened',
+        sessionView: true,
         phase: 'ready',
         sessionId: lease.id,
         url: target.href,
@@ -295,6 +300,10 @@ export function createGatewayLeases(
       }
 
       lease.idleUntil = Date.now() + idleMs;
+      const replay = !!session.receipt(commandId);
+      if (!replay) {
+        lease.view.interrupt();
+      }
       try {
         const reply = await session.run({ id: commandId, command }, { signal });
         if (signal.aborted || (reply.outcome === 'interrupted' && reply.dispatch === 'unknown')) {
@@ -310,7 +319,7 @@ export function createGatewayLeases(
           const phrase = reply.after?.phrase;
           const lastPhrase = phrase?.trim() && phrase !== reply.baseline?.phrase ? phrase : null;
 
-          return {
+          const observed = {
             ...receipt,
             action: reply.action,
             cursorText: reply.after?.voiceOverCursor.trim() || null,
@@ -318,9 +327,14 @@ export function createGatewayLeases(
             speech: lastPhrase,
             source: 'action-sample',
           };
+          if (!replay && !lease.closing) {
+            lease.view.observe(observed);
+          }
+
+          return observed;
         }
 
-        return {
+        const output = {
           ...receipt,
           speech: 'speech' in reply ? reply.speech : undefined,
           source: 'source' in reply ? reply.source : undefined,
@@ -328,11 +342,41 @@ export function createGatewayLeases(
           lastPhrase: 'lastPhrase' in reply ? reply.lastPhrase : undefined,
           cursorProgress: 'cursorProgress' in reply ? reply.cursorProgress : undefined,
         };
+        if (!replay && !lease.closing && reply.outcome === 'completed') {
+          lease.view.observe(output);
+        }
+
+        return output;
       } catch {
         scheduleClose(lease);
 
         return { outcome: 'interrupted', dispatch: 'unknown' };
       }
+    },
+
+    async view(principal: string, id: string, signal: AbortSignal, enabled?: boolean) {
+      const lease = owned(principal, id);
+      if (!lease?.session) {
+        const receipt = terminal(principal, id);
+        const cleanup = 'cleanup' in receipt ? receipt.cleanup : undefined;
+
+        return { phase: 'closed', watching: false, cleanup: cleanup?.status };
+      }
+      const closing = () => {
+        if (lease.closing || Date.now() >= Math.min(lease.idleUntil, lease.expiresAt)) {
+          scheduleClose(lease);
+
+          return true;
+        }
+
+        return active !== lease || lease.session?.signal.aborted;
+      };
+      if (closing()) {
+        return { phase: 'closing', watching: false };
+      }
+      const snapshot = await lease.view.read(lease.session, signal, enabled);
+
+      return closing() ? { phase: 'closing', watching: false } : snapshot;
     },
 
     status(principal: string, id: string) {

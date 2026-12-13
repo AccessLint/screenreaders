@@ -4,6 +4,7 @@ import { z } from 'zod/v4';
 import manifest from '../package.json' with { type: 'json' };
 import type { createGatewayLeases } from './gateway-leases.js';
 
+export const viewUri = 'ui://voiceover/session-v2.html';
 const sessionId = z.uuid();
 const commandInput = z.strictObject({
   sessionId,
@@ -28,6 +29,14 @@ export function createVoiceOverServer(
     command: async (args, signal) => result(await leases.command(principal, args, signal)),
     status: ({ sessionId }) => result(leases.status(principal, sessionId)),
     close: ({ sessionId }) => result(leases.close(principal, sessionId)),
+    view: async ({ sessionId }, signal) => ({
+      content: [],
+      _meta: await leases.view(principal, sessionId, signal),
+    }),
+    preview: async ({ sessionId, enabled }, signal) => ({
+      content: [],
+      _meta: await leases.view(principal, sessionId, signal, enabled),
+    }),
   });
 }
 
@@ -41,6 +50,9 @@ export function createSessionServer(handlers: {
   command: Handler<z.infer<typeof commandInput>>;
   status: Handler<{ sessionId: string }>;
   close: Handler<{ sessionId: string }>;
+  view: Handler<{ sessionId: string }>;
+  preview: Handler<{ sessionId: string; enabled: boolean }>;
+  widget?: () => string;
 }) {
   const server = new McpServer({
     name: 'accesslint_voiceover',
@@ -50,6 +62,7 @@ export function createSessionServer(handlers: {
   server.registerTool(
     'voiceover_session_open',
     {
+      ...(handlers.widget && { _meta: { ui: { resourceUri: viewUri } } }),
       description:
         'Open an HTTP or HTTPS URL in Safari. Hosted sessions require the exact approved URL.',
       inputSchema: z.strictObject({ url: z.string().min(1).max(8192) }),
@@ -82,6 +95,47 @@ export function createSessionServer(handlers: {
     },
     (args, { mcpReq: { signal } }) => handlers.close(args, signal),
   );
+  const appOnly = { ui: { visibility: ['app'] } };
+  server.registerTool(
+    'voiceover_session_view',
+    {
+      description: 'Refresh the session widget without moving VoiceOver or extending the session.',
+      inputSchema: z.strictObject({ sessionId }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      _meta: appOnly,
+    },
+    (args, { mcpReq: { signal } }) => handlers.view(args, signal),
+  );
+  server.registerTool(
+    'voiceover_session_preview',
+    {
+      description: 'Start or stop the live Safari preview in this session widget.',
+      inputSchema: z.strictObject({ sessionId, enabled: z.boolean() }),
+      annotations: { destructiveHint: false, openWorldHint: false },
+      _meta: appOnly,
+    },
+    (args, { mcpReq: { signal } }) => handlers.preview(args, signal),
+  );
+  const widget = handlers.widget;
+  if (widget) {
+    const mimeType = 'text/html;profile=mcp-app';
+    server.registerResource('VoiceOver session', viewUri, { mimeType }, () => ({
+      contents: [
+        {
+          uri: viewUri,
+          mimeType,
+          text: widget(),
+          _meta: {
+            'openai/ui': {
+              availableDisplayModes: ['inline', 'fullscreen', 'pip'],
+              preferredDisplayMode: 'inline',
+            },
+            ui: { prefersBorder: true },
+          },
+        },
+      ],
+    }));
+  }
 
   return server;
 }

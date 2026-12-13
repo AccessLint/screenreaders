@@ -180,7 +180,7 @@ set -euo pipefail
 umask 077
 app='/opt/homebrew/opt/voiceover-mcp/libexec/packages/voiceover/native/darwin-arm64/AccessLint VoiceOver Observer.app'
 directory=$(mktemp -d)
-trap 'rm -f "$directory/permissions" "$directory/scripting"; rmdir "$directory"' EXIT
+trap 'rm -f "$directory/permissions" "$directory/recording" "$directory/scripting"; rmdir "$directory"' EXIT
 
 check() {
   local step=$1 reply="$directory/$1" code
@@ -201,6 +201,7 @@ check() {
 }
 
 check permissions preflight
+check recording preflight-preview
 check scripting
 if ! /usr/bin/plutil -extract output raw -expect string -o - "$directory/scripting" 2>/dev/null |
   /usr/bin/plutil -extract voiceOverCursor raw -expect string -o /dev/null - >/dev/null 2>&1; then
@@ -212,7 +213,7 @@ GUEST
 }
 
 verify_template() {
-  local status deadline=$((SECONDS + 300)) requested=false opened=false
+  local status deadline=$((SECONDS + 300)) requested=false recording_requested=false opened=false
   while true; do
     status=$(observer_status "$template") || fail "Could not check the signed observer in $template. Check the guest and rerun voiceover-vm setup."
     case "$status" in
@@ -224,6 +225,15 @@ verify_template() {
           echo "If System Settings asks, use the VM password (default 'admin'). Never enter your Mac's password in the VM." >&2
           requested=true
           tart exec "$template" "$worker" authorize || echo 'Waiting for approval in System Settings → Privacy & Security…' >&2
+          continue
+        fi
+        ;;
+      recording)
+        if [[ "$recording_requested" = false ]]; then
+          echo "In $template, grant AccessLint VoiceOver Observer Screen Recording in System Settings → Privacy & Security → Screen & System Audio Recording." >&2
+          [[ -t 0 ]] || break
+          recording_requested=true
+          tart exec "$template" "$worker" authorize-preview || echo 'Waiting for Screen Recording approval in the guest…' >&2
           continue
         fi
         ;;
@@ -247,7 +257,7 @@ prepare_template() {
   [[ -z "${VOICEOVER_MCP_ARCHIVE:-}" ]] || fail 'The template uses the signed Homebrew worker. Use --local for a development archive.'
   if exists "$template"; then
     require_managed "$template"
-    if [[ "$1" = setup && -s "$config/ready" && "$(vm_field "$template" State)" = stopped ]]; then
+    if [[ "$1" = setup && -s "$config/ready" && -f "$config/preview-ready" && "$(vm_field "$template" State)" = stopped ]]; then
       echo 'The local VoiceOver template is ready.'
       return
     fi
@@ -258,7 +268,7 @@ prepare_template() {
     printf '%s\n' "$base" > "$config/base"
     remember_vm "$template"
   fi
-  rm -f "$config/ready"
+  rm -f "$config/ready" "$config/preview-ready"
   if [[ -t 0 ]]; then
     echo "In $template, the default username and password are both 'admin'." >&2
   fi
@@ -271,6 +281,8 @@ prepare_template() {
   elif ! tart exec "$template" /bin/sh -c 'test -x /opt/homebrew/bin/voiceover-mcp'; then
     install_guest "$template"
   fi
+  tart exec "$template" "$worker" --help | grep -q 'authorize-preview' ||
+    fail 'The template needs a worker with Screen Recording support. Run voiceover-vm update.'
   tart exec "$template" /usr/bin/sudo -n /usr/bin/safaridriver --enable
   start_voiceover
   verify_template
@@ -280,6 +292,7 @@ prepare_template() {
   [[ -s "$config/pending" ]] || fail 'The signed Homebrew worker is missing.'
   stop_guest "$template"
   [[ "$(vm_field "$template" State)" = stopped ]] || fail 'The template did not stop.'
+  touch "$config/preview-ready"
   mv -f "$config/pending" "$config/ready"
   echo 'The local VoiceOver template is ready. Run voiceover-vm doctor to check the working clone.'
   if exists "$local_vm"; then
@@ -369,6 +382,7 @@ local_command() {
           fail 'The worker could not start stdio. For a 0.1.0 worker, run voiceover-vm update and voiceover-vm reset.'
         fi
         tart exec "$local_vm" "$worker" authorize
+        tart exec "$local_vm" "$worker" authorize-preview
         return
       fi
       unlock_lifecycle
@@ -424,6 +438,7 @@ fi
 if [[ "$mode" = local ]]; then
   echo 'Local worker installed. Enable VoiceOver and AppleScript control in the guest, then authorize the observer.'
   echo "tart exec $vm $worker authorize"
+  echo "tart exec $vm $worker authorize-preview"
   exit 0
 fi
 args=(enroll)
@@ -441,7 +456,7 @@ if [[ -t 1 ]]; then
   fi
 fi
 tart exec "$vm" /opt/homebrew/bin/voiceover-mcp "${args[@]}"
-echo 'Start VoiceOver in the VM and allow AppleScript control in VoiceOver Utility. Grant AccessLint VoiceOver Observer Automation for VoiceOver and Accessibility (Device Control and Data Access on macOS 27.2).'
+echo 'Start VoiceOver in the VM and allow AppleScript control in VoiceOver Utility. Grant AccessLint VoiceOver Observer Automation for VoiceOver, Accessibility (Device Control and Data Access on macOS 27.2), and Screen Recording.'
 tart exec "$vm" "$brew_bin" services "$service_action" "$formula" --file=/opt/homebrew/etc/voiceover-mcp/homebrew.mxcl.voiceover-mcp.plist
 if ! tart exec "$vm" "$worker" wait; then
   echo "Check the worker with: tart exec $vm $worker doctor" >&2

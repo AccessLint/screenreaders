@@ -29,9 +29,13 @@ An action returns `outcome: "observed"` after the worker samples the cursor. Wit
 
 ## Manage a local VM
 
+The local launcher and the hosted connector expose the same MCP Apps resource at `ui://voiceover/session-v2.html`. The source is `deploy/session.html`. When changing the widget, copy that file into the AccessLint connector at `apps/mcp/voiceover-session.html`. Both servers ship the widget locally so the worker only supplies session data. Update the resource URI on both servers when changing the widget protocol.
+
+The guest owns the preview. The widget calls `voiceover_session_preview` with a session ID and an `enabled` flag. It calls `voiceover_session_view` for each refresh. Both tools are app-only and return the frame and transcript in `_meta`. The guest checks session ownership, the original Safari page, and the foreground window. It includes the marked Safari window and VoiceOver overlays within that window. No host capture helper is required.
+
 Run `voiceover-vm setup` in an interactive terminal for the first setup. It skips VoiceOver Quick Start when launching VoiceOver and waits up to five minutes for approvals in the guest. If you denied a prompt, check **System Settings → Privacy & Security → Automation** for the observer’s access to VoiceOver, then review the [remaining guest permissions](README.md#grant-permissions-in-the-vm). Retry setup to resume the same template.
 
-With noninteractive input, setup checks existing grants without requesting new ones. A missing permission or failed VoiceOver read leaves the template unavailable for cloning. The read stays in the guest and does not open Safari. Setup skips an already prepared, stopped template. Use `voiceover-vm update` to refresh the worker and repeat the checks.
+With noninteractive input, setup checks existing grants without requesting new ones. A missing permission or failed VoiceOver read leaves the template unavailable for cloning. The read stays in the guest and does not open Safari. Setup skips an already prepared, stopped template once Screen Recording has been approved. The permission prompt runs in the template guest. For an existing guest with the updated worker, run `/opt/homebrew/bin/voiceover-mcp authorize-preview` inside the guest and approve the observer in **Screen & System Audio Recording**. Use `voiceover-vm update` to refresh the worker and repeat the checks.
 
 | Host command | Effect |
 | --- | --- |
