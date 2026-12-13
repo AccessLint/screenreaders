@@ -27,6 +27,12 @@ jobs:
   observer:
     if: github.event_name == 'workflow_dispatch' && inputs.release
     uses: ./.github/workflows/sign-voiceover-observer.yml
+    secrets:
+      VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}
+      VOICEOVER_CERTIFICATE_PASSWORD: ${{ secrets.VOICEOVER_CERTIFICATE_PASSWORD }}
+      VOICEOVER_NOTARY_KEY_BASE64: ${{ secrets.VOICEOVER_NOTARY_KEY_BASE64 }}
+      VOICEOVER_NOTARY_KEY_ID: ${{ secrets.VOICEOVER_NOTARY_KEY_ID }}
+      VOICEOVER_NOTARY_ISSUER: ${{ secrets.VOICEOVER_NOTARY_ISSUER }}
 
   package:
     needs: observer
