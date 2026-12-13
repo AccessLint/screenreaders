@@ -8,31 +8,7 @@ permissions:
 
 jobs:
   observer:
-    runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
-        with:
-          node-version: '24'
-      - name: Sign and notarize the Apple Events observer
-        env:
-          VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}
-          VOICEOVER_CERTIFICATE_PASSWORD: ${{ secrets.VOICEOVER_CERTIFICATE_PASSWORD }}
-          VOICEOVER_NOTARY_KEY_BASE64: ${{ secrets.VOICEOVER_NOTARY_KEY_BASE64 }}
-          VOICEOVER_NOTARY_KEY_ID: ${{ secrets.VOICEOVER_NOTARY_KEY_ID }}
-          VOICEOVER_NOTARY_ISSUER: ${{ secrets.VOICEOVER_NOTARY_ISSUER }}
-        run: bash .github/scripts/release-voiceover-observer.sh
-      - name: Preserve the notarized app bundle for npm
-        run: |
-          tar -C packages/voiceover -cf "$RUNNER_TEMP/voiceover-observer.tar" "native/darwin-arm64/AccessLint VoiceOver Observer.app"
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          path: ${{ runner.temp }}/voiceover-observer.tar
-          archive: false
+    uses: ./.github/workflows/sign-voiceover-observer.yml
 
   publish:
     needs: observer

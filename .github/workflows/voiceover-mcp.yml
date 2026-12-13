@@ -11,6 +11,8 @@ on:
     branches: [main, 'codex/direct-voiceover-sdk', 'codex/voiceover-*']
     paths:
       - '.github/workflows/voiceover-mcp.yml'
+      - '.github/workflows/sign-voiceover-observer.yml'
+      - '.github/workflows/publish-voiceover.yml'
       - '.github/scripts/release-voiceover-observer.sh'
       - 'packages/voiceover/**'
       - 'packages/voiceover-mcp/**'
@@ -22,7 +24,16 @@ permissions:
   contents: read
 
 jobs:
+  observer:
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    uses: ./.github/workflows/sign-voiceover-observer.yml
+
   package:
+    needs: observer
+    if: >-
+      !cancelled() &&
+      ((inputs.release && needs.observer.result == 'success') ||
+       (!inputs.release && needs.observer.result == 'skipped'))
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -41,15 +52,15 @@ jobs:
       - name: Build the development observer
         if: github.event_name == 'pull_request' || !inputs.release
         run: node packages/voiceover/scripts/build-observer.mjs
-      - name: Sign and notarize the release observer
-        if: github.event_name == 'workflow_dispatch' && inputs.release
-        env:
-          VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}
-          VOICEOVER_CERTIFICATE_PASSWORD: ${{ secrets.VOICEOVER_CERTIFICATE_PASSWORD }}
-          VOICEOVER_NOTARY_KEY_BASE64: ${{ secrets.VOICEOVER_NOTARY_KEY_BASE64 }}
-          VOICEOVER_NOTARY_KEY_ID: ${{ secrets.VOICEOVER_NOTARY_KEY_ID }}
-          VOICEOVER_NOTARY_ISSUER: ${{ secrets.VOICEOVER_NOTARY_ISSUER }}
-        run: bash .github/scripts/release-voiceover-observer.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.release
+        with:
+          name: voiceover-observer.tar
+          path: ${{ runner.temp }}
+          skip-decompress: true
+      - name: Install the notarized observer
+        if: inputs.release
+        run: tar -xf "$RUNNER_TEMP/voiceover-observer.tar" -C packages/voiceover
       - name: Package the worker
         run: node packages/voiceover-mcp/scripts/package-release.mjs ${{ inputs.release && '--release' || '' }}
       - run: bun run --filter @accesslint/voiceover-mcp check

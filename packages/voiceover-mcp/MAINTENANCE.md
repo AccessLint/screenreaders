@@ -145,7 +145,9 @@ The build selects the only valid Developer ID Application identity. To choose am
 
 Run [VoiceOver MCP service](../../.github/workflows/voiceover-mcp.yml) manually with **release** enabled to produce the `voiceover-mcp-darwin-arm64-release` artifact and checksum. Pull requests use development builds. [Publish VoiceOver SDK](../../.github/workflows/publish-voiceover.yml) always requires a notarized observer before staging the npm package.
 
-Both release workflows use a temporary runner keychain and the following GitHub Actions secrets.
+Run either release workflow from `main`. Review the commit and approve the `voiceover-signing` job in GitHub Actions. Both releases use the same [signing workflow](../../.github/workflows/sign-voiceover-observer.yml). It creates a temporary keychain on a macOS runner and passes the notarized app bundle to packaging. Pull requests and development builds use an ad hoc signature and skip the signing job.
+
+Store the following secrets in the [voiceover-signing environment](https://github.com/AccessLint/screenreaders/settings/environments). Restrict the environment to the `main` branch and require release approval. Use a dedicated App Store Connect team API key for notarization.
 
 | Secret | Value |
 | --- | --- |
@@ -153,7 +155,7 @@ Both release workflows use a temporary runner keychain and the following GitHub 
 | `VOICEOVER_CERTIFICATE_PASSWORD` | Password for the export |
 | `VOICEOVER_NOTARY_KEY_BASE64` | Base64-encoded App Store Connect API private key (`.p8`) |
 | `VOICEOVER_NOTARY_KEY_ID` | API key ID |
-| `VOICEOVER_NOTARY_ISSUER` | Issuer UUID for a team API key. Leave unset for an individual key. |
+| `VOICEOVER_NOTARY_ISSUER` | Issuer UUID shown under Team Keys in App Store Connect. |
 
 ## Publish the Homebrew formulae
 
