@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { chmod, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,11 +10,7 @@ test('enrollment resumes on the same VM and keeps each VM credential private', a
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'first', 'enrollment.json');
   const { saved, link } = startEnrollment(path, 'https://rails.test');
-  assert.equal(link.origin, saved.railsUrl);
-  assert.equal(
-    link.searchParams.get('pairing_token'),
-    createHash('sha256').update(saved.secret).digest('base64url'),
-  );
+  assert.equal(link.href, 'https://rails.test/settings/voiceover_workers');
   assert.ok(!link.href.includes(saved.secret));
   assert.deepEqual(startEnrollment(path).saved, saved);
   assert.throws(() => startEnrollment(path, 'https://other.test'));
@@ -24,7 +19,7 @@ test('enrollment resumes on the same VM and keeps each VM credential private', a
     saved.secret,
   );
   const renewed = startEnrollment(path, saved.railsUrl, saved.secret);
-  assert.notEqual(renewed.link.href, link.href);
+  assert.notEqual(renewed.saved.secret, saved.secret);
   assert.equal(renewed.link.origin, saved.railsUrl);
   assert.deepEqual(startEnrollment(path).saved, renewed.saved);
   assert.equal((await stat(path)).mode & 0o777, 0o600);
