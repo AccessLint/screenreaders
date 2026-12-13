@@ -165,7 +165,7 @@ check_worker() {
 
 setup() {
   require_idle
-  echo "Installing the VoiceOver worker in $vm…"
+  echo "Installing the VoiceOver worker in ${vm}…"
   tart exec "$vm" "$brew_bin" install "$formula"
   tart exec "$vm" /usr/bin/sudo -n /usr/bin/safaridriver --enable
   start_voiceover
