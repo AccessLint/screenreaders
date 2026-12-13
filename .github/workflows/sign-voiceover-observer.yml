@@ -2,6 +2,17 @@ name: Sign VoiceOver observer
 
 on:
   workflow_call:
+    secrets:
+      VOICEOVER_CERTIFICATE_BASE64:
+        required: true
+      VOICEOVER_CERTIFICATE_PASSWORD:
+        required: true
+      VOICEOVER_NOTARY_KEY_BASE64:
+        required: true
+      VOICEOVER_NOTARY_KEY_ID:
+        required: true
+      VOICEOVER_NOTARY_ISSUER:
+        required: false
 
 permissions:
   contents: read
