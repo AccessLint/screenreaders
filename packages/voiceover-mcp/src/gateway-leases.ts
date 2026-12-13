@@ -1,8 +1,7 @@
-import { lstatSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   VoiceOverStartupError,
+  createVoiceOverReservation,
   type VoiceOverCleanup,
   type appleEventsCommandSchema,
   type VoiceOverSession,
@@ -31,6 +30,18 @@ const idleMs = 45_000;
 const lifetimeMs = 5 * 60_000;
 const receiptLimit = 256;
 
+function cleanupRequired() {
+  return {
+    outcome: 'cleanup-required',
+    reason:
+      'Desktop cleanup could not be verified. Inspect the worker’s VoiceOver diagnostics before retrying.',
+  };
+}
+
+function hasCode(error: unknown, code: string) {
+  return error instanceof Error && 'code' in error && error.code === code;
+}
+
 function unavailable() {
   return { outcome: 'missing' };
 }
@@ -56,13 +67,7 @@ export function createGatewayLeases(
   targetPolicy: URL | 'per-session',
   openSession: OpenSession,
 ) {
-  mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
-  const state = lstatSync(stateDirectory);
-  if (!state.isDirectory() || state.uid !== process.getuid?.() || state.mode & 0o077) {
-    throw new Error('The gateway state directory must be private and owned by its service user.');
-  }
-
-  const marker = join(stateDirectory, 'desktop.lease');
+  const desktop = createVoiceOverReservation(stateDirectory);
   const completed = new Map<string, { principal: string; receipt: Output }>();
   let active: Lease | undefined;
   let stopping = false;
@@ -82,7 +87,7 @@ export function createGatewayLeases(
 
     if (reusable) {
       try {
-        unlinkSync(marker);
+        desktop.release();
       } catch {
         console.error('Could not release the hosted VoiceOver desktop lease.');
       }
@@ -144,15 +149,7 @@ export function createGatewayLeases(
       return;
     }
 
-    try {
-      writeFileSync(marker, `${id}\n`, { flag: 'wx', mode: 0o600, flush: true });
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
-        return;
-      }
-
-      throw error;
-    }
+    desktop.acquire(id);
 
     const now = Date.now();
     const startup = new AbortController();
@@ -186,16 +183,10 @@ export function createGatewayLeases(
       if (!reservation || active || (!completed.has(reservation) && !canReleaseIdle)) {
         return {};
       }
-      try {
-        lstatSync(marker);
-      } catch (error) {
-        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-          return { reservation, idle: true, completed: completed.has(reservation) };
-        }
-        throw error;
-      }
 
-      return {};
+      return desktop.idle()
+        ? { reservation, idle: true, completed: completed.has(reservation) }
+        : {};
     },
 
     async open(
@@ -221,7 +212,19 @@ export function createGatewayLeases(
       if ((openUntil !== undefined && Date.now() >= openUntil * 1000) || completed.has(id)) {
         return { outcome: 'blocked', reason: 'The reservation has expired or already finished.' };
       }
-      const lease = allocate(principal, id, signal, target);
+      let lease: Lease | undefined;
+      try {
+        lease = allocate(principal, id, signal, target);
+      } catch (error) {
+        if (!hasCode(error, 'VOICEOVER_DESKTOP_BUSY')) {
+          console.error(
+            'Could not reserve the VoiceOver desktop.',
+            error instanceof Error ? error.message : 'Unknown error',
+          );
+
+          return cleanupRequired();
+        }
+      }
       if (!lease) {
         return { outcome: 'busy', reason: 'The VoiceOver desktop is unavailable.' };
       }
@@ -230,12 +233,15 @@ export function createGatewayLeases(
       try {
         session = await lease.opening;
       } catch (error) {
-        const busy =
-          error instanceof Error && 'code' in error && error.code === 'VOICEOVER_DESKTOP_BUSY';
+        const busy = hasCode(error, 'VOICEOVER_DESKTOP_BUSY');
         const cleanup = cleanupReceipt(
           error instanceof VoiceOverStartupError ? error.cleanup : undefined,
         );
-        finish(lease, unavailable(), busy || cleanup.status === 'verified');
+        const requiresCleanup = hasCode(error, 'VOICEOVER_CLEANUP_REQUIRED');
+        finish(lease, unavailable(), busy || requiresCleanup || cleanup.status === 'verified');
+        if (requiresCleanup) {
+          return cleanupRequired();
+        }
 
         return {
           outcome: busy ? 'busy' : 'blocked',

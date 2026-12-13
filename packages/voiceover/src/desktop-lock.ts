@@ -23,6 +23,7 @@ const desktopRecordSchema = z.object({
   version: z.literal(1),
   runId: z.string().regex(/^run-[A-Za-z0-9]+$/),
   ownerPid: pidSchema,
+  bootId: z.uuid().optional(),
   xcodebuild: z.union([z.literal('starting'), pidSchema]).nullable(),
   runnerPid: pidSchema.optional(),
   browser: z.enum(['untouched', 'safari-pending', 'closed']),
@@ -68,6 +69,52 @@ export function processExists(pid: number): boolean {
   }
 }
 
+function bootId() {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+  const result = spawnSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], {
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+
+  return result.status === 0 ? z.uuid().safeParse(result.stdout.trim()).data : undefined;
+}
+
+function previousBoot(owner: { bootId?: string }, ...paths: string[]) {
+  if (owner.bootId) {
+    const current = bootId();
+
+    return current !== undefined && current.toLowerCase() !== owner.bootId.toLowerCase();
+  }
+
+  const boot = Date.now() - (os.uptime() + 1) * 1000;
+
+  return paths.every((file) => {
+    const stat = fs.lstatSync(file);
+
+    return stat.birthtimeMs > 0 && Math.max(stat.birthtimeMs, stat.ctimeMs, stat.mtimeMs) < boot;
+  });
+}
+
+function safariStopped() {
+  const result = spawnSync('/bin/ps', ['-axww', '-o', 'comm='], {
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  if (result.status !== 0 || !result.stdout.trim()) {
+    return false;
+  }
+
+  return !result.stdout
+    .split('\n')
+    .some((command) =>
+      /^(Safari|safaridriver|com\.apple\.WebDriver\.HTTPService)$/.test(
+        path.basename(command.trim()),
+      ),
+    );
+}
+
 function busy(directory: string): Error {
   return Object.assign(
     new Error(
@@ -108,11 +155,120 @@ function lockGuard(cache: string): () => void {
   }
 }
 
+const reservationSchema = z.strictObject({
+  id: z.string().min(1),
+  ownerPid: pidSchema,
+  bootId: z.uuid().optional(),
+});
+
+export function createVoiceOverReservation(stateDirectory: string) {
+  fs.mkdirSync(stateDirectory, { recursive: true, mode: 0o700 });
+  const state = fs.lstatSync(stateDirectory);
+  if (!state.isDirectory() || state.uid !== process.getuid?.() || state.mode & 0o077) {
+    throw new Error(
+      'The desktop reservation directory must be private and owned by its service user.',
+    );
+  }
+
+  const marker = path.join(stateDirectory, 'desktop.lease');
+  const cache = cacheDirectory();
+  const owner = { ownerPid: process.pid, bootId: bootId() };
+  let held: string | undefined;
+
+  function readMarker() {
+    const entry = fs.lstatSync(marker, { throwIfNoEntry: false });
+    if (!entry) {
+      return;
+    }
+
+    if (!entry.isFile() || entry.uid !== process.getuid?.() || entry.size > 1024) {
+      throw new Error('Invalid VoiceOver desktop reservation.');
+    }
+
+    return fs.readFileSync(marker, 'utf8').trim();
+  }
+
+  function recover() {
+    if (!fs.lstatSync(marker, { throwIfNoEntry: false })) {
+      return;
+    }
+
+    const release = lockGuard(cache);
+    try {
+      const contents = readMarker();
+      if (contents === undefined) {
+        return;
+      }
+
+      if (contents === held) {
+        throw new Error('The previous desktop reservation did not report verified cleanup.');
+      }
+
+      if (z.uuid().safeParse(contents).success) {
+        if (!previousBoot({}, marker)) {
+          throw new Error('The previous worker did not record its PID.');
+        }
+      } else {
+        const prior = reservationSchema.parse(JSON.parse(contents));
+        if (!previousBoot(prior, marker) && processExists(prior.ownerPid)) {
+          throw busy(marker);
+        }
+      }
+
+      if (!recoverIfNeeded(cache) && !safariStopped()) {
+        throw new Error('Cannot verify Safari cleanup without a desktop journal.');
+      }
+
+      if (readMarker() === contents) {
+        fs.unlinkSync(marker);
+      }
+    } finally {
+      release();
+    }
+  }
+
+  return {
+    acquire(id: string) {
+      recover();
+      const contents = JSON.stringify({ id, ...owner });
+      try {
+        fs.writeFileSync(marker, contents, { flag: 'wx', mode: 0o600, flush: true });
+      } catch (error) {
+        if (hasErrorCode(error, 'EEXIST')) {
+          throw busy(marker);
+        }
+        throw error;
+      }
+      held = contents;
+    },
+    release() {
+      if (!held || readMarker() !== held) {
+        throw new Error('The VoiceOver desktop reservation changed.');
+      }
+      fs.unlinkSync(marker);
+      held = undefined;
+    },
+    idle() {
+      try {
+        recover();
+
+        return (
+          !fs.lstatSync(marker, { throwIfNoEntry: false }) &&
+          !fs.lstatSync(path.join(cache, desktopLockName), { throwIfNoEntry: false })
+        );
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
 export function acquireDesktopLock(cache = cacheDirectory()): DesktopLease {
   const release = lockGuard(cache);
   const directory = path.join(cache, desktopLockName);
 
   try {
+    recoverIfNeeded(cache);
     fs.mkdirSync(directory, { mode: 0o700 });
 
     return { directory, release };
@@ -144,7 +300,11 @@ export function writeDesktopRecord(directory: string, record: DesktopRecord) {
 
 function readDesktopRecord(directory: string): DesktopRecord | undefined {
   try {
-    const json = fs.readFileSync(path.join(directory, desktopRecordName), 'utf8');
+    const file = path.join(directory, desktopRecordName);
+    if (!fs.lstatSync(file).isFile()) {
+      return;
+    }
+    const json = fs.readFileSync(file, 'utf8');
     const value: unknown = JSON.parse(json);
     const record = desktopRecordSchema.safeParse(value);
 
@@ -156,19 +316,20 @@ function readDesktopRecord(directory: string): DesktopRecord | undefined {
   }
 }
 
-function cleanupIssue(record: DesktopRecord): string | undefined {
+function cleanupIssue(record: DesktopRecord, rebooted: boolean): string | undefined {
   if (record.xcodebuild === 'starting') {
     return 'XCTest startup was interrupted before its PID was recorded.';
   }
 
   if (
-    (record.xcodebuild !== null && processExists(record.xcodebuild)) ||
-    (record.runnerPid !== undefined && processExists(record.runnerPid))
+    !rebooted &&
+    ((record.xcodebuild !== null && processExists(record.xcodebuild)) ||
+      (record.runnerPid !== undefined && processExists(record.runnerPid)))
   ) {
     return 'The previous XCTest processes have not been verified as exited.';
   }
 
-  if (record.browser === 'safari-pending') {
+  if (record.browser === 'safari-pending' && (!rebooted || !safariStopped())) {
     return 'The previous Safari WebDriver session did not report verified teardown.';
   }
 
@@ -178,6 +339,10 @@ function cleanupIssue(record: DesktopRecord): string | undefined {
 
   if (record.voiceover.state === 'pending') {
     return 'The previous VoiceOver startup did not report an outcome.';
+  }
+
+  if (record.voiceover.state === 'settled' && rebooted) {
+    return 'The previous VoiceOver graphical session ended before restoration was verified.';
   }
 
   if (record.voiceover.state === 'settled' && record.voiceover.session === undefined) {
@@ -213,11 +378,12 @@ export function inspectDesktopLock(cache: string): VoiceOverLockStatus {
     ownerPid: record.ownerPid,
     diagnostics: path.join(cache, record.runId),
   };
-  if (processExists(record.ownerPid)) {
+  const rebooted = previousBoot(record, directory, path.join(directory, desktopRecordName));
+  if (!rebooted && processExists(record.ownerPid)) {
     return { ...info, state: 'active' };
   }
 
-  const detail = cleanupIssue(record);
+  const detail = cleanupIssue(record, rebooted);
   if (detail) {
     return { ...info, state: 'cleanup-unverified', detail };
   }
@@ -257,37 +423,45 @@ export function recoverVoiceOverLock(runId: string) {
   return recoverDesktopLock(cacheDirectory(), runId);
 }
 
-export function recoverDesktopLock(
-  cache: string,
-  runId: string,
-  snapshot = readDesktopSnapshot,
-): { state: 'recovered'; runId: string; archive: string } {
-  const directory = path.join(cache, desktopLockName);
+export function recoverDesktopLock(cache: string, runId: string, snapshot = readDesktopSnapshot) {
   const release = lockGuard(cache);
-
   try {
-    const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
-    if (!entry) {
+    const recovered = recoverIfNeeded(cache, runId, snapshot);
+    if (!recovered) {
       throw new Error('There is no VoiceOver desktop lock to recover.');
     }
+
+    return recovered;
+  } finally {
+    release();
+  }
+}
+
+function recoverIfNeeded(cache: string, runId?: string, snapshot = readDesktopSnapshot) {
+  const directory = path.join(cache, desktopLockName);
+  const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (!entry) {
+    return;
+  }
+
+  try {
     const record = entry.isDirectory() ? readDesktopRecord(directory) : undefined;
     if (!record) {
-      throw new Error(
-        'Desktop cleanup is unverified because the lock has no complete cleanup record.',
-      );
+      throw new Error('The lock has no complete cleanup record.');
     }
 
-    if (record.runId !== runId) {
+    if (runId !== undefined && record.runId !== runId) {
       throw new Error(
         `The VoiceOver desktop lock belongs to ${record.runId}. Inspect it with voiceover-diagnostics status.`,
       );
     }
 
-    if (processExists(record.ownerPid)) {
+    const rebooted = previousBoot(record, directory, path.join(directory, desktopRecordName));
+    if (!rebooted && processExists(record.ownerPid)) {
       throw busy(directory);
     }
 
-    const issue = cleanupIssue(record);
+    const issue = cleanupIssue(record, rebooted);
     if (issue) {
       throw new Error(issue);
     }
@@ -307,11 +481,22 @@ export function recoverDesktopLock(
     }
 
     const archive = path.join(cache, `recovered-desktop-lock-${record.runId}`);
+    if (fs.lstatSync(archive, { throwIfNoEntry: false })) {
+      throw new Error('The archive for this desktop run already exists.');
+    }
     fs.renameSync(directory, archive);
 
-    return { state: 'recovered', runId, archive };
-  } finally {
-    release();
+    return { state: 'recovered' as const, runId: record.runId, archive };
+  } catch (cause) {
+    if (hasErrorCode(cause, 'VOICEOVER_DESKTOP_BUSY')) {
+      throw cause;
+    }
+    throw Object.assign(
+      new Error(`Desktop cleanup is unverified. ${errorMessage(cause)}`, { cause }),
+      {
+        code: 'VOICEOVER_CLEANUP_REQUIRED',
+      },
+    );
   }
 }
 
@@ -326,6 +511,7 @@ export function createDesktopJournal(lease: DesktopLease) {
       version: 1,
       runId: path.basename(directory),
       ownerPid: process.pid,
+      bootId: bootId(),
       xcodebuild: null,
       browser: 'untouched',
       voiceover: { state: 'untouched' },
