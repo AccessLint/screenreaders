@@ -14,7 +14,7 @@ If cleanup is unverified, the worker keeps the desktop locked.
 
 ### Interpret VoiceOver output
 
-The [native observer](../voiceover/native/ObserveVoiceOver.swift) sends separate Apple Events to VoiceOver for each property. The [runner](../voiceover/src/apple-events-runner.ts) matches the phrase to the verified cursor item while preserving VoiceOver's word order.
+The [native observer](../voiceover/native/ObserveVoiceOver.swift) sends separate Apple Events to VoiceOver for each property. The [runner](../voiceover/src/apple-events-runner.ts) matches the phrase to the cursor text while preserving VoiceOver's word order.
 
 | Response field | VoiceOver scripting property | Example |
 | --- | --- | --- |
@@ -146,7 +146,7 @@ For staging, pass the Rails HTTPS origin as the second argument to `voiceover-vm
 
 ```sh
 brew install openai/tools/tart
-VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.2.1-darwin-arm64.tgz" \
+VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.2.2-darwin-arm64.tgz" \
   packages/voiceover-mcp/deploy/provision-tart.sh my-voiceover-mac https://accesslint-app-staging.herokuapp.com
 ```
 

@@ -1,13 +1,11 @@
 import AppKit
 @preconcurrency import ApplicationServices
-import CoreServices
 import Foundation
 
 struct ForegroundWindow: Encodable {
     let bundleId: String
     let processId: pid_t
     let windowTitle: String
-    let frame: CGRect
 }
 
 struct ForegroundWindowError: LocalizedError {
@@ -71,8 +69,7 @@ enum VoiceOverDesktop {
         guard
             AXUIElementCopyAttributeValue(process, kAXFocusedWindowAttribute as CFString, &focused)
                 == .success, let focused, CFGetTypeID(focused) == AXUIElementGetTypeID(),
-            let title = windowTitle(unsafeDowncast(focused, to: AXUIElement.self)), !title.isEmpty,
-            let frame = windowFrame(unsafeDowncast(focused, to: AXUIElement.self))
+            let title = windowTitle(unsafeDowncast(focused, to: AXUIElement.self)), !title.isEmpty
         else { throw ForegroundWindowError() }
 
         var windows: CFTypeRef?
@@ -84,46 +81,13 @@ enum VoiceOverDesktop {
         else { throw ForegroundWindowError() }
 
         return ForegroundWindow(
-            bundleId: "com.apple.Safari", processId: app.processIdentifier, windowTitle: title,
-            frame: frame)
+            bundleId: "com.apple.Safari", processId: app.processIdentifier, windowTitle: title)
     }
 
-    static func verifyWindow(_ processId: pid_t, _ title: String) throws -> ForegroundWindow {
+    static func verifyWindow(_ processId: pid_t, _ title: String) throws {
         let window = try foregroundWindow()
         guard window.processId == processId, window.windowTitle == title
         else { throw ForegroundWindowError() }
-        return window
-    }
-
-    static func verifyCursor(_ events: VoiceOverAppleEvents, in window: ForegroundWindow) throws {
-        guard let cursor = VoiceOverAppleEvents.property(VoiceOverAppleEvents.voiceOverCursor),
-            let property = VoiceOverAppleEvents.property(OSType(pBounds), of: cursor),
-            let value = try? events.read(property, timeout: 0.5),
-            let bounds = VoiceOverAppleEvents.decodeBounds(value), window.frame.contains(bounds)
-        else {
-            throw ObservationError(
-                message:
-                    "The VoiceOver cursor is outside the verified Safari window or its location is unavailable."
-            )
-        }
-    }
-
-    private static func windowFrame(_ window: AXUIElement) -> CGRect? {
-        var position: CFTypeRef?
-        var size: CFTypeRef?
-        guard
-            AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position)
-                == .success, let position, CFGetTypeID(position) == AXValueGetTypeID(),
-            AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size)
-                == .success, let size, CFGetTypeID(size) == AXValueGetTypeID()
-        else { return nil }
-        var point = CGPoint.zero
-        var extent = CGSize.zero
-        guard AXValueGetValue(unsafeDowncast(position, to: AXValue.self), .cgPoint, &point),
-            AXValueGetValue(unsafeDowncast(size, to: AXValue.self), .cgSize, &extent),
-            extent.width > 0, extent.height > 0
-        else { return nil }
-        return CGRect(origin: point, size: extent)
     }
 
     private static func windowTitle(_ window: AXUIElement) -> String? {

@@ -49,11 +49,9 @@ private enum ObserveVoiceOver {
                 guard arguments.count == 3, let processId = pid_t(arguments[1])
                 else { throw ObservationError(message: "Provide the Safari PID and window title.") }
                 let events = try voiceOverEvents()
-                let window = try VoiceOverDesktop.verifyWindow(processId, arguments[2])
-                try VoiceOverDesktop.verifyCursor(events, in: window)
+                try VoiceOverDesktop.verifyWindow(processId, arguments[2])
                 let sample = try observe(events)
-                let after = try VoiceOverDesktop.verifyWindow(processId, arguments[2])
-                try VoiceOverDesktop.verifyCursor(events, in: after)
+                try VoiceOverDesktop.verifyWindow(processId, arguments[2])
                 output = try JSONEncoder().encode(sample)
             case "move":
                 guard arguments.count == 4, let direction = VoiceOverMove(rawValue: arguments[1]),
@@ -61,9 +59,8 @@ private enum ObserveVoiceOver {
                 else {
                     throw ObservationError(message: "Provide a move, Safari PID, and window title.")
                 }
-                let events = try voiceOverEvents()
-                let window = try VoiceOverDesktop.verifyWindow(processId, arguments[3])
-                try VoiceOverDesktop.verifyCursor(events, in: window)
+                _ = try voiceOverEvents()
+                try VoiceOverDesktop.verifyWindow(processId, arguments[3])
                 if reply {
                     var info = stat()
                     guard fstat(STDOUT_FILENO, &info) == 0, info.st_nlink > 0 else {

@@ -21,9 +21,9 @@ For read and move commands in a dedicated Safari test window, pass `{ backend: '
 Completed Apple Events reads and moves expose both `cursorText` and `lastPhrase` through `session.run()`. VoiceOver can report `Reviews link` under the cursor while speaking `link Reviews`. The SDK preserves each order.
 
 - A read returns `cursorText` as `speech` with source `cursor-text`. A matching `lastPhrase` may predate the read.
-- A move returns `lastPhrase` as `speech` with source `move-announcement`. If no fresh phrase matches a cursor change, both are `null`. The receipt still includes the final verified `cursorText` when available.
+- A move returns `lastPhrase` as `speech` with source `move-announcement`. If no fresh phrase matches a cursor change, both are `null`. The receipt still includes the final `cursorText` when available.
 
-This backend supports Safari URL targets and keeps the test window on its starting URL. For agent-driven tests in a local VM, see [VoiceOver Lab](../voiceover-mcp/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../voiceover-mcp/README.md#use-the-hosted-mcp).
+This backend checks that the Safari automation window remains in front and on its starting URL. It does not check the VoiceOver cursor’s position against the window bounds. Use a dedicated test desktop. For agent-driven tests in a local VM, see [VoiceOver Lab](../voiceover-mcp/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../voiceover-mcp/README.md#use-the-hosted-mcp).
 
 Run your script in the logged-in desktop session on the Mac you want to test. The SDK builds the XCTest runner and Swift observation helper on first use and caches them under `~/Library/Caches/com.accesslint.voiceover/xcode`. Allow extra time for the first run. Playwright and Vitest use the same local SDK.
 
