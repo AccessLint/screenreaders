@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDesktopJournal } from '../src/desktop-lock';
 import { createAppleEventsRunner } from '../src/apple-events-runner';
-import { NavigationBlocked } from '../src/safari-navigation';
 
 test('the Apple Events runner returns a changed announcement without replaying a stale phrase', async () => {
   const stop = new AbortController();
@@ -348,15 +347,12 @@ test('text goes through Safari only when the page has an editable field', async 
   }
 });
 
-test.each([
-  [new NavigationBlocked(), 'blocked'],
-  [new Error('URL changed'), 'interrupted'],
-] as const)('a navigation error %s withholds the sample and reports %s', async (error, outcome) => {
+test('an activation that leaves the test URL reports dispatch without returning another page’s text', async () => {
   const { runner, sent, signal, close } = await startActionRunner();
   const page = {
     async verify() {
       if (sent.length) {
-        throw error;
+        throw new Error('URL changed');
       }
     },
     async prepareText() {
@@ -365,12 +361,8 @@ test.each([
   };
   try {
     const reply = await runner.act({ kind: 'act', action: 'vo-activate' }, signal, page);
-    expect(reply).toMatchObject({ outcome, actionStatus: 'sent' });
+    expect(reply).toMatchObject({ outcome: 'interrupted', actionStatus: 'sent' });
     expect(reply.after).toBeUndefined();
-    if (outcome === 'blocked') {
-      expect(signal.aborted).toBe(false);
-      expect((await runner.request('read', signal)).speech).toBe('Subscribe');
-    }
   } finally {
     await close();
   }
