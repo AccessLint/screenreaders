@@ -1,0 +1,40 @@
+name: Sign VoiceOver observer
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  observer:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    environment: voiceover-signing
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Sign and notarize the Apple Events observer
+        env:
+          VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}
+          VOICEOVER_CERTIFICATE_PASSWORD: ${{ secrets.VOICEOVER_CERTIFICATE_PASSWORD }}
+          VOICEOVER_NOTARY_KEY_BASE64: ${{ secrets.VOICEOVER_NOTARY_KEY_BASE64 }}
+          VOICEOVER_NOTARY_KEY_ID: ${{ secrets.VOICEOVER_NOTARY_KEY_ID }}
+          VOICEOVER_NOTARY_ISSUER: ${{ secrets.VOICEOVER_NOTARY_ISSUER }}
+        run: bash .github/scripts/release-voiceover-observer.sh
+      - name: Preserve the notarized app bundle
+        run: |
+          tar -C packages/voiceover -cf "$RUNNER_TEMP/voiceover-observer.tar" "native/darwin-arm64/AccessLint VoiceOver Observer.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/voiceover-observer.tar
+          archive: false
+          overwrite: true
+          if-no-files-found: error
