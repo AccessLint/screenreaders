@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+
+directory=$(dirname "$0")
+if [[ $# = 1 && $1 = mcp ]]; then
+  export PATH="$PATH:/opt/homebrew/bin"
+  bundle="$directory/tart-mcp.cjs"
+  if [[ ! -f "$bundle" ]]; then bundle="$directory/../lib/tart-mcp.cjs"; fi
+  exec node "$bundle" "$directory/provision-tart.sh"
+fi
+
+exec /bin/bash "$directory/provision-tart.sh" "$@"
