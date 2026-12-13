@@ -1,19 +1,7 @@
 name: VoiceOver tests
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - .github/actions/cache-xctest-runner/action.yml
-      - .github/scripts/cache-xctest-runner.mjs
-      - .github/workflows/voiceover-tests.yml
-      - package.json
-      - bun.lock
-      - bunfig.toml
-      - tsconfig.voiceover.json
-      - 'packages/voiceover*/**'
-      - 'tests/voiceover-packages/**'
-      - 'tests/voiceover-regressions/**'
+  workflow_call:
   push:
     branches: [main]
     paths:

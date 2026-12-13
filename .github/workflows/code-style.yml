@@ -1,24 +1,7 @@
 name: Code style
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/code-style.yml'
-      - 'package.json'
-      - 'bun.lock'
-      - 'bunfig.toml'
-      - 'biome.json'
-      - 'biome-padding.jsonc'
-      - '.biome/padding-line-between-statements.grit'
-      - '.editorconfig'
-      - '.gitignore'
-      - '.swift-format'
-      - '**/*.ts'
-      - '**/*.tsx'
-      - '**/*.mts'
-      - '**/*.cts'
-      - '**/*.swift'
+  workflow_call:
   push:
     branches: [main]
     paths:

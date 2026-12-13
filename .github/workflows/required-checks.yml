@@ -1,0 +1,78 @@
+name: Required checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      sdk: ${{ steps.paths.outputs.sdk }}
+      mcp: ${{ steps.paths.outputs.mcp }}
+      style: ${{ steps.paths.outputs.style }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed() {
+            local suite=$1
+            shift
+            if git diff --quiet --no-renames "$BASE...$HEAD" -- \
+              .github/workflows/required-checks.yml package.json bun.lock bunfig.toml "$@"; then
+              echo "$suite=false" >> "$GITHUB_OUTPUT"
+            else
+              [[ $? == 1 ]] || exit 1
+              echo "$suite=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          changed sdk .github/actions/cache-xctest-runner/action.yml .github/scripts/cache-xctest-runner.mjs \
+            .github/workflows/voiceover-tests.yml tsconfig.voiceover.json 'packages/voiceover*/*' \
+            tests/voiceover-packages tests/voiceover-regressions
+          changed mcp .github/workflows/voiceover-mcp.yml .github/workflows/sign-voiceover-observer.yml \
+            .github/workflows/publish-voiceover.yml .github/scripts/release-voiceover-observer.sh \
+            packages/voiceover packages/voiceover-mcp
+          changed style .github/workflows/code-style.yml biome.json biome-padding.jsonc \
+            .biome/padding-line-between-statements.grit .editorconfig .gitignore .swift-format \
+            '*.ts' '*.tsx' '*.mts' '*.cts' '*.swift'
+
+  sdk:
+    needs: changes
+    if: needs.changes.outputs.sdk == 'true'
+    uses: ./.github/workflows/voiceover-tests.yml
+
+  mcp:
+    needs: changes
+    if: needs.changes.outputs.mcp == 'true'
+    uses: ./.github/workflows/voiceover-mcp.yml
+
+  style:
+    needs: changes
+    if: needs.changes.outputs.style == 'true'
+    uses: ./.github/workflows/code-style.yml
+
+  required:
+    name: VoiceOver CI
+    if: always()
+    needs: [changes, sdk, mcp, style]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            def passed($suite):
+              (.changes.outputs[$suite] == "true" and .[$suite].result == "success") or
+              (.changes.outputs[$suite] == "false" and .[$suite].result == "skipped");
+            .changes.result == "success" and passed("sdk") and passed("mcp") and passed("style")
+          ' <<< "$RESULTS"

@@ -1,0 +1,52 @@
+name: Dependabot auto-merge
+
+on:
+  workflow_run:
+    workflows:
+      - Required checks
+    branches: ['dependabot/**']
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+  actions: read
+
+concurrency:
+  group: dependabot-merge-${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Merge the tested Dependabot commit
+        run: |
+          set -euo pipefail
+          pr=$(gh pr list --base main --head "$BRANCH" --state open \
+            --json number,author,isCrossRepository,isDraft,headRefOid,reviewDecision,statusCheckRollup |
+            jq -r --arg sha "$HEAD_SHA" '
+              def passed($workflow; $job):
+                any(.statusCheckRollup[]; .workflowName == $workflow and .name == $job and .conclusion == "SUCCESS");
+              .[] | select(
+                .author.login == "app/dependabot" and .isCrossRepository == false and
+                .isDraft == false and .headRefOid == $sha and .reviewDecision != "CHANGES_REQUESTED"
+              ) | select(
+                passed("Required checks"; "VoiceOver CI")
+              ) | .number
+            ')
+          if [[ -z "$pr" ]]; then exit 0; fi
+          gh api --paginate --slurp "repos/$GH_REPO/pulls/$pr/commits" |
+            jq -e --arg sha "$HEAD_SHA" 'add | last.sha == $sha and
+              all(.[]; .author.login == "dependabot[bot]" and .commit.verification.verified)'
+          gh pr merge "$pr" --auto --squash --match-head-commit "$HEAD_SHA"
