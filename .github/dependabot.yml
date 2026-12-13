@@ -16,6 +16,8 @@ updates:
       - /tests/voiceover-regressions
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "@accesslint/voiceover-playwright"
     groups:
       npm:
         patterns: ["*"]
