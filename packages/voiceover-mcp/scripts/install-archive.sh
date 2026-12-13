@@ -1,10 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 
+[[ $# = 2 && -f "$2" && "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || {
+  echo 'Usage: install-archive.sh VM_NAME ARCHIVE' >&2
+  exit 2
+}
 vm=$1
-digest=$(/usr/bin/shasum -a 256 "$VOICEOVER_MCP_ARCHIVE" | /usr/bin/cut -d ' ' -f 1)
+archive=$2
+digest=$(/usr/bin/shasum -a 256 "$archive" | /usr/bin/cut -d ' ' -f 1)
 upload=$(tart exec "$vm" /usr/bin/mktemp /tmp/accesslint-release.XXXXXXXX)
-tart exec -i "$vm" /usr/bin/tee "$upload" < "$VOICEOVER_MCP_ARCHIVE" >/dev/null
+tart exec -i "$vm" /usr/bin/tee "$upload" < "$archive" >/dev/null
 tart exec -i "$vm" /bin/bash -s -- "$upload" "$digest" <<'GUEST'
 set -euo pipefail
 upload=$1

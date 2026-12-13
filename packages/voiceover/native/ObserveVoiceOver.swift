@@ -33,17 +33,16 @@ private enum ObserveVoiceOver {
             switch arguments.first {
             case nil:
                 output = try JSONEncoder().encode(observe(voiceOverEvents()))
+            case "verify":
+                _ = try observe(voiceOverEvents())
             case "preflight", "authorize":
                 let prompt = arguments.first == "authorize"
                 let pid = try voiceOverPID()
                 let permission = await Task.detached {
                     VoiceOverAppleEvents(processIdentifier: pid).permission(askUserIfNeeded: prompt)
                 }.value
-                if prompt {
-                    try VoiceOverDesktop.requireAccessibility(prompt: true)
-                }
                 try requirePermission(permission)
-                try VoiceOverDesktop.requireAccessibility()
+                try VoiceOverDesktop.requireAccessibility(prompt: prompt)
             case "preflight-preview", "authorize-preview":
                 let prompt = arguments.first == "authorize-preview"
                 guard CGPreflightScreenCaptureAccess() || (prompt && CGRequestScreenCaptureAccess())

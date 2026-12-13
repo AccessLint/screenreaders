@@ -131,17 +131,22 @@ async function runObserver(app: string, args: string[], signal?: AbortSignal, ti
   }
 }
 
-export async function authorizePreview() {
-  await runObserver(observerApp(), ['authorize-preview'], undefined, 120_000);
+type ObserverOptions = { prompt?: boolean; signal?: AbortSignal };
+
+export async function verifyVoiceOverCursor({ signal }: { signal?: AbortSignal } = {}) {
+  await runObserver(observerApp(), ['verify'], signal);
 }
 
-export async function checkAppleEvents({
-  prompt = false,
-  signal,
-}: {
-  prompt?: boolean;
-  signal?: AbortSignal;
-} = {}) {
+export async function authorizePreview({ prompt = true, signal }: ObserverOptions = {}) {
+  await runObserver(
+    observerApp(),
+    [prompt ? 'authorize-preview' : 'preflight-preview'],
+    signal,
+    prompt ? 120_000 : 5000,
+  );
+}
+
+export async function checkAppleEvents({ prompt = false, signal }: ObserverOptions = {}) {
   const observer = observerApp();
   await runObserver(
     observer,
