@@ -9,7 +9,12 @@ function fixture(start = 'https://www.example.co.uk/') {
   const document = { title: 'Home' };
   const marked: string[] = [];
   const site = createSiteNavigation(current, 'marker', async (method, path, _, body) => {
-    if (path === '/url' && method === 'GET') {
+    if (path === '/url') {
+      if (method === 'POST') {
+        current = new URL((body as { url: string }).url);
+        window = new EventTarget();
+      }
+
       return current.href;
     }
 
@@ -36,8 +41,10 @@ function fixture(start = 'https://www.example.co.uk/') {
     site,
     document,
     marked,
-    navigate(url: string) {
-      previous = current;
+    navigate(url: string, replace = false) {
+      if (!replace) {
+        previous = current;
+      }
       current = new URL(url);
       document.title = 'New page';
       window = new EventTarget();
@@ -45,6 +52,12 @@ function fixture(start = 'https://www.example.co.uk/') {
     click(href: string) {
       const event = new Event('click', { cancelable: true });
       event.composedPath = () => [Object.assign(new EventTarget(), { matches: () => true, href })];
+
+      return window.dispatchEvent(event);
+    },
+    submit(action: string) {
+      const event = new Event('submit', { cancelable: true });
+      Object.defineProperty(event, 'target', { value: { action } });
 
       return window.dispatchEvent(event);
     },
@@ -75,6 +88,7 @@ test.each([
   ['https://example.com/', 'https://user:password@example.com/'],
   ['https://example.com/', 'file:///tmp/other'],
   ['https://one.github.io/', 'https://two.github.io/'],
+  ['https://www.amazonaws.com/', 'https://mybucket.s3.amazonaws.com/'],
   ['http://127.0.0.1:3000/', 'http://127.0.0.2:3000/'],
   ['http://localhost/', 'http://other/'],
 ])(
@@ -88,6 +102,15 @@ test.each([
     expect(site.href).toBe(start);
   },
 );
+
+test('a form cannot submit to a private suffix nested under the starting domain', async () => {
+  const { site, submit } = fixture('https://www.amazonaws.com/');
+  await site.verify();
+  expect(submit('https://mybucket.s3.amazonaws.com/')).toBe(false);
+  await expect(site.verify()).rejects.toBeInstanceOf(NavigationBlocked);
+  expect(submit('https://app.amazonaws.com/')).toBe(true);
+  await site.verify();
+});
 
 test('an external redirect returns to the last allowed page without marking the destination', async () => {
   const { site, navigate, marked } = fixture();
@@ -107,4 +130,16 @@ test('an off-site startup redirect cannot establish a new domain', async () => {
   navigate('https://outside.example/');
   await expect(site.verify()).rejects.toBeInstanceOf(NavigationBlocked);
   expect(marked).toEqual([]);
+});
+
+test('restores the last allowed page when an external redirect replaced its history entry', async () => {
+  const { site, navigate } = fixture();
+  const account = 'https://app.example.co.uk/account';
+  await site.verify();
+  navigate(account);
+  await site.verify();
+  navigate('https://outside.example/', true);
+  await expect(site.verify()).rejects.toBeInstanceOf(NavigationBlocked);
+  await site.verify();
+  expect(site.href).toBe(account);
 });

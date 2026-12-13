@@ -387,22 +387,19 @@ export async function openLocalSession(
 
       return { outcome: 'blocked', dispatch: reply.dispatch, reason: reply.reason };
     } catch (error) {
-      const cause = error instanceof XCTestCommandError ? error.cause : error;
+      let cause = error;
+      if (error instanceof XCTestCommandError) {
+        cause = error.cause;
+        dispatch = error.dispatch;
+      }
+
       if (cause instanceof NavigationBlocked) {
-        return {
-          outcome: 'blocked',
-          dispatch: error instanceof XCTestCommandError ? error.dispatch : dispatch,
-          reason: cause.message,
-        };
+        return { outcome: 'blocked', dispatch, reason: cause.message };
       }
       const reason = focusLost ? focusLostReason : errorMessage(error);
       void close(reason, !focusLost);
 
-      return {
-        outcome: 'interrupted',
-        dispatch: error instanceof XCTestCommandError ? error.dispatch : dispatch,
-        reason,
-      };
+      return { outcome: 'interrupted', dispatch, reason };
     }
   }
 

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { getDomain } from 'tldts';
 
 export class NavigationBlocked extends Error {
@@ -6,18 +7,22 @@ export class NavigationBlocked extends Error {
   }
 }
 
-const markPage = `
-  const [expected, marker, domain] = arguments;
-  if (location.href !== expected) return 'changed';
-  if (document.title !== marker) document.title = marker;
-  if (!window[marker]) {
+function navigationGuard() {
+  const bundle = readFileSync(require.resolve('tldts/dist/index.cjs.min.js'), 'utf8');
+
+  return `
+    const suffixes = {};
+    (function (exports) {
+      ${bundle}
+    })(suffixes);
     const state = { blocked: false };
     window[marker] = state;
     const check = (event, href) => {
-      const url = new URL(href, document.baseURI);
-      const host = url.hostname.replace(/\\.$/, '');
-      const allowed = domain ? host === domain || host.endsWith('.' + domain) : url.hostname === location.hostname;
-      if (allowed && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return;
+      const url = URL.parse(href, document.baseURI);
+      if (url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+        const site = suffixes.getDomain(url.hostname, { allowPrivateDomains: true }) ?? url.hostname;
+        if (site === domain) return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       state.blocked = true;
@@ -31,13 +36,24 @@ const markPage = `
       check(event, button?.hasAttribute('formaction') ? button.formAction : event.target.action);
     }, true);
     window.navigation?.addEventListener('navigate', event => check(event, event.destination.url));
-  }
-  if (window[marker].blocked) {
-    window[marker].blocked = false;
-    return 'blocked';
-  }
-  return 'ready';
-`;
+  `;
+}
+
+function markPage(install = "return 'unmarked';") {
+  return `
+    const [expected, marker, domain] = arguments;
+    if (location.href !== expected) return 'changed';
+    if (!window[marker]) {
+      ${install}
+    }
+    if (document.title !== marker) document.title = marker;
+    if (window[marker].blocked) {
+      window[marker].blocked = false;
+      return 'blocked';
+    }
+    return 'ready';
+  `;
+}
 
 type Request = (
   method: string,
@@ -47,18 +63,17 @@ type Request = (
 ) => Promise<unknown>;
 
 export function createSiteNavigation(start: URL, marker: string, request: Request) {
-  const domain = getDomain(start.hostname, { allowPrivateDomains: true });
+  const domain = getDomain(start.hostname, { allowPrivateDomains: true }) ?? start.hostname;
+  const install = markPage(navigationGuard());
   let lastAllowed: string | undefined;
 
-  function allowed(value: unknown) {
+  function allowed(value: unknown): value is string {
     const url = typeof value === 'string' && URL.parse(value);
     if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
       return false;
     }
 
-    return domain
-      ? getDomain(url.hostname, { allowPrivateDomains: true }) === domain
-      : url.hostname === start.hostname;
+    return (getDomain(url.hostname, { allowPrivateDomains: true }) ?? url.hostname) === domain;
   }
 
   return {
@@ -70,23 +85,25 @@ export function createSiteNavigation(start: URL, marker: string, request: Reques
       for (let attempt = 0; attempt < 3; attempt++) {
         const current = await request('GET', '/url', signal);
         if (!allowed(current)) {
-          if (!lastAllowed) {
+          if (!lastAllowed || blocked) {
             throw new NavigationBlocked();
           }
 
-          if (blocked) {
+          await request('POST', '/back', signal, {});
+          if ((await request('GET', '/url', signal)) !== lastAllowed) {
             await request('POST', '/url', signal, { url: lastAllowed });
-          } else {
-            await request('POST', '/back', signal, {});
           }
           blocked = true;
           continue;
         }
 
-        const result = await request('POST', '/execute/sync', signal, {
-          script: markPage,
-          args: [current, marker, domain],
-        });
+        const mark = (script: string) =>
+          request('POST', '/execute/sync', signal, { script, args: [current, marker, domain] });
+        let result = await mark(blocked || current !== lastAllowed ? install : markPage());
+        if (result === 'unmarked') {
+          result = await mark(install);
+        }
+
         if (result === 'changed') {
           continue;
         }
@@ -94,12 +111,15 @@ export function createSiteNavigation(start: URL, marker: string, request: Reques
         if (result !== 'ready' && result !== 'blocked') {
           throw new Error('Could not verify the Safari automation page.');
         }
-        lastAllowed = String(current);
+        lastAllowed = current;
         if (blocked || result === 'blocked') {
           throw new NavigationBlocked();
         }
 
         return;
+      }
+      if (blocked) {
+        throw new NavigationBlocked();
       }
       throw new Error('Could not restore the Safari automation page.');
     },

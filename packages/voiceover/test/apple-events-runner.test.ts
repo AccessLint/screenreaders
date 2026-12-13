@@ -348,12 +348,15 @@ test('text goes through Safari only when the page has an editable field', async 
   }
 });
 
-test('a blocked navigation withholds the sample and leaves the session ready to read', async () => {
+test.each([
+  [new NavigationBlocked(), 'blocked'],
+  [new Error('URL changed'), 'interrupted'],
+] as const)('a navigation error %s withholds the sample and reports %s', async (error, outcome) => {
   const { runner, sent, signal, close } = await startActionRunner();
   const page = {
     async verify() {
       if (sent.length) {
-        throw new NavigationBlocked();
+        throw error;
       }
     },
     async prepareText() {
@@ -362,31 +365,12 @@ test('a blocked navigation withholds the sample and leaves the session ready to 
   };
   try {
     const reply = await runner.act({ kind: 'act', action: 'vo-activate' }, signal, page);
-    expect(reply).toMatchObject({ outcome: 'blocked', actionStatus: 'sent' });
+    expect(reply).toMatchObject({ outcome, actionStatus: 'sent' });
     expect(reply.after).toBeUndefined();
-    expect(signal.aborted).toBe(false);
-    expect((await runner.request('read', signal)).speech).toBe('Subscribe');
-  } finally {
-    await close();
-  }
-});
-
-test('an activation that leaves the test URL reports dispatch without returning another page’s text', async () => {
-  const { runner, sent, signal, close } = await startActionRunner();
-  const page = {
-    async verify() {
-      if (sent.length) {
-        throw new Error('URL changed');
-      }
-    },
-    async prepareText() {
-      return undefined;
-    },
-  };
-  try {
-    const reply = await runner.act({ kind: 'act', action: 'vo-activate' }, signal, page);
-    expect(reply).toMatchObject({ outcome: 'interrupted', actionStatus: 'sent' });
-    expect(reply.after).toBeUndefined();
+    if (outcome === 'blocked') {
+      expect(signal.aborted).toBe(false);
+      expect((await runner.request('read', signal)).speech).toBe('Subscribe');
+    }
   } finally {
     await close();
   }
