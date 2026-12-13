@@ -36,7 +36,7 @@ export function enrollmentClient(issuer: string) {
 
       return deviceGrant.parse({ ...grant, expiresAt: start + grant.expires_in * 1000 });
     },
-    async register(grant: z.infer<typeof deviceGrant>, secret: string) {
+    async authorize(grant: z.infer<typeof deviceGrant>) {
       const signal = AbortSignal.timeout(Math.max(0, grant.expiresAt - Date.now()));
       const token = await pollDeviceAuthorizationGrant(config, grant, undefined, { signal });
       if (
@@ -47,12 +47,15 @@ export function enrollmentClient(issuer: string) {
         throw new Error('AccessLint returned an unexpected Mac enrollment token.');
       }
 
+      return token.access_token;
+    },
+    async register(accessToken: string, secret: string) {
       const reply = await fetch(new URL('/api/v1/voiceover_worker/enroll', issuer), {
         method: 'POST',
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
         headers: {
-          Authorization: `Bearer ${token.access_token}`,
+          Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ worker_secret: secret }),
@@ -70,7 +73,7 @@ export function enrollmentClient(issuer: string) {
   };
 }
 
-export function enrollmentError(error: unknown) {
+export function grantRejection(error: unknown) {
   if (error instanceof ResponseBodyError) {
     if (error.error === 'access_denied') {
       return new Error('Mac approval was denied.');
@@ -81,5 +84,5 @@ export function enrollmentError(error: unknown) {
     }
   }
 
-  return error;
+  return undefined;
 }

@@ -14,7 +14,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod/v4';
 import { configSchema } from './config.js';
-import { deviceGrant, enrollmentClient, enrollmentError } from './device-grant.js';
+import { deviceGrant, enrollmentClient, grantRejection } from './device-grant.js';
 
 const origin = z.url({ protocol: /^https$/ }).refine((value) => new URL(value).origin === value);
 const enrollment = z.strictObject({
@@ -78,6 +78,10 @@ export function startEnrollment(path: string, requestedOrigin?: string, previous
   return { saved, link };
 }
 
+function markRegistered(path: string, { railsUrl, secret }: Enrollment) {
+  saveEnrollment(path, { railsUrl, secret, registered: true }, secret);
+}
+
 async function pair(path: string, saved: Enrollment, link: URL, approvalUrlOnly: boolean) {
   if (saved.registered) {
     throw new Error(
@@ -103,16 +107,18 @@ async function pair(path: string, saved: Enrollment, link: URL, approvalUrlOnly:
   }
 
   console.log(`Enter ${pending.user_code} at ${link.href} to approve this Mac.`);
-  try {
-    await client.register(pending, secret);
-  } catch (error) {
-    saveEnrollment(path, { railsUrl, secret }, secret);
-    if (Date.now() >= pending.expiresAt) {
-      throw new Error('The verification code expired. Run enrollment again.');
+  const accessToken = await client.authorize(pending).catch((error: unknown) => {
+    const rejection = grantRejection(error);
+    if (!rejection && Date.now() < pending.expiresAt) {
+      throw error;
     }
-    throw enrollmentError(error);
-  }
-  saveEnrollment(path, { railsUrl, secret, registered: true }, secret);
+
+    saveEnrollment(path, { railsUrl, secret }, secret);
+    throw rejection ?? new Error('The verification code expired. Run enrollment again.');
+  });
+  saveEnrollment(path, { railsUrl, secret }, secret);
+  await client.register(accessToken, secret);
+  markRegistered(path, saved);
 }
 
 const assigned = z.object({
@@ -176,11 +182,7 @@ export async function enroll(
       reply = await checkIn(saved, {}, AbortSignal.timeout(10_000));
     }
   } else if (!saved.registered) {
-    saveEnrollment(
-      path,
-      { railsUrl: saved.railsUrl, secret: saved.secret, registered: true },
-      saved.secret,
-    );
+    markRegistered(path, saved);
   }
 
   if (approvalUrlOnly) {
