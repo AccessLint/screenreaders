@@ -9,7 +9,7 @@
   "files": ["lib"],
   "bin": { "voiceover-mcp": "lib/cli.js" },
   "scripts": {
-    "build": "rimraf lib && tsc",
+    "build": "rimraf lib && tsc && bun build deploy/tart-mcp.ts --target=node --format=cjs --minify --outfile=lib/tart-mcp.cjs",
     "check": "tsc --project test/tsconfig.json",
     "test": "bun test"
   },

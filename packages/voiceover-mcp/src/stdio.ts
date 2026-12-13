@@ -4,20 +4,33 @@ import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/s
 import type { createGatewayLeases } from './gateway-leases.js';
 import { createVoiceOverServer } from './mcp-server.js';
 
-export async function runStdio(
+export function runStdio(
   leases: ReturnType<typeof createGatewayLeases>,
   transport = new StdioServerTransport(),
 ) {
   const principal = randomUUID();
-  const stop = new AbortController();
-  const shutdown = () => stop.abort();
-  const handle = serveStdio(
+
+  return serveSession(
     () =>
       createVoiceOverServer(leases, principal, (url, signal) =>
         leases.open(principal, url, signal, randomUUID()),
       ),
-    { transport, onerror: (error) => console.error(error.message) },
+    leases.shutdown,
+    transport,
   );
+}
+
+export async function serveSession(
+  createServer: () => ReturnType<typeof createVoiceOverServer>,
+  cleanup: () => Promise<void>,
+  transport = new StdioServerTransport(),
+) {
+  const stop = new AbortController();
+  const shutdown = () => stop.abort();
+  const handle = serveStdio(createServer, {
+    transport,
+    onerror: (error) => console.error(error.message),
+  });
   const onclose = transport.onclose;
   transport.onclose = () => {
     shutdown();
@@ -29,7 +42,7 @@ export async function runStdio(
     await once(stop.signal, 'abort');
   } finally {
     try {
-      await leases.shutdown();
+      await cleanup();
     } finally {
       await handle.close();
       process.removeListener('SIGINT', shutdown);

@@ -35,7 +35,8 @@ With noninteractive input, setup checks existing grants without requesting new o
 
 | Host command | Effect |
 | --- | --- |
-| `voiceover-vm start` | Start the working VM before connecting a client with a short startup timeout. |
+| `voiceover-vm mcp` | Answer tool discovery on the host. Start or reuse the VM when a client opens a session. |
+| `voiceover-vm start` | Start the working VM in advance if the first tool call has a short timeout. |
 | `voiceover-vm forward PORT` | Forward the guest’s `127.0.0.1:PORT` to the same port on your Mac's `localhost` until you press Ctrl-C. |
 | `voiceover-vm doctor` | Show the template version and base, start the clone, check that the worker can start over stdio, and request any missing observer permissions. |
 | `voiceover-vm stop` | Stop the working VM after closing the session. A pending lease blocks shutdown. |
@@ -137,7 +138,7 @@ Both release workflows use a temporary runner keychain and the following GitHub 
 
 ## Publish the Homebrew formulae
 
-The host CLI and guest worker can ship separately. Set `TAP` to the path of your [tap checkout](https://github.com/AccessLint/homebrew-tap). For each release, set `FORMULA` to `voiceover-vm` or `voiceover-mcp`, then set `RELEASE_URL`, `VERSION`, and `ARCHIVE_SHA256` for that artifact. Run from the repository root.
+The host CLI and guest worker can ship separately. Use the built release archive for `voiceover-vm` so Homebrew can install the bundled Node.js launcher in `packages/voiceover-mcp/lib/tart-mcp.cjs`. Set `TAP` to the path of your [tap checkout](https://github.com/AccessLint/homebrew-tap). For each release, set `FORMULA` to `voiceover-vm` or `voiceover-mcp`, then set `RELEASE_URL`, `VERSION`, and `ARCHIVE_SHA256` for that artifact. Run from the repository root.
 
 ```sh
 node packages/voiceover-mcp/deploy/render-homebrew-formula.mjs \

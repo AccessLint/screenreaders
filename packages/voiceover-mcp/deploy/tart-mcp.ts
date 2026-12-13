@@ -1,0 +1,79 @@
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { testUrlSchema } from '../src/config.js';
+import { createSessionServer, result } from '../src/mcp-server.js';
+import { serveSession } from '../src/stdio.js';
+
+const launcher = process.argv[2];
+if (!launcher) {
+  throw new Error('Missing VoiceOver VM launcher.');
+}
+
+let guest: Client | undefined;
+let ready: Promise<Client> | undefined;
+
+async function connect(script: string) {
+  const client = new Client({ name: 'voiceover-vm', version: '1' });
+  guest = client;
+  client.onclose = () => {
+    if (guest === client) {
+      guest = undefined;
+      ready = undefined;
+    }
+  };
+  const transport = new StdioClientTransport({
+    command: '/bin/bash',
+    args: [script, 'mcp'],
+    stderr: 'pipe',
+  });
+  let startupError = '';
+  transport.stderr?.on('data', (chunk) => {
+    startupError = (startupError + chunk).slice(-2048);
+  });
+  try {
+    await client.connect(transport, { timeout: 190_000 });
+
+    return client;
+  } catch (error) {
+    await client.close();
+    if (startupError.trim()) {
+      throw new Error(startupError.trim());
+    }
+    throw error;
+  }
+}
+
+async function call(name: string, args: Record<string, unknown>, signal: AbortSignal) {
+  if (!ready) {
+    return result(
+      name === 'command' ? { outcome: 'missing', dispatch: 'not-sent' } : { outcome: 'missing' },
+    );
+  }
+  const client = await ready;
+  signal.throwIfAborted();
+
+  return client.callTool({ name: `voiceover_session_${name}`, arguments: args }, { signal });
+}
+
+void serveSession(
+  () =>
+    createSessionServer({
+      open(args, signal) {
+        if (!testUrlSchema.safeParse(args.url).success) {
+          return result({
+            outcome: 'blocked',
+            reason: 'Supply an HTTP or HTTPS URL without credentials.',
+          });
+        }
+        ready ??= connect(launcher);
+
+        return call('open', args, signal);
+      },
+      command: (args, signal) => call('command', args, signal),
+      status: (args, signal) => call('status', args, signal),
+      close: (args, signal) => call('close', args, signal),
+    }),
+  async () => {
+    await guest?.close();
+  },
+);

@@ -52,7 +52,9 @@ start_guest() {
     stopped)
       logs="$HOME/Library/Logs/AccessLint"
       mkdir -p "$logs"
+      if [[ "$name" = "$local_vm" ]]; then set -m; fi
       nohup tart run "$name" >>"$logs/$name.log" 2>&1 </dev/null &
+      if [[ "$name" = "$local_vm" ]]; then set +m; fi
       ;;
     running) ;;
     *) fail "Cannot start $name in its current state." ;;
