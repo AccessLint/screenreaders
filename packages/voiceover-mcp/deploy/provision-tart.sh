@@ -17,7 +17,8 @@ usage() {
 Usage: voiceover-vm [--renew] [VM_NAME [RAILS_HTTPS_ORIGIN]]
        voiceover-vm --from-template NEW_VM_NAME [RAILS_HTTPS_ORIGIN]
        voiceover-vm --local [VM_NAME]
-       voiceover-vm setup | update | start | stop | reset | doctor | mcp
+       voiceover-vm setup [--template]
+       voiceover-vm update | start | stop | reset | doctor | mcp
        voiceover-vm forward PORT
 USAGE
 }
@@ -154,10 +155,10 @@ require_managed() {
 
 require_template() {
   if [[ ! -s "$config/ready" ]] || ! exists "$template"; then
-    fail 'Run voiceover-vm setup to finish preparing the template.'
+    fail 'Run voiceover-vm setup for a first installation or voiceover-vm setup --template to prepare a template alongside an existing VM.'
   fi
   require_managed "$template"
-  [[ "$(vm_field "$template" State)" = stopped ]] || fail 'The template must be stopped. Run voiceover-vm setup to finish.'
+  [[ "$(vm_field "$template" State)" = stopped ]] || fail 'The template must be stopped. Run voiceover-vm setup --template to finish.'
 }
 
 start_voiceover() {
@@ -263,7 +264,7 @@ prepare_template() {
       return
     fi
   else
-    [[ "$1" = setup ]] || fail 'Run voiceover-vm setup first.'
+    [[ "$1" = setup ]] || fail 'Template updates require a template. Use voiceover-vm setup --template to create one.'
     rm -f "$config/ready"
     tart clone "$base" "$template"
     printf '%s\n' "$base" > "$config/base"
@@ -355,8 +356,20 @@ is_local_command() {
   esac
 }
 
+check_local() {
+  start_local </dev/null >&2
+  require_safari_ready "$local_vm"
+  if ! printf '' | tart exec -i "$local_vm" "$worker" stdio; then
+    fail "The worker could not start stdio. Check the worker in $local_vm and upgrade it in place if needed."
+  fi
+  tart exec "$local_vm" "$worker" authorize
+  tart exec "$local_vm" "$worker" authorize-preview
+}
+
 local_command() {
-  if [[ "$1" = forward ]]; then
+  if [[ "$1" = setup ]]; then
+    [[ $# = 1 || ( $# = 2 && ${2:-} = --template ) ]] || fail 'Usage: voiceover-vm setup [--template]'
+  elif [[ "$1" = forward ]]; then
     [[ $# = 2 && ${2:-} =~ ^[1-9][0-9]{0,4}$ && $2 -le 65535 ]] || fail 'Usage: voiceover-vm forward PORT (1-65535)'
   else
     [[ $# = 1 ]] || fail "Usage: voiceover-vm $1"
@@ -366,26 +379,24 @@ local_command() {
     fail "A VM named $1 already exists. Rename it with tart rename $1 NEW_NAME before using this command."
   fi
   case "$1" in
-    setup|update) prepare_template "$1" ;;
+    setup)
+      if [[ $# = 1 ]] && exists "$local_vm"; then
+        check_local
+      elif [[ $# = 1 && -e "$config/$local_vm.mac" ]]; then
+        fail "Could not find the managed VM $local_vm. Check Tart before creating a new template."
+      else
+        prepare_template setup
+      fi
+      ;;
+    update) prepare_template update ;;
     forward) forward_port "$2" ;;
     start) start_local ;;
     stop) stop_local ;;
     reset) reset_local ;;
-    doctor|mcp)
-      if [[ "$1" = doctor ]]; then
-        require_template
-        echo "Template ready with $(<"$config/ready") on $(<"$config/base")."
-      fi
+    doctor) check_local ;;
+    mcp)
       start_local </dev/null >&2
       require_safari_ready "$local_vm"
-      if [[ "$1" = doctor ]]; then
-        if ! printf '' | tart exec -i "$local_vm" "$worker" stdio; then
-          fail 'The worker could not start stdio. For a 0.1.0 worker, run voiceover-vm update and voiceover-vm reset.'
-        fi
-        tart exec "$local_vm" "$worker" authorize
-        tart exec "$local_vm" "$worker" authorize-preview
-        return
-      fi
       unlock_lifecycle
       exec tart exec -i "$local_vm" "$worker" stdio
       ;;

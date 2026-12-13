@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -111,6 +112,47 @@ test(
     );
   },
 );
+
+test('doctor and setup reuse a managed VM without a template or template metadata', mac, (t) => {
+  const { home, ok, calls, input } = harness(t);
+  ok('setup');
+  ok('start');
+  ok('stop');
+  const config = join(home, 'Library/Application Support/AccessLint/VoiceOverVM');
+  const identity = readFileSync(join(config, local + '.mac'), 'utf8');
+  rmSync(join(home, template), { recursive: true });
+  for (const file of ['ready', 'preview-ready', 'base', template + '.mac']) {
+    rmSync(join(config, file));
+  }
+  const previous = calls().length;
+  ok('doctor');
+  ok('setup');
+  assert.equal(ok('mcp'), input);
+  const log = calls().slice(previous);
+  assert.doesNotMatch(log, /accesslint-voiceover-template|^clone |^rename |brew /m);
+  assert.equal(log.match(/^run accesslint-voiceover-local$/gm)?.length, 1);
+  assert.equal(log.match(/voiceover-mcp authorize$/gm)?.length, 2);
+  assert.equal(log.match(/voiceover-mcp authorize-preview$/gm)?.length, 2);
+  assert.equal(readFileSync(join(config, local + '.mac'), 'utf8'), identity);
+  assert.deepEqual(readdirSync(config), [local + '.mac']);
+  ok('setup', '--template');
+  assert.ok(existsSync(join(config, 'ready')));
+  assert.equal(readFileSync(join(config, local + '.mac'), 'utf8'), identity);
+});
+
+test('a failed local check never triggers template setup', mac, (t) => {
+  const { home, ok, run, calls } = harness(t);
+  ok('setup');
+  ok('start');
+  rmSync(join(home, template), { recursive: true });
+  const previous = calls().length;
+  writeFileSync(join(home, local, 'id'), 'unexpected');
+  for (const command of ['doctor', 'setup']) {
+    assert.match(run(command).stderr, /identity/);
+  }
+  assert.notEqual(run('setup', '--unknown').status, 0);
+  assert.doesNotMatch(calls().slice(previous), /accesslint-voiceover-template|^clone |^rename /m);
+});
 
 test('template and existing clone persist the relaunch block before stopping', mac, (t) => {
   const { home, run, ok, calls } = harness(t);
@@ -288,7 +330,7 @@ test('doctor flags a worker that requires an upfront URL', mac, (t) => {
   writeFileSync(join(home, 'old-worker'), '');
   const result = run('doctor');
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /voiceover-vm update and voiceover-vm reset/);
+  assert.match(result.stderr, /upgrade it in place/);
   assert.match(calls(), /voiceover-mcp stdio$/m);
   rmSync(join(home, 'old-worker'));
   ok('doctor');
