@@ -12,13 +12,13 @@ import {
   type SessionCommand,
   type SessionReceipt,
   type VoiceOverApplicationSession,
-  type VoiceOverBackend,
   type VoiceOverCleanup,
   type VoiceOverCommand,
   VoiceOverCommandError,
   type VoiceOverCommandReceipt,
   type VoiceOverDesktopCommandReceipt,
   type VoiceOverSession,
+  type VoiceOverSessionOptions,
   VoiceOverStartupError,
   type VoiceOverTarget,
   type VoiceOverWindow,
@@ -29,6 +29,7 @@ import { acquireDesktopLock, createDesktopJournal } from './desktop-lock';
 import { createDesktopRunner, prepareXCTest, XCTestCommandError } from './desktop-runner';
 import type { RunnerOperation, RunnerReply, RunnerTarget } from './runner-protocol';
 import { createSafariTarget } from './safari-target';
+import { NavigationBlocked } from './safari-navigation';
 
 const idleMs = 60_000;
 const lifetimeMs = 300_000;
@@ -74,8 +75,11 @@ async function prepareAppleEvents(signal?: AbortSignal) {
 
 export async function openLocalSession(
   input: VoiceOverTarget,
-  openingSignal?: AbortSignal,
-  backend: VoiceOverBackend = 'xctest',
+  {
+    signal: openingSignal,
+    backend = 'xctest',
+    navigation = 'exact-url',
+  }: VoiceOverSessionOptions = {},
 ) {
   const target = parseTarget(input);
   if (backend === 'apple-events' && !('url' in target)) {
@@ -101,7 +105,7 @@ export async function openLocalSession(
   if ('url' in target) {
     safari = xctest
       ? createSafariTarget(target.url, journal)
-      : createSafariTarget(target.url, journal, true);
+      : createSafariTarget(target.url, journal, navigation);
   }
 
   const stop = new AbortController();
@@ -165,6 +169,7 @@ export async function openLocalSession(
         signal: runnerStop.signal,
         sessionDeadline: deadline,
         target: runnerTarget,
+        ...(navigation === 'same-site' && safari && { verifyPage: safari.verify }),
       });
     })
     .then(() => finish(), finish);
@@ -382,14 +387,19 @@ export async function openLocalSession(
 
       return { outcome: 'blocked', dispatch: reply.dispatch, reason: reply.reason };
     } catch (error) {
+      let cause = error;
+      if (error instanceof XCTestCommandError) {
+        cause = error.cause;
+        dispatch = error.dispatch;
+      }
+
+      if (cause instanceof NavigationBlocked) {
+        return { outcome: 'blocked', dispatch, reason: cause.message };
+      }
       const reason = focusLost ? focusLostReason : errorMessage(error);
       void close(reason, !focusLost);
 
-      return {
-        outcome: 'interrupted',
-        dispatch: error instanceof XCTestCommandError ? error.dispatch : dispatch,
-        reason,
-      };
+      return { outcome: 'interrupted', dispatch, reason };
     }
   }
 

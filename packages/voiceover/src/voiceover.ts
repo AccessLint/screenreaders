@@ -8,17 +8,18 @@ import {
 
 export async function openVoiceOver<T extends VoiceOverTarget>(
   input: T,
-  { signal, backend }: VoiceOverSessionOptions = {},
+  options: VoiceOverSessionOptions = {},
 ): Promise<SessionFor<T>> {
-  return (await openLocalSession(input, signal, backend)).session as SessionFor<T>;
+  return (await openLocalSession(input, options)).session as SessionFor<T>;
 }
 
 export async function withVoiceOver<T, TInput extends VoiceOverTarget = VoiceOverTarget>(
   input: TInput,
   use: (session: SessionFor<TInput>) => Promise<T> | T,
-  { signal, backend }: VoiceOverSessionOptions = {},
+  options: VoiceOverSessionOptions = {},
 ): Promise<T> {
-  const { session, close, lostFocus } = await openLocalSession(input, signal, backend);
+  const { signal } = options;
+  const { session, close, lostFocus } = await openLocalSession(input, options);
 
   const cancel = () => {
     void close(errorMessage(signal?.reason), true);

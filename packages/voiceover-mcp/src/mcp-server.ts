@@ -73,7 +73,7 @@ export function createSessionServer(handlers: {
     'voiceover_session_command',
     {
       description:
-        'Read or move the VoiceOver cursor. When capabilities include act, use vo-activate on the current web item or type-test-text to enter printable ASCII test data in the focused field. Never enter secrets. Activation can submit forms or navigate away, which ends the session. cursorText identifies the item. lastPhrase may be null. Retry only with the same command ID and payload.',
+        'Read or move the VoiceOver cursor. When capabilities include act, use vo-activate on the current web item or type-test-text to enter printable ASCII test data in the focused field. Never enter secrets. Activation can submit forms. Local sessions allow navigation within the starting domain and its subdomains. Other domains are blocked. Hosted and pinned sessions require the exact URL. cursorText identifies the item. lastPhrase may be null. Retry only with the same command ID and payload.',
       inputSchema: commandInput,
     },
     (args, { mcpReq: { signal } }) => handlers.command(args, signal),
