@@ -130,7 +130,8 @@ GUEST
 require_idle() {
   if ! tart exec -i "$1" /bin/sh -s <<'GUEST'
 lease="$HOME/Library/Application Support/AccessLint/VoiceOverMCP/desktop/desktop.lease"
-test ! -e "$lease" && test ! -L "$lease"
+journal="$HOME/Library/Caches/com.accesslint.voiceover/desktop.lock"
+test ! -e "$lease" && test ! -L "$lease" && test ! -e "$journal" && test ! -L "$journal"
 GUEST
   then
     fail "Close the session and wait for verified cleanup on $1 before continuing."

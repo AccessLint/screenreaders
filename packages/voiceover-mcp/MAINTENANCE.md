@@ -12,7 +12,15 @@ For installation and a first session, see the [VoiceOver MCP README](README.md).
    - To enter text, activate the field, then send `{"kind":"act","action":"type-test-text","text":"Ada"}` with a new command ID. Safari WebDriver types at the selection in the focused editable field. It preserves existing text outside the selection. Use 1–1,024 printable ASCII characters of synthetic data. Text entry excludes password fields and fields inside iframes. Text can appear in cursor and speech results.
 3. Call `voiceover_session_close` with `sessionId`. Poll `voiceover_session_status` with the same ID until the phase is `closed` and check that `cleanup.status` is `verified`.
 
-If cleanup is unverified, the worker keeps the desktop locked.
+If a worker exits unexpectedly, the next open checks the previous reservation and the SDK cleanup journal. A live worker returns `busy`. After a reboot, the SDK can recover a pending Safari session once Safari and WebDriver have exited and VoiceOver cleanup is verified.
+
+If the worker returns `cleanup-required`, inspect the journal in the guest account. For a Homebrew installation, run the following command inside the guest.
+
+```sh
+/opt/homebrew/opt/node@24/bin/node /opt/homebrew/opt/voiceover-mcp/libexec/packages/voiceover/lib/diagnostics.js status
+```
+
+Keep the files in place while cleanup is unverified. A legacy reservation without an owner PID requires evidence of a reboot before automatic recovery.
 
 ### Interpret VoiceOver output
 

@@ -129,7 +129,7 @@ npx --no-install voiceover-diagnostics status
 npx --no-install voiceover-diagnostics recover RUN_ID
 ```
 
-Recovery checks the previous processes and cleanup record before archiving the lock. If VoiceOver's enabled state changed, restore its original state and retry. A lock with missing ownership or launch evidence stays in place.
+The next session attempts recovery under the same exclusive lock as the diagnostics tool. It checks the previous processes and cleanup record before archiving the lock. The journal records the macOS boot identifier so a reused process ID after a reboot cannot keep a session active. A pending Safari session requires a reboot and confirmation that Safari and WebDriver have exited. If VoiceOver's enabled state changed, restore its original state and retry. A lock with missing ownership or launch evidence stays in place.
 
 ## Development
 
