@@ -13,7 +13,7 @@ test('the Apple Events runner returns a changed announcement without replaying a
   const moves: string[] = [];
   const runner = createAppleEventsRunner(
     'observer',
-    { recordMovePending() {}, recordMoveComplete() {} },
+    { recordInputPending() {}, recordInputComplete() {} },
     () => stop.abort(),
     async (_, [command, ...args]) => {
       if (command === 'window') {
@@ -76,7 +76,7 @@ async function moveAndRead(voiceOverCursor: string, phrase: string, beforePhrase
   let moved = false;
   const runner = createAppleEventsRunner(
     'observer',
-    { recordMovePending() {}, recordMoveComplete() {} },
+    { recordInputPending() {}, recordInputComplete() {} },
     () => stop.abort(),
     async (_, [command]) => {
       if (command === 'window') {
@@ -214,3 +214,131 @@ test.each(['acknowledged', 'unconfirmed'])(
     }
   },
 );
+
+async function startActionRunner() {
+  const stop = new AbortController();
+  const sent: string[][] = [];
+  let windowTitle = 'marker';
+  const runner = createAppleEventsRunner(
+    'observer',
+    { recordInputPending() {}, recordInputComplete() {} },
+    () => stop.abort(),
+    async (_, [command, ...args]) => {
+      if (command === 'window') {
+        return JSON.stringify({ bundleId: 'com.apple.Safari', processId: 123, windowTitle });
+      }
+
+      if (command === 'sample') {
+        return JSON.stringify({
+          phrase: sent.length ? 'checked' : 'unchecked',
+          voiceOverCursor: 'Subscribe',
+          keyboardCursor: '',
+        });
+      }
+      sent.push([String(command), ...args]);
+
+      return '';
+    },
+  );
+  const running = runner.start({
+    signal: stop.signal,
+    sessionDeadline: performance.now() + 10_000,
+    target: { kind: 'safari', titleMarker: 'marker' },
+  });
+  await runner.waitForTargetMatch(stop.signal);
+  await runner.waitUntilReady(stop.signal);
+
+  return {
+    runner,
+    sent,
+    signal: stop.signal,
+    loseFocus() {
+      windowTitle = 'Different page';
+    },
+    async close() {
+      stop.abort();
+      await running;
+    },
+  };
+}
+
+test('Apple Events activates only in the marked Safari window and samples the result', async () => {
+  const { runner, sent, signal, loseFocus, close } = await startActionRunner();
+  try {
+    const page = {
+      async verify() {},
+      async prepareText() {
+        return undefined;
+      },
+    };
+    const command = { kind: 'act', action: 'vo-activate' } as const;
+    expect(await runner.act(command, signal, page)).toMatchObject({
+      outcome: 'observed',
+      actionStatus: 'sent',
+      baseline: { phrase: 'unchecked' },
+      after: { phrase: 'checked' },
+    });
+    loseFocus();
+    expect(await runner.act(command, signal, page)).toMatchObject({
+      outcome: 'interrupted',
+      actionStatus: 'not-sent',
+    });
+    expect(sent).toEqual([['activate', '123', 'marker']]);
+    expect(signal.aborted).toBe(true);
+  } finally {
+    await close();
+  }
+});
+
+test('text goes through Safari only when the page has an editable field', async () => {
+  const { runner, sent, signal, close } = await startActionRunner();
+  const command = { kind: 'act', action: 'type-test-text', text: 'Ada 123!' } as const;
+  let focused = false;
+  const entries: string[] = [];
+  const page = {
+    async verify() {},
+    async prepareText(text: string) {
+      if (focused) {
+        return async () => {
+          entries.push(text);
+        };
+      }
+    },
+  };
+  try {
+    expect(await runner.act(command, signal, page)).toMatchObject({
+      outcome: 'blocked',
+      actionStatus: 'not-sent',
+    });
+    focused = true;
+    expect(await runner.act(command, signal, page)).toMatchObject({
+      outcome: 'observed',
+      actionStatus: 'sent',
+    });
+    expect(entries).toEqual(['Ada 123!']);
+    expect(sent).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
+test('an activation that leaves the test URL reports dispatch without returning another page’s text', async () => {
+  const { runner, sent, signal, close } = await startActionRunner();
+  const page = {
+    async verify() {
+      if (sent.length) {
+        throw new Error('URL changed');
+      }
+    },
+    async prepareText() {
+      return undefined;
+    },
+  };
+  try {
+    const reply = await runner.act({ kind: 'act', action: 'vo-activate' }, signal, page);
+    expect(reply).toMatchObject({ outcome: 'interrupted', actionStatus: 'sent' });
+    expect(reply.after).toBeUndefined();
+  } finally {
+    await close();
+  }
+});

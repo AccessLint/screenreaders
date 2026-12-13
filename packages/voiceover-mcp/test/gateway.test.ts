@@ -183,6 +183,15 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
   const opened = await owner('voiceover_session_open', { url: target });
   assert.equal(opened.outcome, 'opened');
   const session = { sessionId: opened.sessionId };
+  const activate = {
+    ...session,
+    commandId: 'activate',
+    command: { kind: 'act', action: 'vo-activate' },
+  };
+  assert.equal((await other('voiceover_session_command', activate)).outcome, 'missing');
+  const unsupported = await owner('voiceover_session_command', activate);
+  assert.equal(unsupported.outcome, 'blocked');
+  assert.equal(unsupported.dispatch, 'not-sent');
   const read = { ...session, commandId: 'read', command: { kind: 'read' } };
   assert.equal((await other('voiceover_session_command', read)).outcome, 'missing');
   const item = await owner('voiceover_session_command', read);

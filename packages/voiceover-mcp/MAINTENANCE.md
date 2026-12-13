@@ -8,6 +8,8 @@ For installation and a first session, see the [VoiceOver MCP README](README.md).
 2. Call `voiceover_session_command` with `sessionId`, a new `commandId`, and a `command`. Reuse a command ID only to retry the same command.
    - `{"kind":"read"}` reads the current item.
    - `{"kind":"move","direction":"forward"}` moves to the next item.
+   - When the opened session lists `act`, `{"kind":"act","action":"vo-activate"}` asks VoiceOver to perform the current web item's default action.
+   - To enter text, activate the field, then send `{"kind":"act","action":"type-test-text","text":"Ada"}` with a new command ID. Safari WebDriver types at the selection in the focused editable field. It preserves existing text outside the selection. Use 1–1,024 printable ASCII characters of synthetic data. Password fields are excluded. Text can appear in cursor and speech results.
 3. Call `voiceover_session_close` with `sessionId`. Poll `voiceover_session_status` with the same ID until the phase is `closed` and check that `cleanup.status` is `verified`.
 
 If cleanup is unverified, the worker keeps the desktop locked.
@@ -22,6 +24,8 @@ The [native observer](../voiceover/native/ObserveVoiceOver.swift) sends separate
 | `lastPhrase` | `content of last phrase` | `visited link AccessLint` |
 
 On a read, `speech` is the cursor text (`source: "cursor-text"`). A matching `lastPhrase` may have been spoken earlier. On a move, `speech` is the fresh matching phrase (`source: "move-announcement"`). If the cursor changes without a matching new phrase, `cursorText` still identifies the item and both `speech` and `lastPhrase` are `null`. A missing match does not establish that VoiceOver was silent.
+
+An action returns `outcome: "observed"` after the worker samples the cursor. With `source: "action-sample"`, `speech` and `lastPhrase` contain a changed phrase or `null`. The phrase can reflect earlier activity. Read the control again to check the result. A dispatch of `sent` confirms delivery only. If a link or form leaves the starting URL, the action can report `interrupted` with `dispatch: "sent"` and the session closes. Never repeat a possibly delivered action with a fresh ID.
 
 ## Manage a local VM
 
@@ -146,7 +150,7 @@ For staging, pass the Rails HTTPS origin as the second argument to `voiceover-vm
 
 ```sh
 brew install openai/tools/tart
-VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.2.2-darwin-arm64.tgz" \
+VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.3.0-darwin-arm64.tgz" \
   packages/voiceover-mcp/deploy/provision-tart.sh my-voiceover-mac https://accesslint-app-staging.herokuapp.com
 ```
 

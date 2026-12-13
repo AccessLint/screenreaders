@@ -19,6 +19,8 @@ const replySchema = z.object({ value: z.unknown() });
 const errorSchema = z.object({ error: z.string(), message: z.string() });
 const statusSchema = z.object({ ready: z.literal(true) });
 const sessionSchema = z.object({ sessionId: z.string().min(1) });
+const elementKey = 'element-6066-11e4-a52e-4f735466cecf';
+const textFieldSchema = z.object({ [elementKey]: z.string().min(1) }).nullable();
 const handlesSchema = z.array(z.string().min(1));
 
 class WebDriverError extends Error {
@@ -246,6 +248,32 @@ export function createSafariTarget(url: string, journal: SafariJournal, stayOnTa
     },
 
     verify,
+
+    async prepareText(text: string, signal: AbortSignal) {
+      const field = textFieldSchema.parse(
+        await request('POST', `${sessionPath}/execute/sync`, signal, {
+          script: `
+            let field = document.activeElement;
+            while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+            if (!field || !document.hasFocus() || field.matches(':disabled') || field.readOnly) return null;
+            if (field instanceof HTMLInputElement) {
+              return ['text', 'search', 'email', 'tel', 'url', 'number'].includes(field.type) ? field : null;
+            }
+            return field instanceof HTMLTextAreaElement || field.isContentEditable ? field : null;
+          `,
+          args: [],
+        }),
+      );
+      if (!field) {
+        return;
+      }
+
+      const path = `${sessionPath}/element/${encodeURIComponent(field[elementKey])}/value`;
+
+      return async () => {
+        await request('POST', path, undefined, { text });
+      };
+    },
 
     async close() {
       if (!driver || !exited) {

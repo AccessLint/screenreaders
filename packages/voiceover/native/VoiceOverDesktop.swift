@@ -18,16 +18,22 @@ struct ObservationError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-enum VoiceOverMove: String {
+struct WebItemError: LocalizedError {
+    var errorDescription: String? { "Move the VoiceOver cursor to an item in the test web area." }
+}
+
+enum VoiceOverCursorCommand: String {
+    case activate
     case forward, backward, out
     case inward = "in"
 
-    private var scriptDirection: String {
+    private var scriptCommand: String {
         switch self {
-        case .forward: "right"
-        case .backward: "left"
-        case .inward: "into item"
-        case .out: "out of item"
+        case .activate: "perform action"
+        case .forward: "move right"
+        case .backward: "move left"
+        case .inward: "move into item"
+        case .out: "move out of item"
         }
     }
 
@@ -35,7 +41,7 @@ enum VoiceOverMove: String {
     func send() throws {
         let source = """
             with timeout of 2 seconds
-                tell application id "com.apple.VoiceOver" to tell vo cursor to move \(scriptDirection)
+                tell application id "com.apple.VoiceOver" to tell vo cursor to \(scriptCommand)
             end timeout
             """
         var failure: NSDictionary?
@@ -43,7 +49,7 @@ enum VoiceOverMove: String {
         guard script?.executeAndReturnError(&failure) != nil else {
             throw ObservationError(
                 message: failure?[NSAppleScript.errorMessage] as? String
-                    ?? "Could not move the VoiceOver cursor.")
+                    ?? "Could not perform the VoiceOver cursor command.")
         }
     }
 }
@@ -88,6 +94,50 @@ enum VoiceOverDesktop {
         let window = try foregroundWindow()
         guard window.processId == processId, window.windowTitle == title
         else { throw ForegroundWindowError() }
+    }
+
+    static func requireWebItem(_ events: VoiceOverAppleEvents, in processId: pid_t, title: String)
+        throws
+    {
+        guard let cursor = VoiceOverAppleEvents.property(VoiceOverAppleEvents.voiceOverCursor),
+            let property = VoiceOverAppleEvents.property(OSType(pBounds), of: cursor),
+            let value = try? events.read(property, timeout: 1),
+            let bounds = VoiceOverAppleEvents.decodeBounds(value)
+        else { throw WebItemError() }
+
+        let browser = AXUIElementCreateApplication(processId)
+        AXUIElementSetMessagingTimeout(browser, 0.5)
+        var hit: AXUIElement?
+        guard
+            AXUIElementCopyElementAtPosition(browser, Float(bounds.midX), Float(bounds.midY), &hit)
+                == .success,
+            var item = hit
+        else { throw WebItemError() }
+
+        for _ in 0..<64 {
+            var role: CFTypeRef?
+            guard
+                AXUIElementCopyAttributeValue(item, kAXRoleAttribute as CFString, &role) == .success
+            else { throw WebItemError() }
+            if role as? String == "AXWebArea" {
+                var window: CFTypeRef?
+                guard
+                    AXUIElementCopyAttributeValue(item, kAXWindowAttribute as CFString, &window)
+                        == .success,
+                    let window, CFGetTypeID(window) == AXUIElementGetTypeID(),
+                    windowTitle(unsafeDowncast(window, to: AXUIElement.self)) == title
+                else { throw WebItemError() }
+                return
+            }
+            var parent: CFTypeRef?
+            guard
+                AXUIElementCopyAttributeValue(item, kAXParentAttribute as CFString, &parent)
+                    == .success,
+                let parent, CFGetTypeID(parent) == AXUIElementGetTypeID()
+            else { throw WebItemError() }
+            item = unsafeDowncast(parent, to: AXUIElement.self)
+        }
+        throw WebItemError()
     }
 
     private static func windowTitle(_ window: AXUIElement) -> String? {

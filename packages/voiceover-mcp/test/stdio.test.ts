@@ -5,16 +5,59 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import type { VoiceOverSession } from '@accesslint/voiceover';
+import type {
+  VoiceOverCommand,
+  VoiceOverCommandReceipt,
+  VoiceOverSession,
+} from '@accesslint/voiceover';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { createGatewayLeases } from '../src/gateway-leases.ts';
 import { runStdio } from '../src/stdio.ts';
 
 function fixtureSession(target: string, close: VoiceOverSession['close']): VoiceOverSession {
+  function run(request: {
+    id: string;
+    command: VoiceOverCommand;
+  }): Promise<VoiceOverCommandReceipt>;
+  function run(
+    request: Parameters<VoiceOverSession['run']>[0],
+  ): ReturnType<VoiceOverSession['run']>;
+  async function run({
+    command,
+  }: Parameters<VoiceOverSession['run']>[0]): ReturnType<VoiceOverSession['run']> {
+    if (command.kind === 'act') {
+      const phrase = command.action === 'vo-activate' ? 'Name, edit text' : 'Name updated';
+      const sample = { timeMs: 1, phrase, voiceOverCursor: 'Name', keyboardCursor: 'Name' };
+
+      return {
+        outcome: 'observed',
+        dispatch: 'sent',
+        actionStatus: 'sent',
+        action: command.action,
+        baseline: { ...sample, phrase: command.text === 'again' ? phrase : 'Heading' },
+        after: sample,
+      };
+    }
+
+    if (command.kind === 'move') {
+      return {
+        outcome: 'completed',
+        dispatch: 'sent',
+        speech: null,
+        source: 'move-announcement',
+        cursorText: 'Reviews link',
+        lastPhrase: null,
+        cursorProgress: 'changed',
+      };
+    }
+
+    return { outcome: 'completed', dispatch: 'sent', speech: 'Fixture', source: 'cursor-text' };
+  }
+
   return {
     url: target,
     signal: new AbortController().signal,
-    capabilities: ['read', 'move'],
+    capabilities: ['read', 'move', 'act'],
     async currentSpeech() {
       return 'Fixture';
     },
@@ -25,21 +68,7 @@ function fixtureSession(target: string, close: VoiceOverSession['close']): Voice
       throw new Error('No desktop required');
     },
     receipt() {},
-    async run({ command }) {
-      if (command.kind === 'move') {
-        return {
-          outcome: 'completed',
-          dispatch: 'sent',
-          speech: null,
-          source: 'move-announcement',
-          cursorText: 'Reviews link',
-          lastPhrase: null,
-          cursorProgress: 'changed',
-        };
-      }
-
-      return { outcome: 'completed', dispatch: 'sent', speech: 'Fixture', source: 'cursor-text' };
-    },
+    run,
     status() {
       return { phase: 'ready', expiresAt: Date.now() + 60_000 };
     },
@@ -111,6 +140,7 @@ test('stdio accepts a new URL per session and reserves the desktop until cleanup
 
     return {
       close,
+      request,
       async call(tool: string, args: object) {
         return (await request('tools/call', { name: 'voiceover_session_' + tool, arguments: args }))
           .structuredContent;
@@ -155,6 +185,44 @@ test('stdio accepts a new URL per session and reserves the desktop until cleanup
   assert.equal(move.lastPhrase, null);
   assert.equal(move.speech, null);
   assert.equal(move.cursorProgress, 'changed');
+  assert.deepEqual(opened.capabilities, ['read', 'move', 'act']);
+  const type = { kind: 'act', action: 'type-test-text' };
+  for (const command of [
+    { kind: 'act', action: 'vo-activate', text: 'extra' },
+    { kind: 'act', action: 'return' },
+    type,
+    ...['', 'line\n', '\t', 'a'.repeat(1025), '\uE007'].map((text) => ({ ...type, text })),
+  ]) {
+    const rejected = await first.request('tools/call', {
+      name: 'voiceover_session_command',
+      arguments: { ...session, commandId: 'invalid', command },
+    });
+    assert.equal(rejected.isError, true);
+  }
+  const activate = await first.call('command', {
+    ...session,
+    commandId: 'activate',
+    command: { kind: 'act', action: 'vo-activate' },
+  });
+  assert.equal(activate.dispatch, 'sent');
+  assert.equal(activate.cursorText, 'Name');
+  assert.equal(activate.lastPhrase, 'Name, edit text');
+  const typed = await first.call('command', {
+    ...session,
+    commandId: 'type',
+    command: { kind: 'act', action: 'type-test-text', text: 'Ada' },
+  });
+  assert.equal(typed.outcome, 'observed');
+  assert.equal(typed.speech, 'Name updated');
+  assert.equal(typed.source, 'action-sample');
+  assert.equal(typed.text, undefined);
+  const stale = await first.call('command', {
+    ...session,
+    commandId: 'again',
+    command: { ...type, text: 'again' },
+  });
+  assert.equal(stale.speech, null);
+  assert.equal(stale.lastPhrase, null);
   await first.call('close', session);
   const receipt = await first.call('status', session);
   assert.equal(receipt.cleanup.status, 'verified');

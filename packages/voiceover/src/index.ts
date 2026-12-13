@@ -1,3 +1,4 @@
+export { appleEventsCommandSchema } from './commands';
 export type { VoiceOverDesktopCommand } from './commands';
 export {
   type PendingReceipt,

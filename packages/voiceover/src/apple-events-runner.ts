@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as z from 'zod';
-import { sampleSchema } from './commands';
+import { type ActResult, type AppleEventsAction, sampleSchema } from './commands';
 import { runNative } from './desktop-helpers';
 import type { createDesktopJournal } from './desktop-lock';
 import { type createDesktopRunner, XCTestCommandError } from './desktop-runner';
 import type { RunnerOperation, RunnerReply, RunnerTarget } from './runner-protocol';
+import type { createSafariTarget } from './safari-target';
 import type { VoiceOverWindow } from './session';
 
 type DesktopRunner = ReturnType<typeof createDesktopRunner>;
@@ -113,7 +114,7 @@ export function createAppleEventsRunner(
   observer: string,
   journal: Pick<
     ReturnType<typeof createDesktopJournal>,
-    'recordMovePending' | 'recordMoveComplete'
+    'recordInputPending' | 'recordInputComplete'
   >,
   focusLost: () => void,
   native = runObserver,
@@ -121,7 +122,7 @@ export function createAppleEventsRunner(
   const events = new EventEmitter();
   let target: Extract<RunnerTarget, { kind: 'safari' }> | undefined;
   let window: VoiceOverWindow | undefined;
-  let active: Promise<RunnerReply> | undefined;
+  let active: Promise<RunnerReply | ActResult> | undefined;
   let sequence = 0;
 
   async function foreground(signal: AbortSignal) {
@@ -162,6 +163,85 @@ export function createAppleEventsRunner(
     return candidate;
   }
 
+  async function sample(targetArguments: string[], signal: AbortSignal) {
+    const value = await native(observer, ['sample', ...targetArguments], signal);
+
+    return { ...sampleSchema.parse(JSON.parse(value)), timeMs: Date.now() };
+  }
+
+  async function act(
+    command: AppleEventsAction,
+    signal: AbortSignal,
+    page: Pick<ReturnType<typeof createSafariTarget>, 'prepareText' | 'verify'>,
+  ): Promise<ActResult> {
+    let actionStatus: ActResult['actionStatus'] = 'not-sent';
+    try {
+      await page.verify(signal);
+      const target = await verify(signal);
+      const targetArguments = [String(target.processId), target.windowTitle];
+      const baseline = await sample(targetArguments, signal);
+      await page.verify(signal);
+      const send =
+        command.action === 'vo-activate'
+          ? () => native(observer, ['activate', ...targetArguments])
+          : await page.prepareText(command.text, signal);
+      if (!send) {
+        return {
+          outcome: 'blocked',
+          actionStatus,
+          message: 'Focus an editable non-password text field on the test page first.',
+        };
+      }
+
+      signal.throwIfAborted();
+      journal.recordInputPending();
+      actionStatus = 'unknown';
+      await send();
+      actionStatus = 'sent';
+      journal.recordInputComplete();
+      let after: ActResult['after'];
+      for (let index = 0; index < 4; index++) {
+        await delay(125, undefined, { signal });
+        after = await sample(targetArguments, signal);
+        await verify(signal);
+        if (after.phrase && after.phrase !== baseline.phrase) {
+          break;
+        }
+      }
+
+      await page.verify(signal);
+
+      return { outcome: 'observed', actionStatus, action: command.action, baseline, after };
+    } catch (error) {
+      if (error instanceof FocusLost || nativeExit(error, 2)) {
+        focusLost();
+      }
+
+      if (actionStatus === 'unknown' && (nativeExit(error, 2) || nativeExit(error, 3))) {
+        actionStatus = 'not-sent';
+        journal.recordInputComplete();
+        if (nativeExit(error, 3)) {
+          return {
+            outcome: 'blocked',
+            actionStatus,
+            message: 'Move to an item on the web page first.',
+          };
+        }
+      }
+
+      return { outcome: 'interrupted', actionStatus, message: 'VoiceOver input was interrupted.' };
+    }
+  }
+
+  async function track<T extends RunnerReply | ActResult>(request: Promise<T>) {
+    active = request;
+    try {
+      return await request;
+    } finally {
+      active = undefined;
+    }
+  }
+
   async function execute(operation: RunnerOperation, signal: AbortSignal): Promise<RunnerReply> {
     let dispatch: RunnerReply['dispatch'] = 'not-sent';
     const reply = { sequence: ++sequence, dispatch: 'sent' as const };
@@ -175,11 +255,7 @@ export function createAppleEventsRunner(
         throw new Error('Recenter is unavailable with Apple Events.');
       }
       const targetArguments = [String(target.processId), target.windowTitle];
-      const sample = async () =>
-        sampleSchema.parse(
-          JSON.parse(await native(observer, ['sample', ...targetArguments], signal)),
-        );
-      const before = await sample();
+      const before = await sample(targetArguments, signal);
       const beforeCursor = before.voiceOverCursor.trim() || null;
       if (operation === 'read') {
         await verify(signal);
@@ -195,17 +271,17 @@ export function createAppleEventsRunner(
       }
 
       signal.throwIfAborted();
-      journal.recordMovePending();
+      journal.recordInputPending();
       dispatch = 'unknown';
       await native(observer, ['move', operation, ...targetArguments]);
       dispatch = 'sent';
-      journal.recordMoveComplete();
+      journal.recordInputComplete();
       signal.throwIfAborted();
       let cursorText: string | null = null;
       let lastPhrase: string | null = null;
       for (let sampleIndex = 0; sampleIndex < 8; sampleIndex++) {
         await delay(125, undefined, { signal });
-        const after = await sample();
+        const after = await sample(targetArguments, signal);
         await verify(signal);
         cursorText = after.voiceOverCursor.trim() || null;
         if (
@@ -232,7 +308,7 @@ export function createAppleEventsRunner(
         focusLost();
         if (nativeExit(error, 2) && dispatch === 'unknown') {
           dispatch = 'not-sent';
-          journal.recordMoveComplete();
+          journal.recordInputComplete();
         }
       }
       throw new XCTestCommandError(error, dispatch);
@@ -287,13 +363,11 @@ export function createAppleEventsRunner(
       await verify(signal);
       events.emit('ready');
     },
-    async request(operation: RunnerOperation, signal: AbortSignal) {
-      active = execute(operation, signal);
-      try {
-        return await active;
-      } finally {
-        active = undefined;
-      }
+    act(...args: Parameters<typeof act>) {
+      return track(act(...args));
+    },
+    request(operation: RunnerOperation, signal: AbortSignal) {
+      return track(execute(operation, signal));
     },
   };
 }

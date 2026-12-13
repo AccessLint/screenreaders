@@ -173,7 +173,7 @@ function cleanupIssue(record: DesktopRecord): string | undefined {
   }
 
   if (record.voiceover.state === 'move-pending') {
-    return 'The previous VoiceOver move did not report completion.';
+    return 'The previous VoiceOver input did not report completion.';
   }
 
   if (record.voiceover.state === 'pending') {
@@ -428,8 +428,8 @@ export function createDesktopJournal(lease: DesktopLease) {
   return {
     file,
     recordXCTest: (xcodebuild: DesktopRecord['xcodebuild']) => persist({ xcodebuild }),
-    recordMovePending: () => persist({ voiceover: { state: 'move-pending' } }),
-    recordMoveComplete: () => persist({ voiceover: { state: 'untouched' } }),
+    recordInputPending: () => persist({ voiceover: { state: 'move-pending' } }),
+    recordInputComplete: () => persist({ voiceover: { state: 'untouched' } }),
     recordSafariStarting: () => persist({ browser: 'safari-pending' }),
     recordSafariClosed: () => persist({ browser: 'closed' }),
     recordEvent,

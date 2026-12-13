@@ -77,6 +77,9 @@ test('the SDK reads and moves in Safari, then restores VoiceOver and releases th
     },
     async confirm() {},
     async verify() {},
+    async prepareText() {
+      throw new Error('Unexpected text input');
+    },
     async close() {
       journal.recordSafariClosed();
     },
@@ -297,6 +300,9 @@ test('cancelling Safari confirmation closes the browser before releasing the des
       signal.throwIfAborted();
     },
     async verify() {},
+    async prepareText() {
+      throw new Error('Unexpected text input');
+    },
     async close() {
       journal.recordSafariClosed();
     },

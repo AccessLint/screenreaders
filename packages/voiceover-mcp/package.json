@@ -1,7 +1,7 @@
 {
   "name": "@accesslint/voiceover-mcp",
   "private": true,
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "VoiceOver service for the AccessLint hosted MCP connector",
   "license": "MIT",
   "type": "module",

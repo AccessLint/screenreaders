@@ -65,6 +65,14 @@ Start a new chat. Use any HTTP or HTTPS URL the VM can reach.
 
 Keep Safari in the foreground inside the VM. After cleanup, you can test another URL or run `voiceover-vm stop`.
 
+### Activate a control and enter text
+
+With VoiceOver MCP 0.3.0 or later, check that the opened session lists `act` in `capabilities`. Use a test page and synthetic data. The page can submit a form when you activate a button, and the text you enter can appear in the transcript.
+
+> On the test form, find the Name field with VoiceOver, activate it, type “Ada” and read the field back. Leave the form unsubmitted and confirm cleanup.
+
+VoiceOver activates the item under its cursor. Safari WebDriver types into the focused field. The worker checks that the original page remains open and ends the session if the URL changes. See the [command examples](MAINTENANCE.md#call-the-mcp-tools-directly).
+
 ### Test a development server on your Mac
 
 For an app running on port `3000`, run this in a separate terminal on your Mac.

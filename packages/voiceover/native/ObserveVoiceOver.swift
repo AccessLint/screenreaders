@@ -54,25 +54,22 @@ private enum ObserveVoiceOver {
                 try VoiceOverDesktop.verifyWindow(processId, arguments[2])
                 output = try JSONEncoder().encode(sample)
             case "move":
-                guard arguments.count == 4, let direction = VoiceOverMove(rawValue: arguments[1]),
-                    let processId = pid_t(arguments[2])
+                guard arguments.count == 4,
+                    let command = VoiceOverCursorCommand(rawValue: arguments[1]),
+                    command != .activate, let processId = pid_t(arguments[2])
                 else {
                     throw ObservationError(message: "Provide a move, Safari PID, and window title.")
                 }
-                _ = try voiceOverEvents()
-                try VoiceOverDesktop.verifyWindow(processId, arguments[3])
-                if reply {
-                    var info = stat()
-                    guard fstat(STDOUT_FILENO, &info) == 0, info.st_nlink > 0 else {
-                        throw ObservationError(message: "The observer request was cancelled.")
-                    }
-                }
-                try direction.send()
+                try send(command, processId: processId, title: arguments[3], reply: reply)
+            case "activate":
+                guard arguments.count == 3, let processId = pid_t(arguments[1])
+                else { throw ObservationError(message: "Provide the Safari PID and window title.") }
+                try send(.activate, processId: processId, title: arguments[2], reply: reply)
             default:
                 throw ObservationError(message: "Unknown observer command.")
             }
         } catch {
-            code = error is ForegroundWindowError ? 2 : EXIT_FAILURE
+            code = error is ForegroundWindowError ? 2 : (error is WebItemError ? 3 : EXIT_FAILURE)
             output = Data("\(error.localizedDescription)\n".utf8)
         }
         if reply {
@@ -85,6 +82,24 @@ private enum ObserveVoiceOver {
             destination.write(output)
         }
         exit(code)
+    }
+
+    private static func send(
+        _ command: VoiceOverCursorCommand, processId: pid_t, title: String, reply: Bool
+    ) throws {
+        let events = try voiceOverEvents()
+        try VoiceOverDesktop.verifyWindow(processId, title)
+        if command == .activate {
+            try VoiceOverDesktop.requireWebItem(events, in: processId, title: title)
+            try VoiceOverDesktop.verifyWindow(processId, title)
+        }
+        if reply {
+            var info = stat()
+            guard fstat(STDOUT_FILENO, &info) == 0, info.st_nlink > 0 else {
+                throw ObservationError(message: "The observer request was cancelled.")
+            }
+        }
+        try command.send()
     }
 
     private static func voiceOverPID() throws -> pid_t {

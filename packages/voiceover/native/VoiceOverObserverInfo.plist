@@ -15,6 +15,6 @@
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Read VoiceOver announcements and move its cursor during Safari accessibility tests.</string>
+    <string>Read VoiceOver announcements, move its cursor, and activate web items during Safari accessibility tests.</string>
 </dict>
 </plist>

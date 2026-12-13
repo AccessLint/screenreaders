@@ -22,6 +22,12 @@ export function parseURL(value: string | URL): string {
 
 const afterLastCharacter = '(?![\\s\\S])';
 
+const testText = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(new RegExp(`^[ -~]+${afterLastCharacter}`));
+
 const actionSchema = z.enum([
   'vo-next',
   'vo-previous',
@@ -43,11 +49,7 @@ const actionSchema = z.enum([
 
 export const voiceOverActionInput = z.strictObject({
   action: actionSchema,
-  text: z
-    .string()
-    .min(1)
-    .max(1024)
-    .regex(new RegExp(`^[ -~]+${afterLastCharacter}`))
+  text: testText
     .optional()
     .describe('Printable ASCII test data. Required only for type-test-text.'),
   observationMs: z
@@ -72,6 +74,17 @@ export const voiceOverActionInput = z.strictObject({
 export const navigationCommandSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('read') }),
   z.strictObject({ kind: z.literal('move'), direction: z.enum(directions) }),
+]);
+
+export const appleEventsActionSchema = z.discriminatedUnion('action', [
+  z.strictObject({ kind: z.literal('act'), action: z.literal('vo-activate') }),
+  z.strictObject({ kind: z.literal('act'), action: z.literal('type-test-text'), text: testText }),
+]);
+export type AppleEventsAction = z.infer<typeof appleEventsActionSchema>;
+
+export const appleEventsCommandSchema = z.union([
+  ...navigationCommandSchema.options,
+  ...appleEventsActionSchema.options,
 ]);
 
 export const desktopCommandSchema = z.discriminatedUnion('kind', [

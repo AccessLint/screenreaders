@@ -1,4 +1,5 @@
 import {
+  appleEventsActionSchema,
   desktopCommandSchema,
   navigationCommandSchema,
   type VoiceOverDesktopCommand,
@@ -90,7 +91,9 @@ export async function openLocalSession(
   const xctest = backend === 'xctest' ? prepareXCTest() : undefined;
   const observer = xctest?.observer ?? (await prepareAppleEvents(openingSignal));
   const journal = createDesktopJournal(acquireDesktopLock());
-  const runner = xctest
+  const runner:
+    | ReturnType<typeof createDesktopRunner>
+    | ReturnType<typeof createAppleEventsRunner> = xctest
     ? createDesktopRunner(xctest.launch, journal, interruptForFocusLoss)
     : createAppleEventsRunner(observer, journal, interruptForFocusLoss);
   const desktopActions = createVoiceOverActions(observer);
@@ -480,9 +483,26 @@ export async function openLocalSession(
 
     let key: string;
     let execute: () => Promise<SessionReceipt>;
-    if (command?.kind === 'act' || command?.kind === 'observe') {
+    if (command?.kind === 'act' && 'act' in runner && safari) {
+      const page = safari;
+      const parsed = appleEventsActionSchema.safeParse(command);
+      if (!parsed.success) {
+        return blocked('Provide vo-activate or type-test-text with printable ASCII test data.');
+      }
+
+      key = JSON.stringify(parsed.data);
+      execute = async () => {
+        const waiting = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+        const result = await runner.act(parsed.data, waiting, page);
+        if (result.outcome === 'interrupted') {
+          void close(result.message ?? 'VoiceOver input was interrupted.');
+        }
+
+        return { ...result, dispatch: result.actionStatus, reason: result.message };
+      };
+    } else if (command?.kind === 'act' || command?.kind === 'observe') {
       if (!xctest) {
-        return blocked('The Apple Events backend supports read and move commands.');
+        return blocked('The Apple Events backend does not support this command.');
       }
       const parsed = desktopCommandSchema.safeParse(command);
       if (!parsed.success) {
@@ -523,7 +543,9 @@ export async function openLocalSession(
   const session: VoiceOverSession | VoiceOverApplicationSession = {
     ...target,
     signal: stop.signal,
-    capabilities: Object.freeze(xctest ? ['read', 'move', 'observe', 'act'] : ['read', 'move']),
+    capabilities: Object.freeze(
+      xctest ? ['read', 'move', 'observe', 'act'] : ['read', 'move', 'act'],
+    ),
 
     async currentSpeech({ signal } = {}) {
       return (await completedCommand({ kind: 'read' }, signal)).speech;

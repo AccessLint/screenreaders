@@ -4,13 +4,18 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   VoiceOverStartupError,
   type VoiceOverCleanup,
-  type VoiceOverCommand,
+  type appleEventsCommandSchema,
   type VoiceOverSession,
 } from '@accesslint/voiceover';
+import type { z } from 'zod/v4';
 import { testUrlSchema } from './config.js';
 
 type OpenSession = (url: URL, options: { signal: AbortSignal }) => Promise<VoiceOverSession>;
-type CommandRequest = { sessionId: string; commandId: string; command: VoiceOverCommand };
+type CommandRequest = {
+  sessionId: string;
+  commandId: string;
+  command: z.infer<typeof appleEventsCommandSchema>;
+};
 type Output = Record<string, unknown>;
 type Lease = {
   id: string;
@@ -252,7 +257,9 @@ export function createGatewayLeases(
         phase: 'ready',
         sessionId: lease.id,
         url: target.href,
-        capabilities: ['read', 'move'],
+        capabilities: session.capabilities.filter(
+          (kind) => kind === 'read' || kind === 'move' || kind === 'act',
+        ),
         expiresAt: lease.expiresAt,
         idleExpiresAt: lease.idleUntil,
       };
@@ -279,6 +286,14 @@ export function createGatewayLeases(
         return { outcome: 'busy', dispatch: 'not-sent' };
       }
 
+      if (!session.capabilities.includes(command.kind)) {
+        return {
+          outcome: 'blocked',
+          dispatch: 'not-sent',
+          reason: 'The worker does not support this command.',
+        };
+      }
+
       lease.idleUntil = Date.now() + idleMs;
       try {
         const reply = await session.run({ id: commandId, command }, { signal });
@@ -286,11 +301,27 @@ export function createGatewayLeases(
           scheduleClose(lease);
         }
 
+        const receipt = { sessionId, commandId, outcome: reply.outcome, dispatch: reply.dispatch };
+        if ('actionStatus' in reply && reply.outcome === 'blocked') {
+          return { ...receipt, reason: reply.message };
+        }
+
+        if ('actionStatus' in reply && reply.outcome === 'observed') {
+          const phrase = reply.after?.phrase;
+          const lastPhrase = phrase?.trim() && phrase !== reply.baseline?.phrase ? phrase : null;
+
+          return {
+            ...receipt,
+            action: reply.action,
+            cursorText: reply.after?.voiceOverCursor.trim() || null,
+            lastPhrase,
+            speech: lastPhrase,
+            source: 'action-sample',
+          };
+        }
+
         return {
-          sessionId,
-          commandId,
-          outcome: reply.outcome,
-          dispatch: reply.dispatch,
+          ...receipt,
           speech: 'speech' in reply ? reply.speech : undefined,
           source: 'source' in reply ? reply.source : undefined,
           cursorText: 'cursorText' in reply ? reply.cursorText : undefined,
