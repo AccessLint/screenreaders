@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import {
   linkSync,
   lstatSync,
@@ -14,10 +14,13 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod/v4';
 import { configSchema } from './config.js';
+import { deviceGrant, enrollmentClient, grantRejection } from './device-grant.js';
 
 const origin = z.url({ protocol: /^https$/ }).refine((value) => new URL(value).origin === value);
 const enrollment = z.strictObject({
   railsUrl: origin,
+  pending: deviceGrant.optional(),
+  registered: z.boolean().optional(),
   secret: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
 export const defaultFile = join(
@@ -34,21 +37,18 @@ export function readEnrollment(path: string) {
   return enrollment.parse(JSON.parse(readFileSync(path, 'utf8')));
 }
 
-export function startEnrollment(path: string, requestedOrigin?: string, previousSecret?: string) {
-  const railsUrl = origin.parse(requestedOrigin ?? 'https://app.accesslint.com');
+type Enrollment = z.infer<typeof enrollment>;
+
+function saveEnrollment(path: string, value: Enrollment, previousSecret?: string) {
   const directory = dirname(resolve(path));
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temporary = mkdtempSync(join(directory, '.enrollment-'));
   try {
     const file = join(temporary, 'credential');
-    writeFileSync(
-      file,
-      JSON.stringify({ railsUrl, secret: randomBytes(32).toString('base64url') }),
-      { mode: 0o600 },
-    );
+    writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
     if (previousSecret) {
       const current = readEnrollment(path);
-      if (current.secret !== previousSecret || current.railsUrl !== railsUrl) {
+      if (current.secret !== previousSecret || current.railsUrl !== value.railsUrl) {
         throw new Error('The saved enrollment changed. Run enrollment again.');
       }
       renameSync(file, path);
@@ -64,17 +64,55 @@ export function startEnrollment(path: string, requestedOrigin?: string, previous
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
+}
+
+export function startEnrollment(path: string, requestedOrigin?: string, previousSecret?: string) {
+  const railsUrl = origin.parse(requestedOrigin ?? 'https://app.accesslint.com');
+  saveEnrollment(path, { railsUrl, secret: randomBytes(32).toString('base64url') }, previousSecret);
   const saved = readEnrollment(path);
   if (requestedOrigin && saved.railsUrl !== railsUrl) {
     throw new Error('This enrollment already belongs to a different Rails origin.');
   }
   const link = new URL('/settings/voiceover_workers', saved.railsUrl);
-  link.searchParams.set(
-    'pairing_token',
-    createHash('sha256').update(saved.secret).digest('base64url'),
-  );
 
   return { saved, link };
+}
+
+function markRegistered(path: string, { railsUrl, secret }: Enrollment) {
+  saveEnrollment(path, { railsUrl, secret, registered: true }, secret);
+}
+
+async function pair(path: string, saved: Enrollment, link: URL) {
+  if (saved.registered) {
+    throw new Error(
+      'AccessLint no longer authorizes this Mac. Check access or run voiceover-mcp enroll --renew.',
+    );
+  }
+  const { railsUrl, secret } = saved;
+  const client = enrollmentClient(railsUrl);
+  const pending =
+    saved.pending && saved.pending.expiresAt > Date.now() ? saved.pending : await client.request();
+  if (pending.verification_uri !== link.href) {
+    throw new Error('Unexpected Mac approval URL from AccessLint.');
+  }
+
+  if (pending !== saved.pending) {
+    saveEnrollment(path, { railsUrl, secret, pending }, secret);
+  }
+
+  console.log(`Enter ${pending.user_code} at ${link.href} to approve this Mac.`);
+  const accessToken = await client.authorize(pending).catch((error: unknown) => {
+    const rejection = grantRejection(error);
+    if (!rejection && Date.now() < pending.expiresAt) {
+      throw error;
+    }
+
+    saveEnrollment(path, { railsUrl, secret }, secret);
+    throw rejection ?? new Error('The verification code expired. Run enrollment again.');
+  });
+  saveEnrollment(path, { railsUrl, secret }, secret);
+  await client.register(accessToken, secret);
+  markRegistered(path, saved);
 }
 
 const assigned = z.object({
@@ -91,7 +129,7 @@ const assigned = z.object({
 });
 
 export async function checkIn(
-  saved: z.infer<typeof enrollment>,
+  saved: Enrollment,
   body: Record<string, unknown>,
   signal: AbortSignal,
 ) {
@@ -106,6 +144,12 @@ export async function checkIn(
     return { status: reply.status } as const;
   }
 
+  if (reply.status === 503) {
+    throw new Error(
+      'Tunnel unavailable. Check Settings → Connect a Mac and retry provisioning if it failed.',
+    );
+  }
+
   if (reply.status !== 200) {
     throw new Error(`Rails tunnel enrollment returned HTTP ${reply.status}.`);
   }
@@ -118,8 +162,7 @@ export async function enroll(
   { railsUrl, renew }: { railsUrl?: string; renew?: boolean } = {},
 ) {
   let { saved, link } = startEnrollment(path, railsUrl);
-  const signal = AbortSignal.timeout(10 * 60_000);
-  let reply = await checkIn(saved, {}, signal);
+  let reply = await checkIn(saved, {}, AbortSignal.timeout(10_000));
   if (renew) {
     if (reply.status !== 401) {
       throw new Error('Disconnect this Mac in AccessLint before renewing its enrollment.');
@@ -128,16 +171,23 @@ export async function enroll(
   }
 
   if (reply.status === 401) {
-    console.log(`Approve this Mac in your browser: ${link.href}`);
+    await pair(path, saved, link);
+    reply = await checkIn(saved, {}, AbortSignal.timeout(10_000));
+  } else if (!saved.registered) {
+    markRegistered(path, saved);
   }
-  let provisioning = false;
-  while (reply.status !== 200) {
-    if (reply.status === 202 && !provisioning) {
-      console.log('Mac approved. Provisioning its tunnel.');
-      provisioning = true;
-    }
+
+  if (reply.status === 202) {
+    console.log('Mac approved. Provisioning its tunnel.');
+  }
+  const signal = AbortSignal.timeout(10 * 60_000);
+  while (reply.status === 202) {
     await delay(2000, undefined, { signal });
     reply = await checkIn(saved, {}, signal);
+  }
+
+  if (reply.status !== 200) {
+    throw new Error('Rails no longer authorizes this worker.');
   }
   console.log(`Tunnel provisioned: ${reply.assignment.resource}`);
 }
