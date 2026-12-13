@@ -100,7 +100,7 @@ set -eo pipefail
   /usr/bin/awk '$1 == "Safari" && !/ --automation( |$)/ { exit 1 }'
 GUEST
   then
-    fail "Could not confirm Safari is ready for automation. Quit Safari in $1 and reconnect VoiceOver Lab."
+    fail "Could not confirm Safari is ready for automation. Quit Safari in $1 and reconnect Screen Reader Lab."
   fi
 }
 

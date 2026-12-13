@@ -25,7 +25,7 @@ Completed Apple Events reads and moves expose both `cursorText` and `lastPhrase`
 
 The Apple Events backend accepts two `act` commands. Use `{ kind: 'act', action: 'vo-activate' }` to perform the default action under the VoiceOver cursor. The observer checks that the center of the cursor is over web content in the marked window. Use `{ kind: 'act', action: 'type-test-text', text: 'Ada' }` to send printable ASCII test data to the focused editable field through Safari WebDriver. The receipt includes the baseline and the sample after input. Never use credentials or other sensitive data.
 
-This backend checks that the Safari automation window remains in front and on its starting URL. Navigating away ends the session even if activation succeeded. Use a dedicated test desktop. For agent-driven tests in a local VM, see [VoiceOver Lab](../voiceover-mcp/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../voiceover-mcp/README.md#use-the-hosted-mcp).
+This backend checks that the Safari automation window remains in front and on its starting URL. Navigating away ends the session even if activation succeeded. Use a dedicated test desktop. For agent-driven tests in a local VM, see [Screen Reader Lab](../voiceover-mcp/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../voiceover-mcp/README.md#use-the-hosted-mcp).
 
 Run your script in the logged-in desktop session on the Mac you want to test. The SDK builds the XCTest runner and Swift observation helper on first use and caches them under `~/Library/Caches/com.accesslint.voiceover/xcode`. Allow extra time for the first run. Playwright and Vitest use the same local SDK.
 
