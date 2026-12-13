@@ -72,7 +72,7 @@ try {
       '-target', 'arm64-apple-macos27.0',
       '-swift-version', '6',
       '-parse-as-library', '-Osize', '-whole-module-optimization',
-      ...['VoiceOverAppleEvents.swift', 'VoiceOverDesktop.swift', 'ObserveVoiceOver.swift'].map(
+      ...['VoiceOverAppleEvents.swift', 'VoiceOverDesktop.swift', 'VoiceOverRotor.swift', 'ObserveVoiceOver.swift'].map(
         (file) => join(native, file),
       ),
       '-o', join(executable, 'voiceover-observer'),

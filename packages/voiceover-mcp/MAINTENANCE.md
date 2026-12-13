@@ -8,6 +8,7 @@ For installation and a first session, see the [VoiceOver MCP README](README.md).
 2. Call `voiceover_session_command` with `sessionId`, a new `commandId`, and a `command`. Reuse a command ID only to retry the same command.
    - `{"kind":"read"}` reads the current item.
    - `{"kind":"move","direction":"forward"}` moves to the next item.
+   - When the opened session lists `rotor`, send `{"kind":"rotor","action":"open"}` from a web item. Check for `rotorOpen: true`. Use `next-list` or `previous-list` to change lists, then `next-item` or `previous-item` to browse. Use `select` to jump or `cancel` to dismiss. Each step takes a new command ID. Read the destination after `rotorOpen` becomes false.
    - When the opened session lists `act`, `{"kind":"act","action":"vo-activate"}` asks VoiceOver to perform the current web item's default action.
    - To enter text, activate the field, then send `{"kind":"act","action":"type-test-text","text":"Ada"}` with a new command ID. Safari WebDriver types at the selection in the focused editable field. It preserves existing text outside the selection. Use 1–1,024 printable ASCII characters of synthetic data. Text entry excludes password fields and fields inside iframes. Text can appear in cursor and speech results.
 3. Call `voiceover_session_close` with `sessionId`. Poll `voiceover_session_status` with the same ID until the phase is `closed` and check that `cleanup.status` is `verified`.
@@ -34,6 +35,8 @@ The [native observer](../voiceover/native/ObserveVoiceOver.swift) sends separate
 On a read, `speech` is the cursor text (`source: "cursor-text"`). A matching `lastPhrase` may have been spoken earlier. On a move, `speech` is the fresh matching phrase (`source: "move-announcement"`). If the cursor changes without a matching new phrase, `cursorText` still identifies the item and both `speech` and `lastPhrase` are `null`. A missing match does not establish that VoiceOver was silent.
 
 An action returns `outcome: "observed"` after the worker samples the cursor. With `source: "action-sample"`, `speech` and `lastPhrase` contain a changed phrase or `null`. The phrase can reflect earlier activity. Read the control again to check the result. A dispatch of `sent` confirms delivery only. If a link or form leaves the starting URL, the action can report `interrupted` with `dispatch: "sent"` and the session closes. Never repeat a possibly delivered action with a fresh ID.
+
+While the rotor is open, `cursorText` can still identify the page item. Use `lastPhrase` to follow the menu and treat a null phrase as inconclusive. The [observer](../voiceover/native/VoiceOverRotor.swift) uses Control-Option-U and checks the system menu window before sending each navigation key. macOS 27.2 draws this menu in AccessibilityVisualsAgent at window layer 2999. Verify that identity and the default keyboard shortcut when testing new macOS versions.
 
 ## Manage a local VM
 

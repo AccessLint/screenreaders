@@ -269,7 +269,7 @@ export function createGatewayLeases(
         sessionId: lease.id,
         url: target.href,
         capabilities: session.capabilities.filter(
-          (kind) => kind === 'read' || kind === 'move' || kind === 'act',
+          (kind) => kind === 'read' || kind === 'move' || kind === 'act' || kind === 'rotor',
         ),
         expiresAt: lease.expiresAt,
         idleExpiresAt: lease.idleUntil,
@@ -328,6 +328,7 @@ export function createGatewayLeases(
           const observed = {
             ...receipt,
             action: reply.action,
+            ...(reply.rotorOpen !== undefined && { rotorOpen: reply.rotorOpen }),
             cursorText: reply.after?.voiceOverCursor.trim() || null,
             lastPhrase,
             speech: lastPhrase,
@@ -342,6 +343,7 @@ export function createGatewayLeases(
 
         const output = {
           ...receipt,
+          ...(reply.outcome === 'blocked' && { reason: reply.reason }),
           speech: 'speech' in reply ? reply.speech : undefined,
           source: 'source' in reply ? reply.source : undefined,
           cursorText: 'cursorText' in reply ? reply.cursorText : undefined,

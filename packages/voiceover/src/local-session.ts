@@ -2,6 +2,7 @@ import {
   appleEventsActionSchema,
   desktopCommandSchema,
   navigationCommandSchema,
+  rotorCommandSchema,
   type VoiceOverDesktopCommand,
 } from './commands';
 import {
@@ -342,6 +343,10 @@ export async function openLocalSession(
     let window: VoiceOverWindow | undefined;
 
     try {
+      if ('rotorOpen' in runner && runner.rotorOpen && op !== 'scope' && op !== 'read') {
+        return blocked('Select an item or cancel the rotor before moving the cursor.');
+      }
+
       await safari?.verify(signal);
       checkOpen();
       const reply: RunnerReply = await runner.request(op, signal);
@@ -483,11 +488,12 @@ export async function openLocalSession(
 
     let key: string;
     let execute: () => Promise<SessionReceipt>;
-    if (command?.kind === 'act' && 'act' in runner && safari) {
+    if ((command?.kind === 'act' || command?.kind === 'rotor') && 'act' in runner && safari) {
       const page = safari;
-      const parsed = appleEventsActionSchema.safeParse(command);
+      const schema = command.kind === 'rotor' ? rotorCommandSchema : appleEventsActionSchema;
+      const parsed = schema.safeParse(command);
       if (!parsed.success) {
-        return blocked('Provide vo-activate or type-test-text with printable ASCII test data.');
+        return blocked('Provide a supported Apple Events action or rotor command.');
       }
 
       key = JSON.stringify(parsed.data);
@@ -500,6 +506,8 @@ export async function openLocalSession(
 
         return { ...result, dispatch: result.actionStatus, reason: result.message };
       };
+    } else if (command?.kind === 'rotor') {
+      return blocked('Rotor commands require the Apple Events backend.');
     } else if (command?.kind === 'act' || command?.kind === 'observe') {
       if (!xctest) {
         return blocked('The Apple Events backend does not support this command.');
@@ -553,7 +561,7 @@ export async function openLocalSession(
     ...(!xctest && safari && { preview }),
     signal: stop.signal,
     capabilities: Object.freeze(
-      xctest ? ['read', 'move', 'observe', 'act'] : ['read', 'move', 'act'],
+      xctest ? ['read', 'move', 'observe', 'act'] : ['read', 'move', 'act', 'rotor'],
     ),
 
     async currentSpeech({ signal } = {}) {

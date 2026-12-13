@@ -6,6 +6,7 @@ import {
   type ActResult,
   type ObserveResult,
   type VoiceOverDesktopCommand,
+  type VoiceOverRotorCommand,
 } from './commands';
 
 export type VoiceOverCommand = z.infer<typeof navigationCommandSchema>;
@@ -42,7 +43,7 @@ export type VoiceOverDesktopCommandReceipt = (ObserveResult | ActResult | Reject
   scopeLost?: true;
 };
 
-export type SessionCommand = VoiceOverCommand | VoiceOverDesktopCommand;
+export type SessionCommand = VoiceOverCommand | VoiceOverDesktopCommand | VoiceOverRotorCommand;
 export type SessionReceipt = VoiceOverCommandReceipt | VoiceOverDesktopCommandReceipt;
 
 export interface VoiceOverSessionStatus {

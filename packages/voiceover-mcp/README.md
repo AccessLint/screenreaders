@@ -70,6 +70,14 @@ Start a new chat. Use any HTTP or HTTPS URL the VM can reach.
 
 Keep Safari in the foreground inside the VM. After cleanup, you can test another URL or run `voiceover-vm stop`.
 
+### Browse the web rotor
+
+With `voiceover-vm` 0.7.0 or later on the host and `voiceover-mcp` 0.5.0 or later in the guest, the session advertises `rotor`. Try this on a page with several headings.
+
+> Open the VoiceOver rotor, find the Headings list and move to its second item. Select it, read back the destination and confirm cleanup.
+
+To upgrade an existing working VM, close active sessions first. Run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` on the host. Inside the VM, run `brew update` and `brew upgrade accesslint/tap/voiceover-mcp`. Run `voiceover-vm doctor` on the host and reconnect your client.
+
 ### Watch a session
 
 In an MCP Apps client, opening a local or hosted session displays the Screen Reader Lab widget. It shows the latest cursor text and speech sample. Select **Watch live** to see the Safari test window and any VoiceOver overlays in the guest. You don’t need to select a window on your Mac. Keep private information out of the guest and the test page.

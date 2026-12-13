@@ -215,13 +215,24 @@ test.each(['acknowledged', 'unconfirmed'])(
   },
 );
 
-async function startActionRunner(activationError?: Error) {
+async function startActionRunner(
+  activationError?: Error,
+  rotorAction?: (action: string) => string,
+) {
   const stop = new AbortController();
   const sent: string[][] = [];
+  let pending = false;
   let windowTitle = 'marker';
   const runner = createAppleEventsRunner(
     'observer',
-    { recordInputPending() {}, recordInputComplete() {} },
+    {
+      recordInputPending() {
+        pending = true;
+      },
+      recordInputComplete() {
+        pending = false;
+      },
+    },
     () => stop.abort(),
     async (_, [command, ...args]) => {
       if (command === 'window') {
@@ -241,6 +252,10 @@ async function startActionRunner(activationError?: Error) {
       }
       sent.push([String(command), ...args]);
 
+      if (command === 'rotor' && rotorAction) {
+        return rotorAction(String(args[0]));
+      }
+
       return command === 'preview' ? '/9j/fixture' : '';
     },
   );
@@ -255,6 +270,9 @@ async function startActionRunner(activationError?: Error) {
   return {
     runner,
     sent,
+    get pending() {
+      return pending;
+    },
     signal: stop.signal,
     loseFocus() {
       windowTitle = 'Different page';
@@ -265,6 +283,90 @@ async function startActionRunner(activationError?: Error) {
     },
   };
 }
+
+const rotorPage = {
+  async verify() {},
+  async prepareText() {
+    throw new Error('Rotor commands must not type in Safari.');
+  },
+};
+
+test('rotor commands bind to the opened VoiceOver window and block unrelated input', async () => {
+  const fixture = await startActionRunner(undefined, (action) =>
+    action === 'select' ? 'null' : '42',
+  );
+  const { runner, signal, sent, close } = fixture;
+  const open = { kind: 'rotor', action: 'open' } as const;
+  const select = { kind: 'rotor', action: 'select' } as const;
+  try {
+    expect(await runner.act(select, signal, rotorPage)).toMatchObject({ actionStatus: 'not-sent' });
+    expect(await runner.act(open, signal, rotorPage)).toMatchObject({
+      outcome: 'observed',
+      rotorOpen: true,
+    });
+    expect(fixture.pending).toBe(true);
+    for (const command of [
+      open,
+      { kind: 'act', action: 'vo-activate' },
+      { kind: 'act', action: 'type-test-text', text: 'Ada' },
+    ] as const) {
+      expect(await runner.act(command, signal, rotorPage)).toMatchObject({
+        outcome: 'blocked',
+        actionStatus: 'not-sent',
+      });
+    }
+    await runner.act({ kind: 'rotor', action: 'next-item' }, signal, rotorPage);
+    expect(await runner.act(select, signal, rotorPage)).toMatchObject({
+      outcome: 'observed',
+      rotorOpen: false,
+    });
+    expect(fixture.pending).toBe(false);
+    expect(sent).toEqual([
+      ['rotor', 'open', '123', 'marker', '0'],
+      ['rotor', 'next-item', '123', 'marker', '42'],
+      ['rotor', 'select', '123', 'marker', '42'],
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+test('an externally dismissed rotor blocks selection and releases its window', async () => {
+  const fixture = await startActionRunner(undefined, (action) => {
+    if (action === 'open') {
+      return '42';
+    }
+    throw Object.assign(new Error('Gone'), { code: 4 });
+  });
+  const { runner, signal, close } = fixture;
+  try {
+    await runner.act({ kind: 'rotor', action: 'open' }, signal, rotorPage);
+    expect(await runner.act({ kind: 'rotor', action: 'select' }, signal, rotorPage)).toMatchObject({
+      outcome: 'blocked',
+      actionStatus: 'not-sent',
+    });
+    expect(fixture.pending).toBe(false);
+    expect(runner.rotorOpen).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
+test('closing a session dismisses its rotor and requires verified dismissal', async () => {
+  for (const dismissed of [true, false]) {
+    const fixture = await startActionRunner(undefined, (action) =>
+      action === 'cancel' && dismissed ? 'null' : '42',
+    );
+    await fixture.runner.act({ kind: 'rotor', action: 'open' }, fixture.signal, rotorPage);
+    if (dismissed) {
+      await fixture.close();
+    } else {
+      await expect(fixture.close()).rejects.toThrow('rotor remained open');
+    }
+    expect(fixture.sent.at(-1)).toEqual(['rotor', 'cancel', '123', 'marker', '42']);
+    expect(fixture.pending).toBe(!dismissed);
+  }
+});
 
 test('preview checks the page around capture and withholds a frame after navigation', async () => {
   const { runner, signal, sent, close } = await startActionRunner();
