@@ -51,6 +51,14 @@ console.log(speech);
 
 For test runner integrations, see the [Playwright](../voiceover-playwright/README.md) and [Vitest](../voiceover-vitest/README.md) fixtures.
 
+### Navigate the web rotor
+
+In a Safari session with `{ backend: 'apple-events' }`, check that `session.capabilities` includes `rotor`. Move to an item on the page and call `session.run({ id: 'open', command: { kind: 'rotor', action: 'open' } })`. The observer uses the default Control-Option-U shortcut. Keep Safari in front and leave the keyboard idle during the session.
+
+Check `rotorOpen` on the observed receipt. While it is true, use `next-list` or `previous-list` to change lists and `next-item` or `previous-item` to browse items. Each action needs its own command ID. The highlighted item can appear in `after.phrase` while the VoiceOver cursor still points at the page. Lists and their order depend on the page and VoiceOver settings.
+
+Use `select` to jump to the highlighted item or `cancel` to dismiss the menu. Read the cursor after the menu closes to confirm the destination. The session blocks ordinary movement, activation and typing while the rotor is open. Closing the session also dismisses its open rotor.
+
 ### Test a foreground macOS app
 
 Bring the intended app window to the foreground, then pass its application bundle identifier to `withVoiceOver()` or `openVoiceOver()`. Both accept a bundle ID string or an object such as `{ applicationId: 'com.apple.TextEdit' }`.

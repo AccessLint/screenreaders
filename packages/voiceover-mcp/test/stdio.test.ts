@@ -25,6 +25,17 @@ function fixtureSession(target: string, close: VoiceOverSession['close']): Voice
   async function run({
     command,
   }: Parameters<VoiceOverSession['run']>[0]): ReturnType<VoiceOverSession['run']> {
+    if (command.kind === 'rotor') {
+      return {
+        outcome: 'observed',
+        dispatch: 'sent',
+        actionStatus: 'sent',
+        action: command.action,
+        rotorOpen: command.action !== 'select' && command.action !== 'cancel',
+        after: { timeMs: 1, phrase: 'Headings', voiceOverCursor: 'Name', keyboardCursor: '' },
+      };
+    }
+
     if (command.kind === 'act') {
       const phrase = command.action === 'vo-activate' ? 'Name, edit text' : 'Name updated';
       const sample = { timeMs: 1, phrase, voiceOverCursor: 'Name', keyboardCursor: 'Name' };
@@ -60,7 +71,7 @@ function fixtureSession(target: string, close: VoiceOverSession['close']): Voice
       return '/9j/fixture';
     },
     signal: new AbortController().signal,
-    capabilities: ['read', 'move', 'act'],
+    capabilities: ['read', 'move', 'act', 'rotor'],
     async currentSpeech() {
       return 'Fixture';
     },
@@ -211,11 +222,31 @@ test('stdio accepts a new URL per session and reserves the desktop until cleanup
   assert.equal((await widget()).frame, '/9j/fixture');
   assert.equal((await widget(false)).frame, undefined);
   assert.equal((await first.call('status', session)).idleExpiresAt, before.idleExpiresAt);
-  assert.deepEqual(opened.capabilities, ['read', 'move', 'act']);
+  assert.deepEqual(opened.capabilities, ['read', 'move', 'act', 'rotor']);
+  for (const action of [
+    'open',
+    'next-list',
+    'previous-list',
+    'next-item',
+    'previous-item',
+    'select',
+    'cancel',
+  ]) {
+    const result = await first.call('command', {
+      ...session,
+      commandId: action,
+      command: { kind: 'rotor', action },
+    });
+    assert.equal(result.action, action);
+    assert.equal(result.rotorOpen, action !== 'select' && action !== 'cancel');
+    assert.equal(result.lastPhrase, 'Headings');
+  }
   const type = { kind: 'act', action: 'type-test-text' };
   for (const command of [
     { kind: 'act', action: 'vo-activate', text: 'extra' },
     { kind: 'act', action: 'return' },
+    { kind: 'rotor', action: 'return' },
+    { kind: 'rotor', action: 'open', text: 'extra' },
     type,
     ...['', 'line\n', '\t', 'a'.repeat(1025), '\uE007'].map((text) => ({ ...type, text })),
   ]) {

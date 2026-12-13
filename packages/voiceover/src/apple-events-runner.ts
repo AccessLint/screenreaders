@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as z from 'zod';
-import { type ActResult, type AppleEventsAction, sampleSchema } from './commands';
+import {
+  type ActResult,
+  type AppleEventsAction,
+  sampleSchema,
+  type VoiceOverRotorCommand,
+} from './commands';
 import { runNative } from './desktop-helpers';
 import type { createDesktopJournal } from './desktop-lock';
 import { type createDesktopRunner, XCTestCommandError } from './desktop-runner';
@@ -25,6 +30,8 @@ class FocusLost extends Error {}
 
 const foregroundLost = 2;
 const outsideWebArea = 3;
+const missingRotor = 4;
+const rotorWindow = z.int().positive().nullable();
 
 function nativeExit(error: unknown, code: number) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
@@ -160,6 +167,7 @@ export function createAppleEventsRunner(
   let window: VoiceOverWindow | undefined;
   let verifyPage: ((signal: AbortSignal) => Promise<void>) | undefined;
   let active: Promise<RunnerReply | ActResult> | undefined;
+  let rotor: { id: number; dismiss: () => Promise<void> } | undefined;
   let sequence = 0;
 
   async function foreground(signal: AbortSignal) {
@@ -238,23 +246,81 @@ export function createAppleEventsRunner(
         try {
           await deliver();
         } catch (error) {
-          if (nativeExit(error, foregroundLost) || nativeExit(error, outsideWebArea)) {
+          if (nativeExit(error, missingRotor)) {
+            rotor = undefined;
+          }
+
+          if (
+            nativeExit(error, foregroundLost) ||
+            nativeExit(error, outsideWebArea) ||
+            nativeExit(error, missingRotor)
+          ) {
             status = 'not-sent';
-            journal.recordInputComplete();
+            if (!rotor) {
+              journal.recordInputComplete();
+            }
           }
           throw error;
         }
         status = 'sent';
+        if (!rotor) {
+          journal.recordInputComplete();
+        }
+      },
+    };
+  }
+
+  async function sendRotor(
+    action: VoiceOverRotorCommand['action'],
+    targetArguments: string[],
+    page: Pick<ReturnType<typeof createSafariTarget>, 'verify'>,
+  ) {
+    const send = async (operation: VoiceOverRotorCommand['action'], id: number) => {
+      const reply = await native(observer, ['rotor', operation, ...targetArguments, String(id)]);
+
+      return rotorWindow.parse(JSON.parse(reply));
+    };
+    const id = await send(action, rotor?.id ?? 0);
+    if (id === null) {
+      rotor = undefined;
+
+      return;
+    }
+    rotor = {
+      id,
+      async dismiss() {
+        await page.verify(AbortSignal.timeout(3000));
+        try {
+          if ((await send('cancel', id)) !== null) {
+            throw new Error('The VoiceOver rotor remained open.');
+          }
+        } catch (error) {
+          if (!nativeExit(error, missingRotor)) {
+            throw error;
+          }
+        }
         journal.recordInputComplete();
       },
     };
   }
 
   async function act(
-    command: AppleEventsAction,
+    command: AppleEventsAction | VoiceOverRotorCommand,
     signal: AbortSignal,
     page: Pick<ReturnType<typeof createSafariTarget>, 'prepareText' | 'verify'>,
   ): Promise<ActResult> {
+    if (rotor && (command.kind !== 'rotor' || command.action === 'open')) {
+      return {
+        outcome: 'blocked',
+        actionStatus: 'not-sent',
+        message: 'Select an item or cancel the open rotor first.',
+      };
+    }
+
+    if (!rotor && command.kind === 'rotor' && command.action !== 'open') {
+      return { outcome: 'blocked', actionStatus: 'not-sent', message: 'Open the rotor first.' };
+    }
+
     const input = inputDelivery(signal);
     try {
       await page.verify(signal);
@@ -263,9 +329,11 @@ export function createAppleEventsRunner(
       const baseline = await sample(targetArguments, signal);
       await page.verify(signal);
       const send =
-        command.action === 'vo-activate'
-          ? () => native(observer, ['activate', ...targetArguments])
-          : await page.prepareText(command.text, signal);
+        command.kind === 'rotor'
+          ? () => sendRotor(command.action, targetArguments, page)
+          : command.action === 'vo-activate'
+            ? () => native(observer, ['activate', ...targetArguments])
+            : await page.prepareText(command.text, signal);
       if (!send) {
         return {
           outcome: 'blocked',
@@ -292,6 +360,7 @@ export function createAppleEventsRunner(
         outcome: 'observed',
         actionStatus: input.status,
         action: command.action,
+        ...(command.kind === 'rotor' && { rotorOpen: !!rotor }),
         baseline,
         after,
       };
@@ -302,6 +371,17 @@ export function createAppleEventsRunner(
 
       if (error instanceof FocusLost || nativeExit(error, foregroundLost)) {
         focusLost();
+      }
+
+      if (nativeExit(error, missingRotor) && input.status === 'not-sent') {
+        return {
+          outcome: 'blocked',
+          actionStatus: input.status,
+          message:
+            command.action === 'open'
+              ? 'Dismiss the existing menu first.'
+              : 'The rotor is no longer open.',
+        };
       }
 
       if (nativeExit(error, outsideWebArea) && input.status === 'not-sent') {
@@ -431,6 +511,7 @@ export function createAppleEventsRunner(
         }
       } finally {
         await active?.catch(() => {});
+        await rotor?.dismiss();
       }
     },
     async waitForTargetMatch(signal: AbortSignal) {
@@ -462,13 +543,21 @@ export function createAppleEventsRunner(
       await page.verify(signal);
       const frame = await native(
         observer,
-        ['preview', String(window.processId), window.windowTitle],
+        [
+          'preview',
+          String(window.processId),
+          window.windowTitle,
+          ...(rotor ? [String(rotor.id)] : []),
+        ],
         signal,
       );
       await page.verify(signal);
       signal.throwIfAborted();
 
       return frame ? z.string().startsWith('/9j/').parse(frame) : null;
+    },
+    get rotorOpen() {
+      return !!rotor;
     },
     act(...args: Parameters<typeof act>) {
       return track(act(...args));

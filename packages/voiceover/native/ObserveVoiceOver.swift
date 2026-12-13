@@ -52,9 +52,10 @@ private enum ObserveVoiceOver {
                         message: "Grant the observer Screen Recording in this guest and retry.")
                 }
             case "preview":
-                guard arguments.count == 3, let processId = pid_t(arguments[1])
+                guard (3...4).contains(arguments.count), let processId = pid_t(arguments[1])
                 else { throw ObservationError(message: "Provide the Safari PID and window title.") }
-                output = try await preview(processId, arguments[2])
+                let menu = arguments.count == 4 ? CGWindowID(arguments[3]) : nil
+                output = try await preview(processId, arguments[2], menu)
             case "window":
                 let window = try VoiceOverDesktop.foregroundWindow()
                 output = try JSONEncoder().encode(window)
@@ -78,9 +79,27 @@ private enum ObserveVoiceOver {
                 guard arguments.count == 3, let processId = pid_t(arguments[1])
                 else { throw ObservationError(message: "Provide the Safari PID and window title.") }
                 try send(.activate, processId: processId, title: arguments[2], reply: reply)
+            case "rotor":
+                guard arguments.count == 5,
+                    let command = VoiceOverRotor(rawValue: arguments[1]),
+                    let processId = pid_t(arguments[2]), let window = CGWindowID(arguments[4])
+                else { throw ObservationError(message: "Provide a rotor action and window.") }
+                let title = arguments[3]
+                let events = try voiceOverEvents()
+                try VoiceOverDesktop.verifyWindow(processId, title)
+                if command == .open {
+                    try VoiceOverDesktop.requireWebItem(events, in: processId, title: title)
+                }
+                let menu = try await command.send(window: window) {
+                    try VoiceOverDesktop.verifyWindow(processId, title)
+                    try verifyRequest(reply)
+                }
+                output = try JSONEncoder().encode(menu)
             default:
                 throw ObservationError(message: "Unknown observer command.")
             }
+        } catch is MissingRotorError {
+            code = 4
         } catch {
             code = error is ForegroundWindowError ? 2 : (error is WebItemError ? 3 : EXIT_FAILURE)
             output = Data("\(error.localizedDescription)\n".utf8)
@@ -97,7 +116,9 @@ private enum ObserveVoiceOver {
         exit(code)
     }
 
-    private static func preview(_ processId: pid_t, _ title: String) async throws -> Data {
+    private static func preview(_ processId: pid_t, _ title: String, _ menu: CGWindowID?)
+        async throws -> Data
+    {
         try VoiceOverDesktop.verifyWindow(processId, title)
         guard CGPreflightScreenCaptureAccess() else { return Data() }
         let content = try await SCShareableContent.excludingDesktopWindows(
@@ -111,8 +132,10 @@ private enum ObserveVoiceOver {
 
         let region = display.frame.intersection(browser.frame)
         let voiceOver = try voiceOverPID()
+        let rotor = try menu.flatMap { try VoiceOverRotor.windows().contains($0) ? $0 : nil }
         let overlays = content.windows.filter {
-            $0.owningApplication?.processID == voiceOver && $0.frame.intersects(region)
+            ($0.owningApplication?.processID == voiceOver || $0.windowID == rotor)
+                && $0.frame.intersects(region)
         }
         let filter = SCContentFilter(display: display, including: [browser] + overlays)
         let configuration = SCStreamConfiguration()
@@ -147,13 +170,17 @@ private enum ObserveVoiceOver {
             try VoiceOverDesktop.requireWebItem(events, in: processId, title: title)
             try VoiceOverDesktop.verifyWindow(processId, title)
         }
+        try verifyRequest(reply)
+        try command.send()
+    }
+
+    private static func verifyRequest(_ reply: Bool) throws {
         if reply {
             var info = stat()
             guard fstat(STDOUT_FILENO, &info) == 0, info.st_nlink > 0 else {
                 throw ObservationError(message: "The observer request was cancelled.")
             }
         }
-        try command.send()
     }
 
     private static func voiceOverPID() throws -> pid_t {

@@ -106,6 +106,7 @@ async function buildObserver(derivedData: string, env: NodeJS.ProcessEnv, signal
       '-parse-as-library',
       path.join(native, 'VoiceOverAppleEvents.swift'),
       path.join(native, 'VoiceOverDesktop.swift'),
+      path.join(native, 'VoiceOverRotor.swift'),
       path.join(native, 'ObserveVoiceOver.swift'),
       '-o',
       observerPath(derivedData),

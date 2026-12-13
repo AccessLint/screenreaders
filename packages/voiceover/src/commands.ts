@@ -82,9 +82,24 @@ export const appleEventsActionSchema = z.discriminatedUnion('action', [
 ]);
 export type AppleEventsAction = z.infer<typeof appleEventsActionSchema>;
 
+export const rotorCommandSchema = z.strictObject({
+  kind: z.literal('rotor'),
+  action: z.enum([
+    'open',
+    'next-list',
+    'previous-list',
+    'next-item',
+    'previous-item',
+    'select',
+    'cancel',
+  ]),
+});
+export type VoiceOverRotorCommand = z.infer<typeof rotorCommandSchema>;
+
 export const appleEventsCommandSchema = z.union([
   ...navigationCommandSchema.options,
   ...appleEventsActionSchema.options,
+  rotorCommandSchema,
 ]);
 
 export const desktopCommandSchema = z.discriminatedUnion('kind', [
@@ -110,7 +125,8 @@ export type ActResult = {
   outcome: 'observed' | 'blocked' | 'interrupted';
   actionStatus: 'not-sent' | 'sent' | 'unknown';
   message?: string;
-  action?: z.infer<typeof actionSchema>;
+  action?: z.infer<typeof actionSchema> | VoiceOverRotorCommand['action'];
+  rotorOpen?: boolean;
   baseline?: Observation;
   samples?: Observation[];
   after?: Observation;
