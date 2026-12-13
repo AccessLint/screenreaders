@@ -5,12 +5,17 @@ import {
   type VoiceOverCleanup,
   type appleEventsCommandSchema,
   type VoiceOverSession,
+  type VoiceOverSessionOptions,
 } from '@accesslint/voiceover';
 import type { z } from 'zod/v4';
 import { testUrlSchema } from './config.js';
 import { createSessionView } from './session-view.js';
 
-type OpenSession = (url: URL, options: { signal: AbortSignal }) => Promise<VoiceOverSession>;
+type Navigation = VoiceOverSessionOptions['navigation'];
+type OpenSession = (
+  url: URL,
+  options: { signal: AbortSignal; navigation?: Navigation },
+) => Promise<VoiceOverSession>;
 type CommandRequest = {
   sessionId: string;
   commandId: string;
@@ -147,6 +152,7 @@ export function createGatewayLeases(
     id: string,
     signal: AbortSignal,
     target: URL,
+    navigation?: Navigation,
   ): Lease | undefined {
     if (active) {
       return;
@@ -164,7 +170,9 @@ export function createGatewayLeases(
       idleUntil: now + lifetimeMs,
       startup,
       view: createSessionView(),
-      opening: Promise.resolve().then(() => openSession(target, { signal: openingSignal })),
+      opening: Promise.resolve().then(() =>
+        openSession(target, { signal: openingSignal, navigation }),
+      ),
     };
 
     active = lease;
@@ -199,6 +207,7 @@ export function createGatewayLeases(
       signal: AbortSignal,
       id: string,
       openUntil?: number,
+      navigation?: Navigation,
     ) {
       const validated = testUrlSchema.safeParse(input);
       if (!validated.success) {
@@ -218,7 +227,7 @@ export function createGatewayLeases(
       }
       let lease: Lease | undefined;
       try {
-        lease = allocate(principal, id, signal, target);
+        lease = allocate(principal, id, signal, target, navigation);
       } catch (error) {
         if (!hasCode(error, 'VOICEOVER_DESKTOP_BUSY')) {
           console.error(

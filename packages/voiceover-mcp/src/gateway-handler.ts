@@ -4,6 +4,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
 import { createVoiceOverServer } from './mcp-server.js';
 import { createGatewayLeases } from './gateway-leases.js';
+import { hostedPolicy } from './hosted-policy.js';
 import type { ServiceConfig } from './config.js';
 import { gatewayOAuth, metadataPath } from './gateway-oauth.js';
 
@@ -12,7 +13,8 @@ export function createGatewayHandler(
   open: Parameters<typeof createGatewayLeases>[2],
 ) {
   const oauth = gatewayOAuth(config);
-  const leases = createGatewayLeases(config.stateDirectory, new URL(config.testUrl), open);
+  let authorize = hostedPolicy(config);
+  const leases = createGatewayLeases(config.stateDirectory, 'per-session', open);
   const host = new URL(config.resource).host;
   const handler = createMcpHandler(
     ({ authInfo }) => {
@@ -28,7 +30,16 @@ export function createGatewayHandler(
           return { outcome: 'blocked', reason: 'A worker reservation is required.' };
         }
 
-        return leases.open(principal, url, signal, id.data, until);
+        const navigation = authorize(url, authInfo?.extra);
+        if (!navigation) {
+          return {
+            outcome: 'blocked',
+            reason:
+              'The URL or website permissions do not match this reservation. Check the Mac settings and allow time for its next check-in.',
+          };
+        }
+
+        return leases.open(principal, url, signal, id.data, until, navigation);
       });
     },
     { legacy: 'stateless' },
@@ -37,6 +48,18 @@ export function createGatewayHandler(
 
   return {
     idleReport: leases.idleReport,
+    updateTargets(next: ServiceConfig) {
+      if (
+        next.resource !== config.resource ||
+        next.oauth.issuer !== config.oauth.issuer ||
+        next.binding.worker_id !== config.binding.worker_id ||
+        next.binding.user_id !== config.binding.user_id ||
+        next.binding.account_id !== config.binding.account_id
+      ) {
+        throw new Error('Rails changed the identity of this worker.');
+      }
+      authorize = hostedPolicy(next);
+    },
     async request(req: IncomingMessage, res: ServerResponse) {
       if (req.headers.host?.toLowerCase() !== host) {
         res.writeHead(403).end();

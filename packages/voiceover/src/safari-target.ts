@@ -92,9 +92,12 @@ export function createSafariTarget(
   const marker = `AccessLint VoiceOver ${randomUUID()}`;
   const start = new URL(url);
   const site =
-    navigation === 'same-site'
-      ? createSiteNavigation(start, marker, (method, path, signal, body) =>
-          request(method, sessionPath + path, signal, body),
+    navigation === 'same-site' || typeof navigation === 'object'
+      ? createSiteNavigation(
+          start,
+          marker,
+          (method, path, signal, body) => request(method, sessionPath + path, signal, body),
+          typeof navigation === 'object' ? navigation.domains : undefined,
         )
       : undefined;
   let endpoint: string;

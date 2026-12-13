@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -25,7 +25,9 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
   let endDesktopSession: (() => void) | undefined;
   const calls: string[] = [];
   const binding = { worker_id: '11', account_id: '12', user_id: '13' };
-  const open: Parameters<typeof createGatewayHandler>[1] = async (url) => {
+  const navigations: unknown[] = [];
+  const open: Parameters<typeof createGatewayHandler>[1] = async (url, { navigation }) => {
+    navigations.push(navigation);
     assert.equal(url.href, target);
     calls.push('open');
     const lifecycle = new AbortController();
@@ -103,17 +105,14 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
   const resource = `https://127.0.0.1:${address.port}/mcp`;
   const issuer = 'https://issuer.example.test';
   const target = 'https://tests.example.test/fixture';
-  gateway = createGatewayHandler(
-    {
-      resource,
-      oauth: { issuer, jwksUrl: `${base}/jwks` },
-      testUrl: target,
-      stateDirectory,
-      port: address.port,
-      binding,
-    },
-    open,
-  );
+  const config = {
+    resource,
+    oauth: { issuer, jwksUrl: `${base}/jwks` },
+    stateDirectory,
+    port: address.port,
+    binding,
+  };
+  gateway = createGatewayHandler({ ...config, testUrl: target }, open);
   const clients: Client[] = [];
   t.after(async () => {
     await Promise.all(clients.map((client) => client.close()));
@@ -125,9 +124,13 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
     await rm(stateDirectory, { recursive: true, force: true });
   });
 
-  async function token(subject: string) {
+  async function token(subject: string, rules?: string[]) {
     return await new SignJWT({
       ...binding,
+      ...(rules && {
+        target_hash: createHash('sha256').update(target).digest('hex'),
+        policy_hash: createHash('sha256').update(rules.join('\n')).digest('hex'),
+      }),
       session_id: randomUUID(),
       open_until: Math.floor(Date.now() / 1000) + 30,
       scope: 'voiceover:run',
@@ -156,12 +159,12 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
   assert.equal(metadata.resource, resource);
   assert.deepEqual(metadata.authorization_servers, [issuer]);
 
-  async function client(subject: string) {
+  async function client(subject: string, rules?: string[]) {
     const client = new Client({ name: 'gateway-test', version: '1' });
     clients.push(client);
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
-        requestInit: { headers: { Authorization: `Bearer ${await token(subject)}` } },
+        requestInit: { headers: { Authorization: `Bearer ${await token(subject, rules)}` } },
       }),
     );
 
@@ -238,9 +241,15 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
       assert.deepEqual(await readdir(stateDirectory), []);
       assert.deepEqual(calls, ['open', 'read', 'move', 'close']);
       assert.equal((await owner('voiceover_session_open', { url: target })).outcome, 'blocked');
-      const next = await client('alice');
+      const domains = ['tests.example.test', '*.example.org'];
+      const next = await client('alice', domains);
+      assert.equal((await next('voiceover_session_open', { url: target })).outcome, 'blocked');
+      gateway.updateTargets({ ...config, testTargets: domains });
+      const unsigned = await client('alice');
+      assert.equal((await unsigned('voiceover_session_open', { url: target })).outcome, 'blocked');
       const reopened = await next('voiceover_session_open', { url: target });
       assert.equal(reopened.outcome, 'opened');
+      assert.deepEqual(navigations, ['exact-url', { domains }]);
       endDesktopSession?.();
       for (let retry = 0; retry < 50; retry++) {
         const status = await owner('voiceover_session_status', { sessionId: reopened.sessionId });
