@@ -24,12 +24,11 @@ brew tap openai/tools
 brew install openai/tools/softnet openai/tools/tart
 brew install accesslint/tap/voiceover-vm
 voiceover-vm setup
-voiceover-vm doctor
 ```
 
-Once `voiceover-vm doctor` passes, [install the plugin](packages/voiceover-mcp/README.md#install-the-plugin) from the AccessLint marketplace. Start a local chat and ask the agent to test any HTTP or HTTPS page the VM can reach.
+Once setup verifies the VoiceOver cursor, [install the plugin](packages/voiceover-mcp/README.md#install-the-plugin) from the AccessLint marketplace. Start a local chat and ask the agent to test any HTTP or HTTPS page the VM can reach.
 
-For [hosted MCP](packages/voiceover-mcp/README.md#use-the-hosted-mcp), enroll a separate Mac or VM with AccessLint and connect your client to `https://mcp.accesslint.com/mcp`. Hosted sessions use the exact URL approved during enrollment.
+For [hosted MCP](packages/voiceover-mcp/README.md#use-the-hosted-mcp), enroll a separate Mac or VM with AccessLint and connect your client to `https://mcp.accesslint.com/mcp`. Hosted sessions follow the websites approved for the selected Mac.
 
 ### Test a local site with VoiceOver MCP
 

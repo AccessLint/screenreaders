@@ -6,7 +6,12 @@ import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { authorizePreview, checkAppleEvents, openVoiceOver } from '@accesslint/voiceover';
+import {
+  authorizePreview,
+  checkAppleEvents,
+  openVoiceOver,
+  verifyVoiceOverCursor,
+} from '@accesslint/voiceover';
 import { checkIn, defaultFile, enroll, readEnrollment, serviceConfig } from './enrollment.js';
 import { metadataPath } from './gateway-oauth.js';
 import { testUrlSchema } from './config.js';
@@ -24,7 +29,7 @@ async function serve(path: string) {
 
   try {
     try {
-      await checkAppleEvents({ signal: stop.signal, prompt: true });
+      await checkAppleEvents({ signal: stop.signal });
     } catch (error) {
       if (stop.signal.aborted) {
         return;
@@ -126,6 +131,59 @@ async function waitForTunnel(path: string) {
   );
 }
 
+async function verifyObserver(interactive: boolean, preview: boolean) {
+  const signal = AbortSignal.timeout(300_000);
+
+  async function check(
+    probe: (options: { prompt: boolean; signal: AbortSignal }) => Promise<unknown>,
+    instructions: string,
+    openSettings?: () => void,
+  ) {
+    let prompt = interactive;
+    for (;;) {
+      try {
+        await probe({ prompt, signal });
+
+        return;
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 1)) {
+          throw error;
+        }
+
+        if (!interactive) {
+          throw new Error(`${error.message} ${instructions}`);
+        }
+
+        if (prompt) {
+          console.error(instructions);
+          openSettings?.();
+          prompt = false;
+        }
+        await delay(2000, undefined, { signal });
+      }
+    }
+  }
+
+  await check(
+    checkAppleEvents,
+    'In Privacy & Security, allow AccessLint VoiceOver Observer to control VoiceOver under Automation and grant it Accessibility (Device Control and Data Access).',
+  );
+  await check(
+    verifyVoiceOverCursor,
+    'In VoiceOver Utility → General, enable Allow VoiceOver to be controlled with AppleScript.',
+    () => execFileSync('/usr/bin/open', ['-b', 'com.apple.VoiceOverUtility']),
+  );
+  console.log('The observer can read the VoiceOver cursor.');
+
+  if (preview) {
+    await check(
+      authorizePreview,
+      'For live preview, grant AccessLint VoiceOver Observer Screen & System Audio Recording access in Privacy & Security.',
+    );
+    console.log('The observer has Screen Recording access.');
+  }
+}
+
 async function setup(path: string, preview: boolean, service: boolean) {
   if (process.platform !== 'darwin' || process.getuid?.() === 0) {
     throw new Error('Run setup as the signed-in desktop user on the test Mac.');
@@ -143,14 +201,9 @@ async function setup(path: string, preview: boolean, service: boolean) {
   console.log('Enabling Safari WebDriver. macOS may request administrator approval.');
   execFileSync('/usr/bin/safaridriver', ['--enable'], { stdio: 'inherit' });
   console.log(
-    'Start VoiceOver and allow AppleScript control in VoiceOver Utility. Approve Automation and Accessibility for AccessLint VoiceOver Observer, then rerun setup if prompted.',
+    'Start VoiceOver on this desktop and approve access for AccessLint VoiceOver Observer.',
   );
-  await checkAppleEvents({ prompt: true });
-  if (preview) {
-    console.log('Allow Screen Recording for the observer to enable live preview.');
-    await authorizePreview();
-  }
-
+  await verifyObserver(true, preview);
   await enroll(path);
   if (plist) {
     execFileSync('brew', ['services', 'start', 'accesslint/tap/voiceover-mcp', '--file=' + plist], {
@@ -172,7 +225,6 @@ async function main() {
       renew: { type: 'boolean' },
       preview: { type: 'boolean' },
       service: { type: 'boolean' },
-      'approval-url': { type: 'boolean' },
       'test-url': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -180,7 +232,7 @@ async function main() {
   const [command] = positionals;
   if (values.help || !command) {
     console.log(
-      'Usage: voiceover-mcp serve | setup [--preview] [--service] | stdio [--test-url URL] | enroll [--rails-url HTTPS_ORIGIN] [--approval-url] [--renew] | wait | doctor | authorize | authorize-preview. Use --enrollment PATH to choose the credential file.',
+      'Usage: voiceover-mcp serve | setup [--preview] [--service] | stdio [--test-url URL] | enroll [--rails-url HTTPS_ORIGIN] [--renew] | wait | doctor | verify [--preview] | authorize [--preview]. Use --enrollment PATH to choose the credential file.',
     );
 
     return;
@@ -191,7 +243,7 @@ async function main() {
   }
 
   const path = values.enrollment ?? defaultFile;
-  if ((values['rails-url'] || values['approval-url'] || values.renew) && command !== 'enroll') {
+  if ((values['rails-url'] || values.renew) && command !== 'enroll') {
     throw new Error('Use enrollment options with the enroll command.');
   }
 
@@ -199,8 +251,12 @@ async function main() {
     throw new Error('--test-url is available with stdio.');
   }
 
-  if ((values.preview || values.service) && command !== 'setup') {
-    throw new Error('Use --preview and --service only with setup.');
+  if (values.service && command !== 'setup') {
+    throw new Error('Use --service with setup.');
+  }
+
+  if (values.preview && !['setup', 'verify', 'authorize'].includes(command)) {
+    throw new Error('Use --preview with setup, verify or authorize.');
   }
 
   if (command === 'setup') {
@@ -235,7 +291,6 @@ async function main() {
   } else if (command === 'enroll') {
     await enroll(path, {
       railsUrl: values['rails-url'],
-      approvalUrlOnly: values['approval-url'],
       renew: values.renew,
     });
   } else if (command === 'serve') {
@@ -248,14 +303,9 @@ async function main() {
       throw new Error('Rails has not assigned this Mac a tunnel.');
     }
     serviceConfig(path, reply.assignment);
-    await checkAppleEvents();
-    console.log('VoiceOver is running and the observer has Accessibility and Automation access.');
-  } else if (command === 'authorize-preview') {
-    await authorizePreview();
-    console.log('The observer has Screen Recording access.');
-  } else if (command === 'authorize') {
-    await checkAppleEvents({ prompt: true });
-    console.log('The observer has Accessibility and Automation access.');
+    await verifyObserver(false, false);
+  } else if (command === 'verify' || command === 'authorize') {
+    await verifyObserver(command === 'authorize', !!values.preview);
   } else {
     throw new Error('Provide a command and its options. See voiceover-mcp --help.');
   }

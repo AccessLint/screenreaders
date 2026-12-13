@@ -24,11 +24,11 @@ claude plugin marketplace add AccessLint/skills
 claude plugin install screen-reader-lab@accesslint
 ```
 
-If `voiceover-vm doctor` already passed, [test a page](#run-a-voiceover-session). Otherwise, choose setup after installation or ask in a new local chat.
+Choose setup after installation or ask in a new local chat.
 
 > Set up Screen Reader Lab on this Mac and verify VoiceOver in Safari.
 
-The setup skill installs missing tools and checks your working VM first. With voiceover-vm 0.6.1 or later, an existing managed VM can run without a template. [Grant permissions inside the VM](#grant-permissions-in-the-vm) when prompted. Once setup finishes, [test a page](#run-a-voiceover-session).
+The setup skill installs missing tools and runs `voiceover-vm setup`. [Grant permissions inside the VM](#grant-permissions-in-the-vm) when prompted. Once setup finishes, [test a page](#run-a-voiceover-session).
 
 ### Install Tart and the host CLI
 
@@ -41,26 +41,19 @@ brew install accesslint/tap/voiceover-vm
 voiceover-vm setup
 ```
 
-If you already have `accesslint-voiceover-local`, run `voiceover-vm doctor`. Both `doctor` and `setup` reuse that VM and its data. You can use `voiceover-vm setup --template` to explicitly prepare a separate template for future clones.
+Setup downloads a pinned macOS image on first use and starts `accesslint-voiceover-local`. It installs or updates the worker in that VM, enables Safari WebDriver, starts VoiceOver and checks the worker connection and cursor. The VM stays running. Rerun setup to resume after an interruption or update the worker in place.
 
 ### Grant permissions in the VM
 
-Setup starts VoiceOver automatically. The VM’s default password is `admin`. Never enter your Mac’s password in the VM.
+Use the guest desktop for all approvals. The default guest username and password are both `admin`. Never enter your Mac’s password in the VM.
 
-1. Allow **AccessLint VoiceOver Observer** to control VoiceOver when prompted.
-2. In **System Settings → Privacy & Security**, grant the observer **Accessibility** access (**Device Control and Data Access**).
-3. In **System Settings → Privacy & Security → Screen & System Audio Recording**, allow **AccessLint VoiceOver Observer** to record the guest screen. The preview captures no audio.
-4. If **VoiceOver Utility** opens, go to **General** and enable **Allow VoiceOver to be controlled with AppleScript**.
+1. Allow **AccessLint VoiceOver Observer** to control VoiceOver. If you missed the prompt, check **System Settings → Privacy & Security → Automation**.
+2. Grant the observer **Accessibility** access (**Device Control and Data Access** on macOS 27.2).
+3. If **VoiceOver Utility** opens, go to **General** and enable **Allow VoiceOver to be controlled with AppleScript**.
 
-Keep accounts and test data out of the template. Setup verifies access and shuts it down automatically. If setup times out, rerun `voiceover-vm setup`.
+Setup waits up to five minutes for approvals. Run `voiceover-vm doctor` to diagnose an existing VM without requesting permissions. Neither command opens a test page.
 
-For a template created before live preview support, update the host CLI and run `voiceover-vm update` to upgrade the signed worker and approve Screen Recording. Existing VMs keep their own permissions. After closing any active session, `voiceover-vm reset` creates a fresh working copy and saves the previous local VM as a backup. Hosted VMs need a worker upgrade and permission in their own guest or a new clone of the updated template.
-
-If you’re setting up manually, start and check a working copy on your Mac.
-
-```sh
-voiceover-vm doctor
-```
+**Live preview is optional.** For [Watch live](#watch-a-session), run `voiceover-vm setup --preview` on your Mac. In the guest, allow the observer under **Privacy & Security → Screen & System Audio Recording**. The preview captures no audio. You can continue reading and navigating without this permission.
 
 ## Run a VoiceOver session
 
@@ -72,11 +65,9 @@ Keep Safari in the foreground inside the VM. After cleanup, you can test another
 
 ### Browse the web rotor
 
-With `voiceover-vm` 0.7.0 or later on the host and `voiceover-mcp` 0.5.0 or later in the guest, the session advertises `rotor`. Try this on a page with several headings.
+When the session advertises `rotor`, try this on a page with several headings.
 
 > Open the VoiceOver rotor, find the Headings list and move to its second item. Select it, read back the destination and confirm cleanup.
-
-To upgrade an existing working VM, close active sessions first. Run `brew update` and `brew upgrade accesslint/tap/voiceover-vm` on the host. Inside the VM, run `brew update` and `brew upgrade accesslint/tap/voiceover-mcp`. Run `voiceover-vm doctor` on the host and reconnect your client.
 
 ### Watch a session
 
@@ -88,7 +79,7 @@ If Screen Recording is unavailable, the widget keeps displaying the transcript a
 
 ### Activate a control and enter text
 
-With VoiceOver MCP 0.3.0 or later, check that the opened session lists `act` in `capabilities`. Use a test page and synthetic data. The page can submit a form when you activate a button, and the text you enter can appear in the transcript.
+Check that the opened session lists `act` in `capabilities`. Use a test page and synthetic data. The page can submit a form when you activate a button, and the text you enter can appear in the transcript.
 
 > On the test form, find the Name field with VoiceOver, activate it, type “Ada” and read the field back. Leave the form unsubmitted and confirm cleanup.
 
@@ -108,20 +99,16 @@ Leave it open and ask your agent to test `http://127.0.0.1:3000/`. Press Ctrl-C 
 
 ### Pair a dedicated Mac or macOS VM
 
-Use `voiceover-mcp` 0.6.0 or later. Run these commands **inside the test desktop**, including on a remote Mac. Use a supported Apple silicon Mac with an active graphical login. Start VoiceOver and allow AppleScript control in VoiceOver Utility.
+Keep `accesslint-voiceover-local` dedicated to local testing. For hosted sessions, sign in to a separate Apple silicon Mac or macOS VM and turn on VoiceOver. Run these commands **inside that desktop**.
 
 ```sh
 brew install accesslint/tap/voiceover-mcp
 voiceover-mcp setup
 ```
 
-Approve Safari automation, Accessibility and Automation when prompted. Open the approval link on a trusted device. Choose the workspace, name this Mac and enter approved websites. Setup resumes with the same enrollment if you run it again after granting permissions.
+Enable Safari WebDriver and grant the observer Automation and Accessibility when prompted. If VoiceOver Utility opens, enable AppleScript control. Open the approval link on a trusted device. Choose the workspace, name this Mac and enter approved websites. If interrupted, rerun setup to resume enrollment.
 
 By default the worker runs in this terminal. Stop it with Control-C and restart it with `voiceover-mcp serve`. Add `--preview` to setup to request Screen Recording for live previews. Use `--service` to run through Homebrew at login and check tunnel reachability. Both options can be combined. The Mac needs an active desktop session even when running as a service.
-
-### Pair a Tart VM from your host
-
-[Install the host CLI](#install-tart-and-the-host-cli), run `voiceover-vm setup --template` and grant permissions. Create a separate VM for AccessLint with `voiceover-vm --from-template voiceover-hosted`. Follow the approval link and keep the VM running.
 
 ### Choose a Mac and approved websites
 

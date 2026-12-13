@@ -115,11 +115,7 @@ export async function checkIn(
 
 export async function enroll(
   path: string,
-  {
-    railsUrl,
-    approvalUrlOnly,
-    renew,
-  }: { railsUrl?: string; approvalUrlOnly?: boolean; renew?: boolean } = {},
+  { railsUrl, renew }: { railsUrl?: string; renew?: boolean } = {},
 ) {
   let { saved, link } = startEnrollment(path, railsUrl);
   const signal = AbortSignal.timeout(10 * 60_000);
@@ -129,14 +125,6 @@ export async function enroll(
       throw new Error('Disconnect this Mac in AccessLint before renewing its enrollment.');
     }
     ({ saved, link } = startEnrollment(path, saved.railsUrl, saved.secret));
-  }
-
-  if (approvalUrlOnly) {
-    if (reply.status === 401) {
-      console.log(link.href);
-    }
-
-    return;
   }
 
   if (reply.status === 401) {
