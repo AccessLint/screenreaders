@@ -10,7 +10,18 @@ For installation and a first session, see the [VoiceOver MCP README](README.md).
    - `{"kind":"move","direction":"forward"}` moves to the next item.
 3. Call `voiceover_session_close` with `sessionId`. Poll `voiceover_session_status` with the same ID until the phase is `closed` and check that `cleanup.status` is `verified`.
 
-Read `speech` from the command response. A read reports `cursor-text`. A move reports `move-announcement` and can return no speech when VoiceOver cannot match a new announcement to the cursor change. If cleanup is unverified, the worker keeps the desktop locked.
+If cleanup is unverified, the worker keeps the desktop locked.
+
+### Interpret VoiceOver output
+
+The [native observer](../voiceover/native/ObserveVoiceOver.swift) sends separate Apple Events to VoiceOver for each property. The [runner](../voiceover/src/apple-events-runner.ts) matches the phrase to the verified cursor item while preserving VoiceOver's word order.
+
+| Response field | VoiceOver scripting property | Example |
+| --- | --- | --- |
+| `cursorText` | `text under cursor of vo cursor` | `AccessLint visited link` |
+| `lastPhrase` | `content of last phrase` | `visited link AccessLint` |
+
+On a read, `speech` is the cursor text (`source: "cursor-text"`). A matching `lastPhrase` may have been spoken earlier. On a move, `speech` is the fresh matching phrase (`source: "move-announcement"`). If the cursor changes without a matching new phrase, `cursorText` still identifies the item and both `speech` and `lastPhrase` are `null`. A missing match does not establish that VoiceOver was silent.
 
 ## Manage a local VM
 
@@ -135,7 +146,7 @@ For staging, pass the Rails HTTPS origin as the second argument to `voiceover-vm
 
 ```sh
 brew install openai/tools/tart
-VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.2.0-darwin-arm64.tgz" \
+VOICEOVER_MCP_ARCHIVE="$PWD/tmp/voiceover-mcp/voiceover-mcp-0.2.1-darwin-arm64.tgz" \
   packages/voiceover-mcp/deploy/provision-tart.sh my-voiceover-mac https://accesslint-app-staging.herokuapp.com
 ```
 

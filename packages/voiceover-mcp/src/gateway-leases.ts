@@ -293,6 +293,8 @@ export function createGatewayLeases(
           dispatch: reply.dispatch,
           speech: 'speech' in reply ? reply.speech : undefined,
           source: 'source' in reply ? reply.source : undefined,
+          cursorText: 'cursorText' in reply ? reply.cursorText : undefined,
+          lastPhrase: 'lastPhrase' in reply ? reply.lastPhrase : undefined,
           cursorProgress: 'cursorProgress' in reply ? reply.cursorProgress : undefined,
         };
       } catch {

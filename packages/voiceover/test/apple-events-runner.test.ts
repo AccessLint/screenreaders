@@ -45,12 +45,18 @@ test('the Apple Events runner returns a changed announcement without replaying a
     await runner.waitForTargetMatch(stop.signal);
     await runner.waitUntilReady(stop.signal);
 
-    expect(await runner.request('read', stop.signal)).toMatchObject({ speech: 'Heading' });
+    expect(await runner.request('read', stop.signal)).toMatchObject({
+      speech: 'Heading',
+      observation: { cursorText: 'Heading', lastPhrase: null },
+    });
     expect(await runner.request('forward', stop.signal)).toMatchObject({
       speech: 'Next button',
+      observation: { cursorText: 'Next button', lastPhrase: 'Next button' },
       cursorProgress: 'changed',
     });
-    expect((await runner.request('forward', stop.signal)).speech).toBeUndefined();
+    const stale = await runner.request('forward', stop.signal);
+    expect(stale.speech).toBeUndefined();
+    expect(stale.observation).toEqual({ cursorText: 'Another button', lastPhrase: null });
     expect(moves).toEqual(['forward 123 marker', 'forward 123 marker']);
 
     windowTitle = 'Another window';
@@ -63,6 +69,90 @@ test('the Apple Events runner returns a changed announcement without replaying a
     stop.abort();
     await running;
   }
+});
+
+async function moveAndRead(voiceOverCursor: string, phrase: string, beforePhrase = 'banner') {
+  const stop = new AbortController();
+  let moved = false;
+  const runner = createAppleEventsRunner(
+    'observer',
+    { recordMovePending() {}, recordMoveComplete() {} },
+    () => stop.abort(),
+    async (_, [command]) => {
+      if (command === 'window') {
+        return JSON.stringify({
+          bundleId: 'com.apple.Safari',
+          processId: 123,
+          windowTitle: 'marker',
+        });
+      }
+
+      if (command === 'move') {
+        moved = true;
+
+        return '';
+      }
+
+      const item = moved
+        ? { voiceOverCursor, phrase }
+        : { voiceOverCursor: 'banner', phrase: beforePhrase };
+
+      return JSON.stringify({ ...item, keyboardCursor: '' });
+    },
+  );
+  const running = runner.start({
+    signal: stop.signal,
+    sessionDeadline: performance.now() + 10_000,
+    target: { kind: 'safari', titleMarker: 'marker' },
+  });
+  try {
+    await runner.waitForTargetMatch(stop.signal);
+    await runner.waitUntilReady(stop.signal);
+
+    const move = await runner.request('forward', stop.signal);
+    const read = await runner.request('read', stop.signal);
+
+    return { move, read };
+  } finally {
+    stop.abort();
+    await running;
+  }
+}
+
+test.each([
+  ['Reviews link', 'link Reviews'],
+  ['Sign in link', 'link Sign in'],
+  ['AccessLint visited link', 'visited link AccessLint'],
+  ['Apple heading level 1', 'heading level 1 Apple'],
+])('preserves both VoiceOver sources for %s', async (cursorText, lastPhrase) => {
+  const { move, read } = await moveAndRead(cursorText, lastPhrase);
+  const observation = { cursorText, lastPhrase };
+  expect(move).toMatchObject({
+    speech: lastPhrase,
+    observation,
+    cursorProgress: 'changed',
+    cursorProgressSource: 'cursor-sample',
+  });
+  expect(read).toMatchObject({ speech: cursorText, observation });
+});
+
+test.each([
+  ['Reviews link', 'link Reviews and ratings'],
+  ['Reviews link', 'visited link Reviews'],
+  ['Apple heading level 1', 'heading level 2 Apple'],
+  ['Sign in link', 'You are currently on a link.'],
+])('keeps the cursor text for %s when the phrase is %s', async (cursorText, phrase) => {
+  const { move, read } = await moveAndRead(cursorText, phrase);
+  expect(move.speech).toBeUndefined();
+  expect(move.observation).toEqual({ cursorText, lastPhrase: null });
+  expect(read.observation).toEqual(move.observation);
+});
+
+test('a matching last phrase on a read is not evidence of a fresh move announcement', async () => {
+  const { move, read } = await moveAndRead('Reviews link', 'link Reviews', 'link Reviews');
+  expect(move.speech).toBeUndefined();
+  expect(move.observation).toEqual({ cursorText: 'Reviews link', lastPhrase: null });
+  expect(read.observation).toEqual({ cursorText: 'Reviews link', lastPhrase: 'link Reviews' });
 });
 
 test.each(['acknowledged', 'unconfirmed'])(

@@ -9,7 +9,7 @@ import { sampleSchema } from './commands';
 import { runNative } from './desktop-helpers';
 import type { createDesktopJournal } from './desktop-lock';
 import { type createDesktopRunner, XCTestCommandError } from './desktop-runner';
-import type { RunnerOperation, RunnerTarget, XCTestReply } from './runner-protocol';
+import type { RunnerOperation, RunnerReply, RunnerTarget } from './runner-protocol';
 import type { VoiceOverWindow } from './session';
 
 type DesktopRunner = ReturnType<typeof createDesktopRunner>;
@@ -23,6 +23,26 @@ class FocusLost extends Error {}
 
 function nativeExit(error: unknown, code: number) {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
+}
+
+function phraseMatchesCursor(
+  phrase: string,
+  cursorText: string | null,
+  operation: RunnerOperation,
+) {
+  if (!cursorText) {
+    return false;
+  }
+
+  const cursor = cursorText.toLowerCase();
+  const spoken = phrase.trim().toLowerCase();
+  if (operation === 'read' ? spoken === cursor : spoken.includes(cursor)) {
+    return true;
+  }
+
+  const match = /^(?<role>(?:visited )?link|heading level \d+) (?<label>.+)$/s.exec(spoken);
+
+  return match?.groups !== undefined && `${match.groups.label} ${match.groups.role}` === cursor;
 }
 
 function observerApp() {
@@ -101,7 +121,7 @@ export function createAppleEventsRunner(
   const events = new EventEmitter();
   let target: Extract<RunnerTarget, { kind: 'safari' }> | undefined;
   let window: VoiceOverWindow | undefined;
-  let active: Promise<XCTestReply> | undefined;
+  let active: Promise<RunnerReply> | undefined;
   let sequence = 0;
 
   async function foreground(signal: AbortSignal) {
@@ -142,8 +162,8 @@ export function createAppleEventsRunner(
     return candidate;
   }
 
-  async function execute(operation: RunnerOperation, signal: AbortSignal): Promise<XCTestReply> {
-    let dispatch: XCTestReply['dispatch'] = 'not-sent';
+  async function execute(operation: RunnerOperation, signal: AbortSignal): Promise<RunnerReply> {
+    let dispatch: RunnerReply['dispatch'] = 'not-sent';
     const reply = { sequence: ++sequence, dispatch: 'sent' as const };
     try {
       const target = await verify(signal);
@@ -160,10 +180,18 @@ export function createAppleEventsRunner(
           JSON.parse(await native(observer, ['sample', ...targetArguments], signal)),
         );
       const before = await sample();
+      const beforeCursor = before.voiceOverCursor.trim() || null;
       if (operation === 'read') {
         await verify(signal);
+        const lastPhrase = phraseMatchesCursor(before.phrase, beforeCursor, operation)
+          ? before.phrase
+          : null;
 
-        return { ...reply, speech: before.voiceOverCursor.trim() || undefined };
+        return {
+          ...reply,
+          speech: beforeCursor ?? undefined,
+          observation: { cursorText: beforeCursor, lastPhrase },
+        };
       }
 
       signal.throwIfAborted();
@@ -173,33 +201,32 @@ export function createAppleEventsRunner(
       dispatch = 'sent';
       journal.recordMoveComplete();
       signal.throwIfAborted();
-      let cursorChanged = false;
+      let cursorText: string | null = null;
+      let lastPhrase: string | null = null;
       for (let sampleIndex = 0; sampleIndex < 8; sampleIndex++) {
         await delay(125, undefined, { signal });
         const after = await sample();
         await verify(signal);
-        cursorChanged = Boolean(
-          after.voiceOverCursor && after.voiceOverCursor !== before.voiceOverCursor,
-        );
-        const cursorText = after.voiceOverCursor.trim().toLowerCase();
+        cursorText = after.voiceOverCursor.trim() || null;
         if (
-          cursorChanged &&
-          cursorText &&
+          cursorText !== beforeCursor &&
           after.phrase !== before.phrase &&
-          after.phrase.toLowerCase().includes(cursorText)
+          phraseMatchesCursor(after.phrase, cursorText, operation)
         ) {
-          return {
-            ...reply,
-            speech: after.phrase,
-            cursorProgress: 'changed',
-            cursorProgressSource: 'cursor-sample',
-          };
+          lastPhrase = after.phrase;
+          break;
         }
       }
 
-      return cursorChanged
-        ? { ...reply, cursorProgress: 'changed', cursorProgressSource: 'cursor-sample' }
-        : { ...reply, cursorProgress: 'unknown' };
+      const result = {
+        ...reply,
+        speech: lastPhrase ?? undefined,
+        observation: { cursorText, lastPhrase },
+      };
+
+      return cursorText && cursorText !== beforeCursor
+        ? { ...result, cursorProgress: 'changed', cursorProgressSource: 'cursor-sample' }
+        : { ...result, cursorProgress: 'unknown' };
     } catch (error) {
       if (error instanceof FocusLost || nativeExit(error, 2)) {
         focusLost();

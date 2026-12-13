@@ -93,6 +93,9 @@ export const runnerToHostSchema = z.discriminatedUnion('kind', [
 export type XCTestBootstrap = z.infer<typeof bootstrapSchema>;
 export type RunnerTarget = z.infer<typeof targetSchema>;
 export type XCTestReply = z.infer<typeof replySchema>;
+export type RunnerReply = XCTestReply & {
+  observation?: { cursorText: string | null; lastPhrase: string | null };
+};
 export type RunnerEvent = z.infer<typeof runnerEvent>;
 export type RunnerFocusLoss = z.infer<typeof focusLoss>;
 export type RunnerOperation = z.infer<typeof operation>;

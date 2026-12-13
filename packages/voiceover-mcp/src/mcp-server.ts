@@ -47,7 +47,7 @@ export function createVoiceOverServer(
     'voiceover_session_command',
     {
       description:
-        'Read or move the native VoiceOver cursor. Retry the same command with its original command ID.',
+        'Read or move the native VoiceOver cursor. cursorText identifies the item. lastPhrase is a matching VoiceOver phrase or null. Only moves require a fresh phrase. Retry the same command with its original command ID.',
       inputSchema: commandInput,
     },
     async (args, { mcpReq: { signal } }) => result(await leases.command(principal, args, signal)),

@@ -59,7 +59,9 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
           outcome: 'completed',
           dispatch: 'sent',
           source: command.kind === 'read' ? 'cursor-text' : 'move-announcement',
-          speech: 'heading level 1 Example',
+          speech: command.kind === 'read' ? 'Example heading level 1' : 'visited link Example',
+          cursorText: command.kind === 'read' ? 'Example heading level 1' : 'Example visited link',
+          lastPhrase: command.kind === 'read' ? 'heading level 1 Example' : 'visited link Example',
         } as const;
         receipts.set(id, receipt);
 
@@ -183,10 +185,16 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
   const session = { sessionId: opened.sessionId };
   const read = { ...session, commandId: 'read', command: { kind: 'read' } };
   assert.equal((await other('voiceover_session_command', read)).outcome, 'missing');
-  assert.equal((await owner('voiceover_session_command', read)).speech, 'heading level 1 Example');
+  const item = await owner('voiceover_session_command', read);
+  assert.equal(item.speech, 'Example heading level 1');
+  assert.equal(item.cursorText, 'Example heading level 1');
+  assert.equal(item.lastPhrase, 'heading level 1 Example');
   const move = { ...session, commandId: 'move', command: { kind: 'move', direction: 'forward' } };
   const moved = await owner('voiceover_session_command', move);
   assert.equal(moved.source, 'move-announcement');
+  assert.equal(moved.speech, 'visited link Example');
+  assert.equal(moved.cursorText, 'Example visited link');
+  assert.equal(moved.lastPhrase, 'visited link Example');
   assert.deepEqual(await owner('voiceover_session_command', move), moved);
 
   await owner('voiceover_session_close', session);

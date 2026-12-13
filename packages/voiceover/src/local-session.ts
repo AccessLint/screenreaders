@@ -26,7 +26,7 @@ import { checkAppleEvents, createAppleEventsRunner } from './apple-events-runner
 import { createVoiceOverActions } from './desktop-actions';
 import { acquireDesktopLock, createDesktopJournal } from './desktop-lock';
 import { createDesktopRunner, prepareXCTest, XCTestCommandError } from './desktop-runner';
-import type { RunnerOperation, RunnerTarget } from './runner-protocol';
+import type { RunnerOperation, RunnerReply, RunnerTarget } from './runner-protocol';
 import { createSafariTarget } from './safari-target';
 
 const idleMs = 60_000;
@@ -341,7 +341,7 @@ export async function openLocalSession(
     try {
       await safari?.verify(signal);
       checkOpen();
-      const reply = await runner.request(op, signal);
+      const reply: RunnerReply = await runner.request(op, signal);
 
       if (reply.reason === undefined) {
         dispatch = 'sent';
@@ -366,6 +366,7 @@ export async function openLocalSession(
             : op === 'read'
               ? 'cursor-text'
               : 'move-announcement',
+          ...reply.observation,
           ...(window && { target: window }),
           ...(reply.cursorProgress !== undefined && { cursorProgress: reply.cursorProgress }),
           ...(reply.cursorProgressSource !== undefined && {

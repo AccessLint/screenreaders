@@ -25,7 +25,19 @@ function fixtureSession(target: string, close: VoiceOverSession['close']): Voice
       throw new Error('No desktop required');
     },
     receipt() {},
-    async run() {
+    async run({ command }) {
+      if (command.kind === 'move') {
+        return {
+          outcome: 'completed',
+          dispatch: 'sent',
+          speech: null,
+          source: 'move-announcement',
+          cursorText: 'Reviews link',
+          lastPhrase: null,
+          cursorProgress: 'changed',
+        };
+      }
+
       return { outcome: 'completed', dispatch: 'sent', speech: 'Fixture', source: 'cursor-text' };
     },
     status() {
@@ -134,6 +146,15 @@ test('stdio accepts a new URL per session and reserves the desktop until cleanup
     command: { kind: 'read' },
   });
   assert.equal(read.speech, 'Fixture');
+  const move = await first.call('command', {
+    ...session,
+    commandId: 'move',
+    command: { kind: 'move', direction: 'forward' },
+  });
+  assert.equal(move.cursorText, 'Reviews link');
+  assert.equal(move.lastPhrase, null);
+  assert.equal(move.speech, null);
+  assert.equal(move.cursorProgress, 'changed');
   await first.call('close', session);
   const receipt = await first.call('status', session);
   assert.equal(receipt.cleanup.status, 'verified');

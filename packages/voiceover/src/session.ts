@@ -29,6 +29,8 @@ export type VoiceOverCommandReceipt =
       dispatch: 'sent';
       speech: string | null;
       source: 'current-speech' | 'move-response' | 'cursor-text' | 'move-announcement';
+      cursorText?: string | null;
+      lastPhrase?: string | null;
       cursorProgress?: VoiceOverCursorProgress;
       cursorProgressSource?: VoiceOverCursorProgressSource;
     }
