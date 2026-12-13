@@ -28,11 +28,11 @@ If `voiceover-vm doctor` already passed, [test a page](#run-a-voiceover-session)
 
 > Set up Screen Reader Lab on this Mac and verify VoiceOver in Safari.
 
-The setup skill installs missing tools, prepares the template and checks the working VM. [Grant permissions inside the VM](#grant-permissions-in-the-vm) when prompted. Once setup finishes, [test a page](#run-a-voiceover-session).
+The setup skill installs missing tools and checks your working VM first. With voiceover-vm 0.6.1 or later, an existing managed VM can run without a template. [Grant permissions inside the VM](#grant-permissions-in-the-vm) when prompted. Once setup finishes, [test a page](#run-a-voiceover-session).
 
 ### Install Tart and the host CLI
 
-For manual setup, run these commands in Terminal on your Mac to create a reusable macOS template. Add the OpenAI tap first so Homebrew can find Tart and Softnet.
+For a first installation, run these commands in Terminal on your Mac. Add the OpenAI tap first so Homebrew can find Tart and Softnet.
 
 ```sh
 brew tap openai/tools
@@ -40,6 +40,8 @@ brew install openai/tools/softnet openai/tools/tart
 brew install accesslint/tap/voiceover-vm
 voiceover-vm setup
 ```
+
+If you already have `accesslint-voiceover-local`, run `voiceover-vm doctor`. Both `doctor` and `setup` reuse that VM and its data. You can use `voiceover-vm setup --template` to explicitly prepare a separate template for future clones.
 
 ### Grant permissions in the VM
 
@@ -96,7 +98,7 @@ Leave it open and ask your agent to test `http://127.0.0.1:3000/`. Press Ctrl-C 
 
 ## Use the hosted MCP
 
-[Set up the template](#install-tart-and-the-host-cli) and grant permissions, then create a separate VM for AccessLint.
+[Install the CLI](#install-tart-and-the-host-cli), run `voiceover-vm setup --template` and grant permissions, then create a separate VM for AccessLint.
 
 ```sh
 voiceover-vm --from-template voiceover-hosted

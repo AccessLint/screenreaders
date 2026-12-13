@@ -41,7 +41,9 @@ The local launcher and the hosted connector expose the same MCP Apps resource at
 
 The guest owns the preview. The widget calls `voiceover_session_preview` with a session ID and an `enabled` flag. It calls `voiceover_session_view` for each refresh. Both tools are app-only and return the frame and transcript in `_meta`. The guest checks session ownership, the original Safari page, and the foreground window. It includes the marked Safari window and VoiceOver overlays within that window. No host capture helper is required.
 
-Run `voiceover-vm setup` in an interactive terminal for the first setup. It skips VoiceOver Quick Start when launching VoiceOver and waits up to five minutes for approvals in the guest. If you denied a prompt, check **System Settings → Privacy & Security → Automation** for the observer’s access to VoiceOver, then review the [remaining guest permissions](README.md#grant-permissions-in-the-vm). Retry setup to resume the same template.
+When `accesslint-voiceover-local` exists, `voiceover-vm doctor` and `voiceover-vm setup` both check it directly. Neither needs a template or its readiness files. If you explicitly need a separate template for resets or hosted clones, use `voiceover-vm setup --template`.
+
+For a first installation without a working VM, run `voiceover-vm setup` in an interactive terminal. It skips VoiceOver Quick Start when launching VoiceOver and waits up to five minutes for approvals in the guest. If you denied a prompt, check **System Settings → Privacy & Security → Automation** for the observer’s access to VoiceOver, then review the [remaining guest permissions](README.md#grant-permissions-in-the-vm). Retry setup to resume the same template.
 
 With noninteractive input, setup checks existing grants without requesting new ones. A missing permission or failed VoiceOver read leaves the template unavailable for cloning. The read stays in the guest and does not open Safari. Setup skips an already prepared, stopped template once Screen Recording has been approved. The permission prompt runs in the template guest. For an existing guest with the updated worker, run `/opt/homebrew/bin/voiceover-mcp authorize-preview` inside the guest and approve the observer in **Screen & System Audio Recording**. Use `voiceover-vm update` to refresh the worker and repeat the checks.
 
@@ -50,7 +52,7 @@ With noninteractive input, setup checks existing grants without requesting new o
 | `voiceover-vm mcp` | Answer tool discovery on the host. Start or reuse the VM when a client opens a session. |
 | `voiceover-vm start` | Start the working VM in advance if the first tool call has a short timeout. |
 | `voiceover-vm forward PORT` | Forward the guest’s `127.0.0.1:PORT` to the same port on your Mac's `localhost` until you press Ctrl-C. |
-| `voiceover-vm doctor` | Show the template version and base, start the clone, check that the worker can start over stdio, and request any missing observer permissions. |
+| `voiceover-vm doctor` | Start the managed VM, check stdio and request missing observer permissions. Only a missing working VM needs a ready template to clone. |
 | `voiceover-vm stop` | Stop the working VM after closing the session. A pending lease blocks shutdown. |
 | `voiceover-vm update` | Update the template's worker through Homebrew and check permissions again. Existing clones and the macOS image stay unchanged. |
 | `voiceover-vm reset` | Keep the old working VM under a timestamped backup name and start a fresh clone. Backups consume disk space and may contain test data. |
@@ -59,7 +61,7 @@ On macOS 27.2, Tart can restart the guest with a regular Safari process even whe
 
 For an existing clone, upgrade with `brew upgrade accesslint/tap/voiceover-vm`. After verified cleanup, run `voiceover-vm stop` and `voiceover-vm doctor` to apply the change. If doctor or MCP reports that Safari is already open, quit Safari with Command-Q inside the working VM and reconnect. Leave any unverified desktop lease in place.
 
-The CLI manages `accesslint-voiceover-template` and `accesslint-voiceover-local`. It checks the recorded Tart MAC addresses before reusing these names. Keep the template stopped between updates. Use `voiceover-vm --from-template my-hosted-mac` to make a **new** hosted clone with a separate enrollment. If interrupted after cloning, resume with `voiceover-vm my-hosted-mac`.
+The CLI manages `accesslint-voiceover-template` and `accesslint-voiceover-local`. It checks the recorded Tart MAC addresses before reusing these names. If you keep a template, leave it stopped between updates. Use `voiceover-vm --from-template my-hosted-mac` to make a **new** hosted clone with a separate enrollment. If interrupted after cloning, resume with `voiceover-vm my-hosted-mac`.
 
 If a VM name matches a CLI command such as `reset`, rename it with `tart rename OLD_NAME NEW_NAME` before using that command.
 
