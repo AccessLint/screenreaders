@@ -60,7 +60,7 @@ function cleanupReceipt(cleanup?: VoiceOverCleanup) {
   const verified =
     cleanup.status === 'verified' &&
     (cleanup.browser === 'closed' || cleanup.browser === 'not-launched') &&
-    (cleanup.voiceover === 'restored' || cleanup.voiceover === 'unchanged');
+    cleanup.voiceover === 'unchanged';
 
   return {
     status: verified ? 'verified' : 'unverified',
@@ -330,36 +330,19 @@ export function createGatewayLeases(
           return { ...receipt, reason: reply.message };
         }
 
-        if ('actionStatus' in reply && reply.outcome === 'observed') {
-          const phrase = reply.after?.phrase;
-          const lastPhrase = phrase?.trim() && phrase !== reply.baseline?.phrase ? phrase : null;
-
-          const observed = {
-            ...receipt,
-            action: reply.action,
-            ...(reply.rotorOpen !== undefined && { rotorOpen: reply.rotorOpen }),
-            cursorText: reply.after?.voiceOverCursor.trim() || null,
-            lastPhrase,
-            speech: lastPhrase,
-            source: 'action-sample',
-          };
-          if (!replay && !lease.closing) {
-            lease.view.observe(observed);
-          }
-
-          return observed;
-        }
-
+        const action = 'actionStatus' in reply && reply.outcome === 'observed';
         const output = {
           ...receipt,
           ...(reply.outcome === 'blocked' && { reason: reply.reason }),
+          ...(action && { action: reply.action }),
+          ...(action && reply.rotorOpen !== undefined && { rotorOpen: reply.rotorOpen }),
           speech: 'speech' in reply ? reply.speech : undefined,
           source: 'source' in reply ? reply.source : undefined,
           cursorText: 'cursorText' in reply ? reply.cursorText : undefined,
           lastPhrase: 'lastPhrase' in reply ? reply.lastPhrase : undefined,
           cursorProgress: 'cursorProgress' in reply ? reply.cursorProgress : undefined,
         };
-        if (!replay && !lease.closing && reply.outcome === 'completed') {
+        if (!replay && !lease.closing && (action || reply.outcome === 'completed')) {
           lease.view.observe(output);
         }
 

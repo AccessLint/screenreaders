@@ -31,6 +31,10 @@ function fixtureSession(target: string, close: VoiceOverSession['close']): Voice
         dispatch: 'sent',
         actionStatus: 'sent',
         action: command.action,
+        source: 'action-sample',
+        speech: 'Headings',
+        cursorText: 'Name',
+        lastPhrase: 'Headings',
         rotorOpen: command.action !== 'select' && command.action !== 'cancel',
         after: { timeMs: 1, phrase: 'Headings', voiceOverCursor: 'Name', keyboardCursor: '' },
       };
@@ -45,6 +49,10 @@ function fixtureSession(target: string, close: VoiceOverSession['close']): Voice
         dispatch: 'sent',
         actionStatus: 'sent',
         action: command.action,
+        source: 'action-sample',
+        speech: command.text === 'again' ? null : phrase,
+        cursorText: 'Name',
+        lastPhrase: command.text === 'again' ? null : phrase,
         baseline: { ...sample, phrase: command.text === 'again' ? phrase : 'Heading' },
         after: sample,
       };
@@ -273,6 +281,9 @@ test('stdio accepts a new URL per session and reserves the desktop until cleanup
   assert.equal(typed.speech, 'Name updated');
   assert.equal(typed.source, 'action-sample');
   assert.equal(typed.text, undefined);
+  assert.equal(typed.baseline, undefined);
+  assert.equal(typed.after, undefined);
+  assert.equal(typed.samples, undefined);
   const stale = await first.call('command', {
     ...session,
     commandId: 'again',

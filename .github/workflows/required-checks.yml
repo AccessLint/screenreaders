@@ -36,8 +36,7 @@ jobs:
               echo "$suite=true" >> "$GITHUB_OUTPUT"
             fi
           }
-          changed sdk .github/actions/cache-xctest-runner/action.yml .github/scripts/cache-xctest-runner.mjs \
-            .github/workflows/voiceover-tests.yml tsconfig.voiceover.json 'packages/voiceover*/*' \
+          changed sdk .github/workflows/voiceover-tests.yml tsconfig.voiceover.json 'packages/voiceover*/*' \
             tests/voiceover-packages tests/voiceover-regressions
           changed mcp .github/workflows/voiceover-mcp.yml .github/workflows/sign-voiceover-observer.yml \
             .github/workflows/publish-voiceover.yml .github/scripts/release-voiceover-observer.sh \

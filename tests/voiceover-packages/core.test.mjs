@@ -1,6 +1,6 @@
 import { openVoiceOver, voiceOverActions, withVoiceOver } from '@accesslint/voiceover';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
@@ -38,21 +38,10 @@ test('the packed SDK exports the labelled actions from ESM and CommonJS', () => 
   });
 });
 
-test('the packed SDK includes the native runner, observation and recovery sources', () => {
+test('the packed SDK ships the observer and keyboard helper', () => {
   const native = join(dirname(require.resolve('@accesslint/voiceover')), '..', 'native');
-  for (const file of [
-    'VoiceOverRunner.xcodeproj/project.pbxproj',
-    'VoiceOverRunner.xcodeproj/xcshareddata/xcschemes/VoiceOverRunner.xcscheme',
-    'VoiceOverUITests.swift',
-    'VoiceOverCursor.swift',
-    'RunnerProtocol.swift',
-    'RunnerSocket.swift',
-    'VoiceOverBundleIdentifier.plist',
-    'VoiceOverAppleEvents.swift',
-    'ObserveVoiceOver.swift',
-    'CheckDesktop.swift',
-    'send-key.applescript',
-  ]) {
-    assert.ok(existsSync(join(native, file)), file);
-  }
+  assert.ok(existsSync(join(native, 'send-key.applescript')));
+  const app = join(native, 'darwin-arm64', 'AccessLint VoiceOver Observer.app', 'Contents');
+  assert.ok(existsSync(join(app, 'Info.plist')));
+  accessSync(join(app, 'MacOS', 'voiceover-observer'), constants.X_OK);
 });

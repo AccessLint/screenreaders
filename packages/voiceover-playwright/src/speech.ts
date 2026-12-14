@@ -24,7 +24,7 @@ export async function collectAnnouncements(
 
   for (let step = 0; step <= maxMoves; step++) {
     const receipt = await voiceover.run({ id: `${walkId}-${step}`, command });
-    const source = command.kind === 'read' ? 'current-speech' : 'move-response';
+    const source = command.kind === 'read' ? 'cursor-text' : 'move-announcement';
 
     if (receipt.outcome !== 'completed' || receipt.source !== source) {
       throw new Error(`Expected ${source} at step ${step}: ${JSON.stringify(receipt)}`);

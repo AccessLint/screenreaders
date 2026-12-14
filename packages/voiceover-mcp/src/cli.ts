@@ -45,7 +45,7 @@ async function serve(path: string) {
     }
     const config = serviceConfig(path, reply.assignment);
     const gateway = createGatewayHandler(config, (target, { signal, navigation }) =>
-      openVoiceOver(target, { signal, navigation, backend: 'apple-events' }),
+      openVoiceOver(target, { signal, navigation }),
     );
     const server = createServer((request, response) => {
       void gateway.request(request, response).catch(() => {
@@ -278,7 +278,6 @@ async function main() {
         try {
           return await openVoiceOver(target, {
             signal,
-            backend: 'apple-events',
             navigation: testUrl.data === undefined ? 'same-site' : 'exact-url',
           });
         } catch (error) {

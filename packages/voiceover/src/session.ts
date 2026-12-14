@@ -12,11 +12,12 @@ import {
 export type VoiceOverCommand = z.infer<typeof navigationCommandSchema>;
 export type VoiceOverDirection = Extract<VoiceOverCommand, { kind: 'move' }>['direction'];
 
-export type VoiceOverCursorProgress = 'changed' | 'unchanged' | 'unknown';
-export type VoiceOverCursorProgressSource = 'cursor-sample' | 'speech';
-export type VoiceOverBackend = 'xctest' | 'apple-events';
+export type VoiceOverCursorProgress = 'changed' | 'unknown';
+export type VoiceOverCursorProgressSource = 'cursor-sample';
+export type VoiceOverBackend = 'apple-events';
 export type VoiceOverSessionOptions = {
   signal?: AbortSignal;
+  /** @deprecated All sessions use Apple Events. */
   backend?: VoiceOverBackend;
   navigation?: 'exact-url' | 'same-site' | { domains: readonly string[] };
 };
@@ -33,7 +34,7 @@ export type VoiceOverCommandReceipt =
       outcome: 'completed';
       dispatch: 'sent';
       speech: string | null;
-      source: 'current-speech' | 'move-response' | 'cursor-text' | 'move-announcement';
+      source: 'cursor-text' | 'move-announcement';
       cursorText?: string | null;
       lastPhrase?: string | null;
       cursorProgress?: VoiceOverCursorProgress;
@@ -41,7 +42,40 @@ export type VoiceOverCommandReceipt =
     }
   | RejectedReceipt;
 
-export type VoiceOverDesktopCommandReceipt = (ObserveResult | ActResult | RejectedReceipt) & {
+type ActionReceipt = ActResult & {
+  dispatch: ActResult['actionStatus'];
+  reason?: string;
+} & (
+    | { outcome: 'blocked' | 'interrupted' }
+    | {
+        outcome: 'observed';
+        source: 'action-sample';
+        cursorText: string | null;
+        lastPhrase: string | null;
+        speech: string | null;
+      }
+  );
+
+export function actionReceipt(result: ActResult): ActionReceipt {
+  const receipt = { ...result, dispatch: result.actionStatus, reason: result.message };
+  if (result.outcome !== 'observed') {
+    return { ...receipt, outcome: result.outcome };
+  }
+
+  const phrase = result.after?.phrase;
+  const lastPhrase = phrase?.trim() && phrase !== result.baseline?.phrase ? phrase : null;
+
+  return {
+    ...receipt,
+    outcome: 'observed',
+    cursorText: result.after?.voiceOverCursor.trim() || null,
+    lastPhrase,
+    speech: lastPhrase,
+    source: 'action-sample',
+  };
+}
+
+export type VoiceOverDesktopCommandReceipt = (ObserveResult | ActionReceipt | RejectedReceipt) & {
   dispatch: VoiceOverCommandReceipt['dispatch'];
   reason?: string;
   scopeLost?: true;
@@ -125,7 +159,7 @@ export function errorMessage(error: unknown): string {
 
 export interface VoiceOverCleanup {
   status: 'verified' | 'unverified';
-  voiceover: 'restored' | 'unchanged' | 'unverified';
+  voiceover: 'unchanged' | 'unverified';
   browser: 'closed' | 'not-launched' | 'unverified';
   reason: string;
   diagnostics?: string;

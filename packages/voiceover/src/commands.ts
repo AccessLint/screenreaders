@@ -80,7 +80,13 @@ export const appleEventsActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ kind: z.literal('act'), action: z.literal('vo-activate') }),
   z.strictObject({ kind: z.literal('act'), action: z.literal('type-test-text'), text: testText }),
 ]);
-export type AppleEventsAction = z.infer<typeof appleEventsActionSchema>;
+// Local tests can collect multiple samples without widening the MCP input schema.
+const sampleOptions = voiceOverActionInput.pick({ observationMs: true, expectedPhrase: true });
+export const safariActionSchema = z.discriminatedUnion('action', [
+  appleEventsActionSchema.options[0].extend(sampleOptions.shape),
+  appleEventsActionSchema.options[1].extend(sampleOptions.shape),
+]);
+export type AppleEventsAction = z.infer<typeof safariActionSchema>;
 
 export const rotorCommandSchema = z.strictObject({
   kind: z.literal('rotor'),

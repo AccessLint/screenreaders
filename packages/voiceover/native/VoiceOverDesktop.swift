@@ -9,7 +9,7 @@ struct ForegroundWindow: Encodable {
 }
 
 struct ForegroundWindowError: LocalizedError {
-    var errorDescription: String? { "The foreground Safari window could not be verified." }
+    var errorDescription: String? { "The foreground application window could not be verified." }
 }
 
 struct ObservationError: LocalizedError {
@@ -64,10 +64,10 @@ enum VoiceOverDesktop {
         }
     }
 
-    static func foregroundWindow() throws -> ForegroundWindow {
+    static func foregroundWindow(bundleId: String = "com.apple.Safari") throws -> ForegroundWindow {
         try requireAccessibility()
         guard let app = NSWorkspace.shared.frontmostApplication,
-            app.bundleIdentifier == "com.apple.Safari"
+            app.bundleIdentifier == bundleId
         else { throw ForegroundWindowError() }
 
         let process = AXUIElementCreateApplication(app.processIdentifier)
@@ -88,11 +88,13 @@ enum VoiceOverDesktop {
         else { throw ForegroundWindowError() }
 
         return ForegroundWindow(
-            bundleId: "com.apple.Safari", processId: app.processIdentifier, windowTitle: title)
+            bundleId: bundleId, processId: app.processIdentifier, windowTitle: title)
     }
 
-    static func verifyWindow(_ processId: pid_t, _ title: String) throws {
-        let window = try foregroundWindow()
+    static func verifyWindow(
+        _ processId: pid_t, _ title: String, bundleId: String = "com.apple.Safari"
+    ) throws {
+        let window = try foregroundWindow(bundleId: bundleId)
         guard window.processId == processId, window.windowTitle == title
         else { throw ForegroundWindowError() }
     }

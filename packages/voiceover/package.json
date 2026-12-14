@@ -6,11 +6,7 @@
   "files": [
     "lib",
     "native/send-key.applescript",
-    "native/*.swift",
-    "native/darwin-arm64/AccessLint VoiceOver Observer.app",
-    "native/VoiceOverBundleIdentifier.plist",
-    "native/VoiceOverRunner.xcodeproj/project.pbxproj",
-    "native/VoiceOverRunner.xcodeproj/xcshareddata/xcschemes/*.xcscheme"
+    "native/darwin-arm64/AccessLint VoiceOver Observer.app"
   ],
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -37,20 +33,15 @@
   "scripts": {
     "build": "rimraf lib && tsc",
     "build:observer": "node scripts/build-observer.mjs",
-    "prepack": "bun run build",
-    "schema:generate": "bun scripts/export-runner-schema.ts",
-    "schema:check": "bun scripts/export-runner-schema.ts --check",
+    "prepack": "bun run build && (test -x 'native/darwin-arm64/AccessLint VoiceOver Observer.app/Contents/MacOS/voiceover-observer' || bun run build:observer)",
     "test": "bun test"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
-    "@types/node": "^26",
-    "@types/ws": "8.18.2",
-    "ajv": "8.20.0"
+    "@types/node": "^26"
   },
   "dependencies": {
     "tldts": "7.6.8",
-    "ws": "8.23.2",
     "zod": "4.6.7"
   },
   "bin": {

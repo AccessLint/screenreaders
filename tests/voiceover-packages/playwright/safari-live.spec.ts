@@ -12,7 +12,7 @@ if (Boolean(testURL) !== Boolean(testHeading)) {
 test.use({ voiceoverURL: testURL, fixtureMarkup: testURL ? undefined : headingMarkup });
 test.skip(process.env.ACCESSLINT_SAFARI_LIVE !== '1', 'Requires a dedicated graphical Mac.');
 
-test('reads page headings in Safari and restores VoiceOver', async ({ voiceover }) => {
+test('reads page headings in Safari and leaves VoiceOver running', async ({ voiceover }) => {
   test.setTimeout(180_000);
   expect(voiceover.status().phase).toBe('ready');
   try {
@@ -20,7 +20,7 @@ test('reads page headings in Safari and restores VoiceOver', async ({ voiceover 
   } finally {
     expect.soft(await voiceover.close()).toMatchObject({
       status: 'verified',
-      voiceover: 'restored',
+      voiceover: 'unchanged',
       browser: 'closed',
     });
   }

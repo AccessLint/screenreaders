@@ -3,13 +3,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ActResult, Observation, ObserveResult, voiceOverActionInput } from './commands';
 import type { VoiceOverWindow } from './session';
 import type { z } from 'zod';
-import * as helpers from './desktop-helpers';
+import { sendKey } from './desktop-helpers';
+import type { createDesktopJournal } from './desktop-lock';
 
 const navigationObservationMs = 500;
 const defaultObservationMs = 1000;
-
-type Options = { signal?: AbortSignal };
-type ActOptions = Options & { sendInput?: () => Promise<void> };
 
 function describeError(error: unknown) {
   const stderr =
@@ -24,19 +22,17 @@ function describeError(error: unknown) {
   return reason.trim().replace(/^.*?execution error: /is, '') || 'The macOS helper failed.';
 }
 
-export function createVoiceOverActions(observer: string) {
-  async function sample(target: VoiceOverWindow, options?: Options): Promise<Observation> {
-    await helpers.checkTarget(target, options);
-    const observation = await helpers.sample(observer, options);
-    await helpers.checkTarget(target, options);
-
-    return observation;
-  }
-
+export function createVoiceOverActions(
+  sample: (signal: AbortSignal) => Promise<Observation>,
+  journal: Pick<
+    ReturnType<typeof createDesktopJournal>,
+    'recordInputPending' | 'recordInputComplete'
+  >,
+) {
   return {
-    async observe(target: VoiceOverWindow, options?: Options): Promise<ObserveResult> {
+    async observe(signal: AbortSignal): Promise<ObserveResult> {
       try {
-        return { outcome: 'observed', observation: await sample(target, options) };
+        return { outcome: 'observed', observation: await sample(signal) };
       } catch (error) {
         return { outcome: 'blocked', message: describeError(error) };
       }
@@ -45,7 +41,7 @@ export function createVoiceOverActions(observer: string) {
     async act(
       target: VoiceOverWindow,
       { action, text, observationMs, expectedPhrase }: z.infer<typeof voiceOverActionInput>,
-      options?: ActOptions,
+      signal: AbortSignal,
     ): Promise<ActResult> {
       const blocked = (message: string): ActResult => ({
         outcome: 'blocked',
@@ -58,8 +54,8 @@ export function createVoiceOverActions(observer: string) {
 
       let baseline: Observation;
       try {
-        baseline = await sample(target, options);
-        options?.signal?.throwIfAborted();
+        baseline = await sample(signal);
+        signal.throwIfAborted();
       } catch (error) {
         return blocked(describeError(error));
       }
@@ -75,10 +71,12 @@ export function createVoiceOverActions(observer: string) {
       let expectedPhraseObserved = false;
       const samples: Observation[] = [];
       let deadline = Infinity;
-      const delivery = options?.sendInput?.() ?? helpers.sendKey(target, { action, text }, options);
+      journal.recordInputPending();
+      const delivery = sendKey(target, { action, text }, { signal });
       const input = delivery.then(
         () => {
           deadline = performance.now() + captureMs;
+          journal.recordInputComplete();
         },
         (error: unknown) => {
           deadline = -Infinity;
@@ -88,7 +86,7 @@ export function createVoiceOverActions(observer: string) {
 
       const sampling = (async () => {
         while (performance.now() <= deadline) {
-          const next = await sample(target, options);
+          const next = await sample(signal);
           const remaining = deadline - performance.now();
           if (remaining < 0) {
             break;
@@ -124,7 +122,7 @@ export function createVoiceOverActions(observer: string) {
           if (remaining === 0) {
             break;
           }
-          await delay(Math.min(150, remaining), undefined, { signal: options?.signal });
+          await delay(Math.min(150, remaining), undefined, { signal });
         }
       })();
 
@@ -133,6 +131,8 @@ export function createVoiceOverActions(observer: string) {
       if (sent.status === 'rejected') {
         const message = describeError(sent.reason);
         if (/\(-(27001|1719)\)$/.test(message)) {
+          journal.recordInputComplete();
+
           return { ...blocked(message), ...details };
         }
 
