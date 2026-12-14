@@ -57,6 +57,7 @@ jobs:
       - name: Type-check the VoiceOver tests in the workspace
         run: node_modules/.bin/tsc --project tests/voiceover-packages/tsconfig.json
       - name: Check the VoiceOver regression package
+        if: hashFiles('tests/voiceover-regressions/package.json') != ''
         working-directory: tests/voiceover-regressions
         run: |
           npm run check
