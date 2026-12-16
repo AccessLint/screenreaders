@@ -8,6 +8,10 @@ on:
         type: boolean
         default: false
   workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   pull_request:
     branches: ['codex/direct-voiceover-sdk', 'codex/voiceover-*']
     paths:
@@ -26,7 +30,9 @@ permissions:
 
 jobs:
   observer:
-    if: github.event_name == 'workflow_dispatch' && inputs.release
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'AccessLint/screenreaders' && inputs.release
     uses: ./.github/workflows/sign-voiceover-observer.yml
     secrets:
       VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}

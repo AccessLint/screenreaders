@@ -92,6 +92,12 @@ On an Apple silicon Mac, `bun run package:desktop` builds the local ZIP and writ
 
 `bun run release:desktop` produces release artifacts in `tmp/desktop-release`. It signs and notarizes the observer or validates the notarization of a supplied app. Use `--help` to inspect either task without starting a build.
 
+## Publish a hosted runtime for the Mac app
+
+Run [Publish hosted Screen Reader Lab runtime](https://github.com/AccessLint/screenreaders/actions/workflows/publish-hosted-runtime.yml) on `main` and approve the observer signing job. A successful run publishes the hosted ZIP and checksum under `screen-reader-lab-runtime-<commit>`. The release leaves GitHub’s latest release selection unchanged.
+
+Copy the JSON from the job summary into `runtime.lock.json` at the root of [the Mac app repository](https://github.com/AccessLint/screen-reader-lab-mac). Review that change before tagging an app release. The regular runtime workflow still produces CI artifacts only.
+
 ## Dependency updates
 
 [Renovate](../../.github/renovate.json) checks weekly. Routine workspace and Actions updates can merge after VoiceOver CI passes and GitHub verifies the bot commits. Major upgrades and bundled tools require review.
