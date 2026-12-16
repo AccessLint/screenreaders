@@ -17,7 +17,7 @@
       "default": "./lib/index.js"
     }
   },
-  "repository": "https://github.com/AccessLint/screenreaders",
+  "repository": "https://github.com/AccessLint/screen-reader-lab",
   "keywords": [
     "voiceover",
     "screenreader",
@@ -25,9 +25,9 @@
   ],
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/AccessLint/screenreaders/issues"
+    "url": "https://github.com/AccessLint/screen-reader-lab/issues"
   },
-  "homepage": "https://github.com/AccessLint/screenreaders/blob/main/packages/voiceover/README.md",
+  "homepage": "https://github.com/AccessLint/screen-reader-lab/blob/main/packages/voiceover/README.md",
   "engines": {
     "node": ">=22"
   },

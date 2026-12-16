@@ -75,7 +75,7 @@ Leave it open and ask your agent to test `http://127.0.0.1:3000/`. Press Ctrl-C 
 
 ## Use the hosted MCP
 
-For manual setup, use `screen-reader-lab-hosted-runtime-darwin-arm64.zip` from the [Screen Reader Lab Runtime workflow](https://github.com/AccessLint/screenreaders/actions/workflows/screen-reader-lab-runtime.yml). Verify the archive against its SHA-256 file and extract it to a permanent folder. In that folder on your Mac, run these commands one at a time.
+For manual setup, use `screen-reader-lab-hosted-runtime-darwin-arm64.zip` from the [Screen Reader Lab Runtime workflow](https://github.com/AccessLint/screen-reader-lab/actions/workflows/screen-reader-lab-runtime.yml). Verify the archive against its SHA-256 file and extract it to a permanent folder. In that folder on your Mac, run these commands one at a time.
 
 ```sh
 ./scripts/screen-reader-lab hosted setup
@@ -94,7 +94,7 @@ On an Apple silicon Mac, `bun run package:desktop` builds the local ZIP and writ
 
 ## Publish a hosted runtime for the Mac app
 
-Run [Publish hosted Screen Reader Lab runtime](https://github.com/AccessLint/screenreaders/actions/workflows/publish-hosted-runtime.yml) on `main` and approve the observer signing job. A successful run publishes the hosted ZIP and checksum under `screen-reader-lab-runtime-<commit>`. The release leaves GitHub’s latest release selection unchanged.
+Run [Publish hosted Screen Reader Lab runtime](https://github.com/AccessLint/screen-reader-lab/actions/workflows/publish-hosted-runtime.yml) on `main` and approve the observer signing job. A successful run publishes the hosted ZIP and checksum under `screen-reader-lab-runtime-<commit>`. The release leaves GitHub’s latest release selection unchanged.
 
 Copy the JSON from the job summary into `runtime.lock.json` at the root of [the Mac app repository](https://github.com/AccessLint/screen-reader-lab-mac). Review that change before tagging an app release. The regular runtime workflow still produces CI artifacts only.
 

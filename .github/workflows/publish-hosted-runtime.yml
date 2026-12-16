@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   runtime:
-    if: github.repository == 'AccessLint/screenreaders' && github.ref == 'refs/heads/main'
+    if: github.repository == 'AccessLint/screen-reader-lab' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/screen-reader-lab-runtime.yml
     with:
       release: true
