@@ -15,6 +15,24 @@
         "typescript": "~7.0.2",
       },
     },
+    "packages/screen-reader-lab-runtime": {
+      "name": "@accesslint/screen-reader-lab-runtime",
+      "version": "0.8.1",
+      "bin": {
+        "voiceover-worker": "lib/cli.js",
+      },
+      "dependencies": {
+        "@accesslint/voiceover": "workspace:*",
+        "@modelcontextprotocol/node": "~2.1.2",
+        "@modelcontextprotocol/server": "~2.5.0",
+        "jose": "~6.3.1",
+        "openid-client": "~6.9.1",
+        "zod": "~4.6.7",
+      },
+      "devDependencies": {
+        "@modelcontextprotocol/client": "~2.5.0",
+      },
+    },
     "packages/voiceover": {
       "name": "@accesslint/voiceover",
       "version": "1.2.0",
@@ -28,24 +46,6 @@
       "devDependencies": {
         "@types/bun": "~1.4.5",
         "@types/node": "^26",
-      },
-    },
-    "packages/voiceover-mcp": {
-      "name": "@accesslint/voiceover-mcp",
-      "version": "0.8.1",
-      "bin": {
-        "voiceover-mcp": "lib/cli.js",
-      },
-      "dependencies": {
-        "@accesslint/voiceover": "workspace:*",
-        "@modelcontextprotocol/node": "~2.1.2",
-        "@modelcontextprotocol/server": "~2.5.0",
-        "jose": "~6.3.1",
-        "openid-client": "~6.9.1",
-        "zod": "~4.6.7",
-      },
-      "devDependencies": {
-        "@modelcontextprotocol/client": "~2.5.0",
       },
     },
     "packages/voiceover-playwright": {
@@ -78,9 +78,9 @@
     },
   },
   "packages": {
-    "@accesslint/voiceover": ["@accesslint/voiceover@workspace:packages/voiceover"],
+    "@accesslint/screen-reader-lab-runtime": ["@accesslint/screen-reader-lab-runtime@workspace:packages/screen-reader-lab-runtime"],
 
-    "@accesslint/voiceover-mcp": ["@accesslint/voiceover-mcp@workspace:packages/voiceover-mcp"],
+    "@accesslint/voiceover": ["@accesslint/voiceover@workspace:packages/voiceover"],
 
     "@accesslint/voiceover-playwright": ["@accesslint/voiceover-playwright@workspace:packages/voiceover-playwright"],
 

@@ -1,0 +1,27 @@
+{
+  "name": "@accesslint/screen-reader-lab-runtime",
+  "private": true,
+  "version": "0.8.1",
+  "description": "Local and hosted Screen Reader Lab runtime for VoiceOver and Safari",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "files": ["lib"],
+  "bin": { "voiceover-worker": "lib/cli.js" },
+  "scripts": {
+    "build": "rimraf lib && tsc && chmod +x lib/cli.js",
+    "check": "tsc --project test/tsconfig.json",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@accesslint/voiceover": "workspace:*",
+    "@modelcontextprotocol/node": "~2.1.2",
+    "@modelcontextprotocol/server": "~2.5.0",
+    "jose": "~6.3.1",
+    "openid-client": "~6.9.1",
+    "zod": "~4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "~2.5.0"
+  }
+}

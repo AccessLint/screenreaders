@@ -25,7 +25,7 @@
   "customManagers": [
     {
       "customType": "jsonata",
-      "managerFilePatterns": ["/^packages\\/voiceover-mcp\\/deploy\\/runtime-dependencies\\.json$/"],
+      "managerFilePatterns": ["/^packages\\/screen-reader-lab-runtime\\/deploy\\/runtime-dependencies\\.json$/"],
       "fileFormat": "json",
       "matchStrings": [
         "bun.{ 'depName': 'bun', 'datasource': 'custom.bun-arm64', 'currentValue': version, 'currentDigest': archiveSha256 }",

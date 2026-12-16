@@ -34,7 +34,7 @@ Completed Apple Events reads and moves expose both `cursorText` and `lastPhrase`
 
 Safari URL sessions accept two `act` commands. Use `{ kind: 'act', action: 'vo-activate' }` to perform the default action under the VoiceOver cursor. The observer checks that the center of the cursor is over web content in the marked window. Use `{ kind: 'act', action: 'type-test-text', text: 'Ada' }` to send printable ASCII test data to the focused editable field through Safari WebDriver. The receipt includes the baseline and the sample after input. Never use credentials or other sensitive data.
 
-Safari URL sessions stay on the exact starting URL by default. Pass `navigation: 'same-site'` to allow other pages on the same registrable domain, including sibling subdomains. A navigation outside that domain returns `blocked` and leaves the session open. Keep the automation window in front. For agent-driven tests in a local VM, see [Screen Reader Lab](../voiceover-mcp/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../voiceover-mcp/README.md#use-the-hosted-mcp).
+Safari URL sessions stay on the exact starting URL by default. Pass `navigation: 'same-site'` to allow other pages on the same registrable domain, including sibling subdomains. A navigation outside that domain returns `blocked` and leaves the session open. Keep the automation window in front. For agent-driven tests in a local VM, see [Screen Reader Lab](../screen-reader-lab-runtime/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../screen-reader-lab-runtime/README.md#use-the-hosted-mcp).
 
 ### Open a session
 
