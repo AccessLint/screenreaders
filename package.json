@@ -19,11 +19,11 @@
     "@accesslint/voiceover": "workspace:*",
     "@accesslint/voiceover-playwright": "workspace:*",
     "@accesslint/voiceover-vitest": "workspace:*",
-    "@biomejs/biome": "2.6.10",
-    "@playwright/test": "^1.65.2",
+    "@biomejs/biome": "2.6.11",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26",
     "biome-plugin-padding": "0.4.2",
-    "rimraf": "6.1.4",
+    "rimraf": "6.1.5",
     "typescript": "7.0.2"
   }
 }
