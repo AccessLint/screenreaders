@@ -1,7 +1,7 @@
 {
   "name": "@accesslint/voiceover-mcp",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Local and hosted Safari testing with macOS VoiceOver",
   "license": "MIT",
   "type": "module",
