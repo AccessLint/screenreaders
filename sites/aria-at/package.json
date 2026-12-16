@@ -8,7 +8,7 @@
     "preview": "astro preview"
   },
   "devDependencies": {
-    "astro": "7.5.0"
+    "astro": "7.5.1"
   },
   "dependencies": {
     "bootstrap": "5.3.9"
