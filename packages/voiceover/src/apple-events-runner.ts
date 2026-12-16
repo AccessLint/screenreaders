@@ -643,6 +643,7 @@ export function createAppleEventsRunner(
         throw new FocusLost('The foreground Safari window changed.');
       }
       await page.verify(signal);
+      signal.throwIfAborted();
       const frame = await native(
         observer,
         [

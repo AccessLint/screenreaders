@@ -1,5 +1,10 @@
 #!/bin/bash
 set -euo pipefail
+if (( $# )); then
+  echo 'Usage: bash release-voiceover-observer.sh' >&2
+  exit 2
+fi
+
 umask 077
 
 : "${VOICEOVER_CERTIFICATE_BASE64:?Set VOICEOVER_CERTIFICATE_BASE64 to the Developer ID Application PKCS#12 export}"

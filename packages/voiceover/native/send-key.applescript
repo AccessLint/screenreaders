@@ -1,46 +1,67 @@
 on run arguments
+    set usageMessage to "Usage: osascript send-key.applescript frontmost | focus APP-ID | target APP-ID WINDOW-TITLE [PID] | ACTION APP-ID WINDOW-TITLE PID | type-test-text APP-ID WINDOW-TITLE TEXT PID"
     set argumentCount to count of arguments
     if argumentCount is 1 and item 1 of arguments is "frontmost" then
         return my frontmostBundleID()
     end if
-    if argumentCount is 2 and item 1 of arguments is "focus" then
-        return my focusApp(item 2 of arguments)
+    if argumentCount < 2 or argumentCount > 5 then error usageMessage
+    set actionName to item 1 of arguments
+    set expectedBundleID to item 2 of arguments
+    my validateBundleID(expectedBundleID)
+    if actionName is "focus" then
+        if argumentCount is not 2 then error usageMessage
+        return my focusApp(expectedBundleID)
     end if
-    if (argumentCount is 3 or argumentCount is 4) and item 1 of arguments is "target" then
+    if argumentCount < 3 then error usageMessage
+    set expectedWindow to item 3 of arguments
+    if expectedWindow is "" then error "Give the confirmed test window title." number -27001
+    if actionName is "target" then
+        if argumentCount > 4 then error usageMessage
         set expectedPID to 0
         if argumentCount is 4 then set expectedPID to my parsePID(item 4 of arguments)
-        my requireVoiceOver()
-        with timeout of 3 seconds
-            tell application id "com.apple.systemevents"
-                set activeProcess to first application process whose frontmost is true
-                return my verifyTarget(activeProcess, item 2 of arguments, item 3 of arguments, expectedPID)
-            end tell
-        end timeout
+        return my targetPID(expectedBundleID, expectedWindow, expectedPID)
     end if
-    if (argumentCount is 4 or argumentCount is 5) and item 1 of arguments is "type-test-text" then
+    if actionName is "type-test-text" then
+        if argumentCount is not 5 then error usageMessage
         set testText to item 4 of arguments
         my validateTestText(testText)
-        set expectedPID to missing value
-        if argumentCount is 5 then set expectedPID to my parsePID(item 5 of arguments)
-        return my sendInput(missing value, testText, item 2 of arguments, item 3 of arguments, expectedPID)
+        set expectedPID to my parsePID(item 5 of arguments)
+        return my sendInput(missing value, testText, expectedBundleID, expectedWindow, expectedPID)
     end if
-    if argumentCount is 2 or argumentCount is 3 or argumentCount is 4 then
-        set actionName to item 1 of arguments
-        set shortcut to my shortcutFor(actionName)
-        set expectedWindow to missing value
-        set expectedPID to missing value
-        if argumentCount ≥ 3 then set expectedWindow to item 3 of arguments
-        if argumentCount is 4 then set expectedPID to my parsePID(item 4 of arguments)
-        if actionName is "close-test-tab" and (expectedWindow is missing value or expectedWindow is "") then
-            error "Give the confirmed test window title before closing its tab."
-        end if
-        if actionName is "vo-activity-chooser" and (expectedPID is missing value or expectedWindow is "") then
-            error "Give the confirmed test window title and process ID before opening the Activity Chooser."
-        end if
-        return my sendInput(shortcut, missing value, item 2 of arguments, expectedWindow, expectedPID)
-    end if
-    error "Usage: osascript send-key.applescript frontmost | focus APP-ID | target APP-ID WINDOW-TITLE [PID] | ACTION APP-ID [WINDOW-TITLE [PID]] | type-test-text APP-ID WINDOW-TITLE TEXT [PID]"
+    if argumentCount is not 4 then error usageMessage
+    set expectedPID to my parsePID(item 4 of arguments)
+    set shortcut to my shortcutFor(actionName)
+    return my sendInput(shortcut, missing value, expectedBundleID, expectedWindow, expectedPID)
 end run
+
+on validateBundleID(bundleID)
+    set messageText to "Give a valid app bundle ID."
+    if (count of bundleID) > 255 or bundleID does not contain "." then error messageText number -27001
+    if bundleID starts with "." or bundleID ends with "." or bundleID contains ".." then error messageText number -27001
+    repeat with part in characters of bundleID
+        if "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-." does not contain (contents of part) then error messageText number -27001
+    end repeat
+end validateBundleID
+
+on validateTestText(testText)
+    if testText is "" then error "Give nonempty test text."
+    repeat with testCharacter in characters of testText
+        set characterCodes to id of (contents of testCharacter) as list
+        repeat with characterCode in characterCodes
+            if characterCode < 32 or characterCode > 126 then
+                error "Use printable ASCII test text on one line."
+            end if
+        end repeat
+    end repeat
+end validateTestText
+
+on parsePID(pidText)
+    try
+        set processID to pidText as integer
+        if processID > 0 and (processID as text) is pidText then return processID
+    end try
+    error "Give a positive process ID." number -27001
+end parsePID
 
 on frontmostBundleID()
     with timeout of 3 seconds
@@ -64,23 +85,15 @@ on focusApp(expectedBundleID)
     end timeout
 end focusApp
 
-on validateTestText(testText)
-    if testText is "" then error "Give nonempty test text."
-    repeat with testCharacter in characters of testText
-        set characterCodes to id of (contents of testCharacter) as list
-        repeat with characterCode in characterCodes
-            if characterCode < 32 or characterCode > 126 then
-                error "Use printable ASCII test text on one line."
-            end if
-        end repeat
-    end repeat
-end validateTestText
-
-on parsePID(pidText)
-    set processID to pidText as integer
-    if processID < 1 or (processID as text) is not pidText then error "Give a positive process ID." number -27001
-    return processID
-end parsePID
+on targetPID(expectedBundleID, expectedWindow, expectedPID)
+    my requireVoiceOver()
+    with timeout of 3 seconds
+        tell application id "com.apple.systemevents"
+            set activeProcess to first application process whose frontmost is true
+            return my verifyTarget(activeProcess, expectedBundleID, expectedWindow, expectedPID)
+        end tell
+    end timeout
+end targetPID
 
 on requireVoiceOver()
     if not (application id "com.apple.VoiceOver" is running) then
@@ -96,27 +109,20 @@ on verifyTarget(activeProcess, expectedBundleID, expectedWindow, expectedPID)
                 error "Expected foreground app " & expectedBundleID & ". Focus it and retry." number -27001
             end if
         end considering
-        if expectedPID is not missing value then
-            set activePID to unix id of activeProcess
-            if expectedPID is not 0 and activePID is not expectedPID then
-                error "The foreground app process changed." number -27001
-            end if
-            if expectedWindow is "" or expectedWindow is missing value then
-                error "Give the confirmed test window title." number -27001
-            end if
-            set windowTitles to get name of every window of activeProcess
-            set matches to 0
-            repeat with candidateTitle in windowTitles
-                considering case
-                    if contents of candidateTitle is expectedWindow then set matches to matches + 1
-                end considering
-            end repeat
-            if matches is not 1 then error "The intended test window title must identify one window in the foreground app." number -27001
+        set activePID to unix id of activeProcess
+        if expectedPID is not 0 and activePID is not expectedPID then
+            error "The foreground app process changed." number -27001
         end if
-        if expectedWindow is not missing value then
-            my verifyFocusedWindow(activeProcess, expectedWindow)
-        end if
-        if expectedPID is not missing value then return activePID as text
+        set windowTitles to get name of every window of activeProcess
+        set matches to 0
+        repeat with candidateTitle in windowTitles
+            considering case
+                if contents of candidateTitle is expectedWindow then set matches to matches + 1
+            end considering
+        end repeat
+        if matches is not 1 then error "The intended test window title must identify one window in the foreground app." number -27001
+        my verifyFocusedWindow(activeProcess, expectedWindow)
+        return activePID as text
     end tell
 end verifyTarget
 
@@ -138,8 +144,6 @@ on sendInput(shortcut, testText, expectedBundleID, expectedWindow, expectedPID)
     if testText is missing value then
         set keyboardCode to item 2 of shortcut
         set heldKeys to item 3 of shortcut
-    else if expectedWindow is "" then
-        error "Give the confirmed test window title before typing."
     end if
 
     with timeout of 3 seconds
@@ -154,16 +158,14 @@ on sendInput(shortcut, testText, expectedBundleID, expectedWindow, expectedPID)
                     error "Focus the test text field before typing." number -27001
                 end if
             end if
-            if expectedPID is not missing value then
-                set activeProcess to first application process whose frontmost is true
-                if unix id of activeProcess is not expectedPID then
-                    error "The foreground app process changed before input." number -27001
-                end if
-                my verifyFocusedWindow(activeProcess, expectedWindow)
-                if testText is not missing value then
-                    if (value of attribute "AXFocusedUIElement" of activeProcess) is not focusedControl then
-                        error "The focused test field changed before input." number -27001
-                    end if
+            set activeProcess to first application process whose frontmost is true
+            if unix id of activeProcess is not expectedPID then
+                error "The foreground app process changed before input." number -27001
+            end if
+            my verifyFocusedWindow(activeProcess, expectedWindow)
+            if testText is not missing value then
+                if (value of attribute "AXFocusedUIElement" of activeProcess) is not focusedControl then
+                    error "The focused test field changed before input." number -27001
                 end if
             end if
             try

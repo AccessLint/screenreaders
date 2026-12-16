@@ -30,15 +30,40 @@ private enum ObserveVoiceOver {
     private static let keyboardCursor: OSType = 0x6B62_6375
     private static let textUnderCursor: OSType = 0x766F_7478
     private static let missingValue: OSType = 0x6D73_6E67
+    private static let invalidArguments = ObservationError(message: "Invalid observer arguments.")
+
+    private static func targetPID(_ value: String, _ title: String) throws -> pid_t {
+        guard let pid = pid_t(value), pid > 0, String(pid) == value, !title.isEmpty else {
+            throw invalidArguments
+        }
+        return pid
+    }
+
+    private static func bundleID(_ value: String?) throws -> String {
+        guard let value else { return "com.apple.Safari" }
+        guard value.utf8.count <= 255,
+            value.wholeMatch(of: /[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/) != nil
+        else { throw invalidArguments }
+        return value
+    }
+
+    private static func rotorWindow(_ value: String, opening: Bool = false) throws -> CGWindowID {
+        guard let id = CGWindowID(value), String(id) == value, (id == 0) == opening else {
+            throw invalidArguments
+        }
+        return id
+    }
 
     static func main() async {
-        let reply = CommandLine.arguments.dropFirst().first == "--reply"
+        var arguments = Array(CommandLine.arguments.dropFirst())
+        let reply = arguments.first == "--reply"
+        if reply { arguments.removeFirst() }
         var output = Data()
         var code: Int32 = 0
         do {
-            let arguments = Array(CommandLine.arguments.dropFirst(reply ? 2 : 1))
             switch arguments.first {
             case "verify":
+                guard arguments.count == 1 else { throw invalidArguments }
                 _ = try observe(voiceOverEvents())
             case "permissions", "permissions-preview":
                 let preview = arguments.first == "permissions-preview"
@@ -49,30 +74,33 @@ private enum ObserveVoiceOver {
                 let next = try await nextPermission(request: request, preview: preview)
                 output = Data((next?.rawValue ?? "verified").utf8)
             case "preflight", "authorize":
+                guard arguments.count == 1 else { throw invalidArguments }
                 let prompt = arguments.first == "authorize"
                 let pid = try voiceOverPID()
                 let permission = await automationPermission(for: pid, prompt: prompt)
                 try requirePermission(permission)
                 try VoiceOverDesktop.requireAccessibility(prompt: prompt)
             case "preflight-preview", "authorize-preview":
+                guard arguments.count == 1 else { throw invalidArguments }
                 let prompt = arguments.first == "authorize-preview"
                 guard hasScreenRecording(prompt: prompt) else {
                     throw ObservationError(
                         message: "Grant the observer Screen Recording in this guest and retry.")
                 }
             case "preview":
-                guard (3...4).contains(arguments.count), let processId = pid_t(arguments[1])
-                else { throw ObservationError(message: "Provide the Safari PID and window title.") }
-                let menu = arguments.count == 4 ? CGWindowID(arguments[3]) : nil
-                output = try await preview(processId, arguments[2], menu)
+                guard (3...4).contains(arguments.count) else { throw invalidArguments }
+                let processId = try targetPID(arguments[1], arguments[2])
+                let menu = arguments.count == 4 ? try rotorWindow(arguments[3]) : nil
+                output = try await preview(processId, arguments[2], menu, reply: reply)
             case "window":
-                let bundleId = arguments.count == 2 ? arguments[1] : "com.apple.Safari"
+                guard arguments.count <= 2 else { throw invalidArguments }
+                let bundleId = try bundleID(arguments.dropFirst().first)
                 let window = try VoiceOverDesktop.foregroundWindow(bundleId: bundleId)
                 output = try JSONEncoder().encode(window)
             case "sample":
-                guard (3...4).contains(arguments.count), let processId = pid_t(arguments[1])
-                else { throw ObservationError(message: "Provide the target PID and window title.") }
-                let bundleId = arguments.count == 4 ? arguments[3] : "com.apple.Safari"
+                guard (3...4).contains(arguments.count) else { throw invalidArguments }
+                let processId = try targetPID(arguments[1], arguments[2])
+                let bundleId = try bundleID(arguments.dropFirst(3).first)
                 let events = try voiceOverEvents()
                 try VoiceOverDesktop.verifyWindow(processId, arguments[2], bundleId: bundleId)
                 let sample = try observe(events)
@@ -81,24 +109,24 @@ private enum ObserveVoiceOver {
             case "move":
                 guard (4...5).contains(arguments.count),
                     let command = VoiceOverCursorCommand(rawValue: arguments[1]),
-                    command != .activate, let processId = pid_t(arguments[2])
-                else {
-                    throw ObservationError(message: "Provide a move, target PID, and window title.")
-                }
-                let bundleId = arguments.count == 5 ? arguments[4] : "com.apple.Safari"
+                    command != .activate
+                else { throw invalidArguments }
+                let processId = try targetPID(arguments[2], arguments[3])
+                let bundleId = try bundleID(arguments.dropFirst(4).first)
                 try send(
                     command, processId: processId, title: arguments[3], reply: reply,
                     bundleId: bundleId)
             case "activate":
-                guard arguments.count == 3, let processId = pid_t(arguments[1])
-                else { throw ObservationError(message: "Provide the Safari PID and window title.") }
+                guard arguments.count == 3 else { throw invalidArguments }
+                let processId = try targetPID(arguments[1], arguments[2])
                 try send(.activate, processId: processId, title: arguments[2], reply: reply)
             case "rotor":
                 guard arguments.count == 5,
-                    let command = VoiceOverRotor(rawValue: arguments[1]),
-                    let processId = pid_t(arguments[2]), let window = CGWindowID(arguments[4])
-                else { throw ObservationError(message: "Provide a rotor action and window.") }
+                    let command = VoiceOverRotor(rawValue: arguments[1])
+                else { throw invalidArguments }
                 let title = arguments[3]
+                let processId = try targetPID(arguments[2], title)
+                let window = try rotorWindow(arguments[4], opening: command == .open)
                 let events = try voiceOverEvents()
                 try VoiceOverDesktop.verifyWindow(processId, title)
                 if command != .cancel {
@@ -130,9 +158,10 @@ private enum ObserveVoiceOver {
         exit(code)
     }
 
-    private static func preview(_ processId: pid_t, _ title: String, _ menu: CGWindowID?)
-        async throws -> Data
-    {
+    private static func preview(
+        _ processId: pid_t, _ title: String, _ menu: CGWindowID?, reply: Bool
+    ) async throws -> Data {
+        try verifyRequest(reply)
         try VoiceOverDesktop.verifyWindow(processId, title)
         guard CGPreflightScreenCaptureAccess() else { return Data() }
         let content = try await SCShareableContent.excludingDesktopWindows(
@@ -162,8 +191,10 @@ private enum ObserveVoiceOver {
         configuration.ignoreShadowsDisplay = true
         configuration.includeChildWindows = false
         try VoiceOverDesktop.verifyWindow(processId, title)
+        try verifyRequest(reply)
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter, configuration: configuration)
+        try verifyRequest(reply)
         try VoiceOverDesktop.verifyWindow(processId, title)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let jpeg = CIContext().jpegRepresentation(

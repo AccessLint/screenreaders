@@ -1,8 +1,0 @@
-#!/bin/sh
-set -eu
-if [ "$#" -ne 0 ]; then
-  echo 'Usage: ./scripts/voiceover-mcp' >&2
-  echo 'This launcher accepts no arguments. Run ./scripts/voiceover-vm --help for VM commands.' >&2
-  exit 2
-fi
-exec "${0%/*}/voiceover-vm" mcp

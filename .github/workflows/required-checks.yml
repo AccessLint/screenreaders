@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sdk: ${{ steps.paths.outputs.sdk }}
-      mcp: ${{ steps.paths.outputs.mcp }}
+      runtime: ${{ steps.paths.outputs.runtime }}
       style: ${{ steps.paths.outputs.style }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -38,9 +38,9 @@ jobs:
           }
           changed sdk .github/workflows/voiceover-tests.yml tsconfig.voiceover.json 'packages/voiceover*/*' \
             tests/voiceover-packages tests/voiceover-regressions
-          changed mcp .github/workflows/voiceover-mcp.yml .github/workflows/sign-voiceover-observer.yml \
+          changed runtime .github/workflows/screen-reader-lab-runtime.yml .github/workflows/sign-voiceover-observer.yml \
             .github/workflows/publish-voiceover.yml .github/scripts/release-voiceover-observer.sh \
-            packages/voiceover packages/voiceover-mcp
+            packages/voiceover packages/screen-reader-lab-runtime
           changed style .github/workflows/code-style.yml biome.json biome-padding.jsonc \
             .biome/padding-line-between-statements.grit .editorconfig .gitignore .swift-format \
             '*.ts' '*.tsx' '*.mts' '*.cts' '*.swift'
@@ -50,10 +50,10 @@ jobs:
     if: needs.changes.outputs.sdk == 'true'
     uses: ./.github/workflows/voiceover-tests.yml
 
-  mcp:
+  runtime:
     needs: changes
-    if: needs.changes.outputs.mcp == 'true'
-    uses: ./.github/workflows/voiceover-mcp.yml
+    if: needs.changes.outputs.runtime == 'true'
+    uses: ./.github/workflows/screen-reader-lab-runtime.yml
 
   style:
     needs: changes
@@ -63,7 +63,7 @@ jobs:
   required:
     name: VoiceOver CI
     if: always()
-    needs: [changes, sdk, mcp, style]
+    needs: [changes, sdk, runtime, style]
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -73,5 +73,5 @@ jobs:
             def passed($suite):
               (.changes.outputs[$suite] == "true" and .[$suite].result == "success") or
               (.changes.outputs[$suite] == "false" and .[$suite].result == "skipped");
-            .changes.result == "success" and passed("sdk") and passed("mcp") and passed("style")
+            .changes.result == "success" and passed("sdk") and passed("runtime") and passed("style")
           ' <<< "$RESULTS"

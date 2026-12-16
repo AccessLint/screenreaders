@@ -34,7 +34,7 @@ Completed Apple Events reads and moves expose both `cursorText` and `lastPhrase`
 
 Safari URL sessions accept two `act` commands. Use `{ kind: 'act', action: 'vo-activate' }` to perform the default action under the VoiceOver cursor. The observer checks that the center of the cursor is over web content in the marked window. Use `{ kind: 'act', action: 'type-test-text', text: 'Ada' }` to send printable ASCII test data to the focused editable field through Safari WebDriver. The receipt includes the baseline and the sample after input. Never use credentials or other sensitive data.
 
-Safari URL sessions stay on the exact starting URL by default. Pass `navigation: 'same-site'` to allow other pages on the same registrable domain, including sibling subdomains. A navigation outside that domain returns `blocked` and leaves the session open. Keep the automation window in front. For agent-driven tests in a local VM, see [Screen Reader Lab](../voiceover-mcp/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../voiceover-mcp/README.md#use-the-hosted-mcp).
+Safari URL sessions stay on the exact starting URL by default. Pass `navigation: 'same-site'` to allow other pages on the same registrable domain, including sibling subdomains. A navigation outside that domain returns `blocked` and leaves the session open. Keep the automation window in front. For agent-driven tests in a local VM, see [Screen Reader Lab](../screen-reader-lab-runtime/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../screen-reader-lab-runtime/README.md#use-the-hosted-mcp).
 
 ### Open a session
 
@@ -141,6 +141,8 @@ Use an `AbortSignal` or close the session to let it finish cleanup. If the Node 
 npx --no-install voiceover-diagnostics status
 npx --no-install voiceover-diagnostics recover RUN_ID
 ```
+
+Both commands print one JSON result. Use `voiceover-diagnostics --help`, `status --help` or `recover --help` for examples. Use `voiceover-diagnostics --version` to check the installed SDK. Help and version checks leave the desktop lock untouched. The command exits with 0 on success, 2 for invalid arguments and 1 when the operation fails. Errors go to stderr.
 
 The next session attempts recovery under the same exclusive lock. It checks the previous process and boot identifier before archiving a completed record. A pending Safari session requires a reboot and confirmation that Safari and WebDriver have exited. Incomplete input or an unknown record format blocks automatic recovery. Resolve an existing lock with the SDK version that created it before upgrading.
 
