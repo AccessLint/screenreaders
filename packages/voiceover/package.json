@@ -4,6 +4,7 @@
   "version": "1.2.0",
   "description": "Navigate Safari and read macOS VoiceOver speech",
   "files": [
+    "bin",
     "lib",
     "native/send-key.applescript",
     "native/darwin-arm64/AccessLint VoiceOver Observer.app"
@@ -45,6 +46,6 @@
     "zod": "~4.6.7"
   },
   "bin": {
-    "voiceover-diagnostics": "lib/diagnostics.js"
+    "voiceover-diagnostics": "bin/voiceover-diagnostics.cjs"
   }
 }

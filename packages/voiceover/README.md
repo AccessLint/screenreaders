@@ -142,6 +142,8 @@ npx --no-install voiceover-diagnostics status
 npx --no-install voiceover-diagnostics recover RUN_ID
 ```
 
+Both commands print one JSON result. Use `voiceover-diagnostics --help`, `status --help` or `recover --help` for examples. Use `voiceover-diagnostics --version` to check the installed SDK. Help and version checks leave the desktop lock untouched. The command exits with 0 on success, 2 for invalid arguments and 1 when the operation fails. Errors go to stderr.
+
 The next session attempts recovery under the same exclusive lock. It checks the previous process and boot identifier before archiving a completed record. A pending Safari session requires a reboot and confirmation that Safari and WebDriver have exited. Incomplete input or an unknown record format blocks automatic recovery. Resolve an existing lock with the SDK version that created it before upgrading.
 
 ## Development

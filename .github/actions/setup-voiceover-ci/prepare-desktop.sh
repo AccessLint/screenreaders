@@ -1,5 +1,10 @@
 set -euo pipefail
 
+if (( $# )); then
+  echo 'Usage: bash prepare-desktop.sh' >&2
+  exit 2
+fi
+
 macos_version=$(/usr/bin/sw_vers -productVersion)
 tcc_db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
 if (( ${macos_version%%.*} >= 27 )); then

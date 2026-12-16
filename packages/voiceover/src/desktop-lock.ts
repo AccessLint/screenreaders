@@ -8,11 +8,12 @@ import * as z from 'zod';
 const desktopLockName = 'desktop.lock';
 const desktopRecordName = 'state.json';
 const pidSchema = z.int32().positive();
+export const runIdSchema = z.string().regex(/^run-[A-Za-z0-9]+$/);
 
 const desktopRecordSchema = z.object({
   // Older records may have outstanding ownership of VoiceOver. Never reclaim them here.
   version: z.literal(2),
-  runId: z.string().regex(/^run-[A-Za-z0-9]+$/),
+  runId: runIdSchema,
   ownerPid: pidSchema,
   bootId: z.uuid().optional(),
   browser: z.enum(['untouched', 'safari-pending', 'closed']),
@@ -359,7 +360,9 @@ export function recoverDesktopLock(cache: string, runId: string) {
   try {
     const recovered = recoverIfNeeded(cache, runId);
     if (!recovered) {
-      throw new Error('There is no VoiceOver desktop lock to recover.');
+      throw new Error(
+        'There is no VoiceOver desktop lock to recover. Check voiceover-diagnostics status on the Mac that ran the test.',
+      );
     }
 
     return recovered;
