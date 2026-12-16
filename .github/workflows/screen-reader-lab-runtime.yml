@@ -32,7 +32,7 @@ jobs:
   observer:
     if: >-
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      github.repository == 'AccessLint/screenreaders' && inputs.release
+      github.repository == 'AccessLint/screen-reader-lab' && inputs.release
     uses: ./.github/workflows/sign-voiceover-observer.yml
     secrets:
       VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}

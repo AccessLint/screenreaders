@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Playwright Test fixture for macOS VoiceOver sessions in Safari",
   "license": "MIT",
-  "repository": "https://github.com/AccessLint/screenreaders",
+  "repository": "https://github.com/AccessLint/screen-reader-lab",
   "files": ["lib"],
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
