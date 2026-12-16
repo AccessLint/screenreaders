@@ -1,0 +1,24 @@
+{
+  "bun": {
+    "version": "1.4.5",
+    "archiveSha256": "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10",
+    "licenseSha256": "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd"
+  },
+  "tart": {
+    "version": "2.43.0",
+    "archiveSha256": "5816bc7d7c292bea1255a0f6a394d3765b07fe776ed899cf8e8de4459a2c1411"
+  },
+  "cloudflared": {
+    "version": "2026.12.0",
+    "archiveSha256": "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
+    "licenseSha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+  },
+  "image": {
+    "reference": "ghcr.io/cirruslabs/macos-golden-gate-base@sha256:75b5f048b350c584f2cdfde31671debc952463cfeb3258211a773539369afae1",
+    "size": {
+      "downloadBytes": 32060620460,
+      "compressedDiskBytes": 32027040797,
+      "uncompressedDiskBytes": 38859177984
+    }
+  }
+}

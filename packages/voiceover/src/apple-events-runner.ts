@@ -158,6 +158,40 @@ async function runObserver(app: string, args: string[], signal?: AbortSignal, ti
 
 type ObserverOptions = { prompt?: boolean; signal?: AbortSignal };
 
+export const voiceOverPermissionSchema = z.enum([
+  'automation',
+  'accessibility',
+  'voiceover-applescript',
+  'screen-recording',
+]);
+
+export async function checkVoiceOverPermissions({
+  preview = false,
+  request,
+  signal,
+}: {
+  preview?: boolean;
+  request?: z.infer<typeof voiceOverPermissionSchema>;
+  signal?: AbortSignal;
+} = {}) {
+  if (request === 'screen-recording' && !preview) {
+    throw new Error('Screen Recording requires preview.');
+  }
+
+  const args = [preview ? 'permissions-preview' : 'permissions'];
+  if (request !== undefined) {
+    args.push(voiceOverPermissionSchema.parse(request));
+  }
+
+  const result = await runObserver(observerApp(), args, signal, request ? 120_000 : 10_000);
+  const next = voiceOverPermissionSchema.or(z.literal('verified')).parse(result);
+  if (next === 'voiceover-applescript' && request === next) {
+    await runNative('/usr/bin/open', ['-b', 'com.apple.VoiceOverUtility'], signal);
+  }
+
+  return next;
+}
+
 export async function verifyVoiceOverCursor({ signal }: { signal?: AbortSignal } = {}) {
   await runObserver(observerApp(), ['verify'], signal);
 }

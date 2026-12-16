@@ -28,7 +28,10 @@ struct VoiceOverAppleEvents {
         request.setParam(property, forKeyword: AEKeyword(keyDirectObject))
 
         let reply = try request.sendEvent(
-            options: [.waitForReply, .neverInteract], timeout: timeout)
+            options: [
+                .waitForReply, .neverInteract, .init(rawValue: UInt(kAEDoNotPromptForUserConsent)),
+            ],
+            timeout: timeout)
         if let status = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value,
             status != noErr
         {

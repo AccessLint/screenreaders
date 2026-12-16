@@ -22,5 +22,11 @@ export {
   type VoiceOverWindow,
 } from './session';
 export { type VoiceOverActionLabel, voiceOverActions } from './actions';
-export { authorizePreview, checkAppleEvents, verifyVoiceOverCursor } from './apple-events-runner';
+export {
+  authorizePreview,
+  checkAppleEvents,
+  checkVoiceOverPermissions,
+  verifyVoiceOverCursor,
+  voiceOverPermissionSchema,
+} from './apple-events-runner';
 export { openVoiceOver, withVoiceOver } from './voiceover';

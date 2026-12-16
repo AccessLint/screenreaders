@@ -2,6 +2,7 @@
 set -euo pipefail
 
 echo "$*" >> "$HOME/calls"
+printf '%s\n' "${TART_HOME:-}" >> "$HOME/tart-homes"
 case "$1" in
   ip)
     [[ "$(<"$HOME/$2/state")" = running && ! -e "$HOME/no-ip" ]] || exit 1
@@ -12,6 +13,19 @@ case "$1" in
     printf '{"State":"%s","MACAddress":"%s"}\n' "$(<"$HOME/$2/state")" "$(<"$HOME/$2/id")"
     ;;
   clone)
+    if [[ -e "$HOME/slow-start" ]]; then
+      interrupted=false
+      trap 'interrupted=true' INT
+      touch "$HOME/starting"
+      for _ in {1..100}; do $interrupted && break; sleep 0.02; done
+    fi
+    trap 'touch "$HOME/clone-interrupted"; exit 130' INT
+    echo 'pulling disk (32.0 GB compressed)...'
+    if [[ ! -e "$HOME/slow-start" ]]; then echo '42%'; fi
+    if [[ -e "$HOME/slow-clone" || -e "$HOME/slow-start" ]]; then
+      for _ in {1..100}; do sleep 0.02; done
+    fi
+    echo '100%'
     mkdir "$HOME/$3"
     echo stopped > "$HOME/$3/state"
     echo "$3-$RANDOM" > "$HOME/$3/id"
@@ -32,7 +46,44 @@ case "$1" in
     guest="$HOME/$1"
     shift
     case "$1" in
+      /usr/bin/printenv) echo /Users/admin ;;
+      /bin/test)
+        case "$2" in
+          -d) [[ -d "$guest$3" ]] ;;
+          -x) [[ -x "$guest$3" ]] ;;
+          *) exit 2 ;;
+        esac
+        ;;
+      /usr/bin/mktemp) echo /tmp/accesslint-worker.fixture ;;
+      /bin/rm)
+        [[ "$2" = -f && "$3" = /tmp/accesslint-worker.fixture ]] || exit 2
+        rm -f "$guest/upload"
+        ;;
+      /Users/admin/*/guest/voiceover-mcp)
+        [[ -x "$guest$1" ]] || exit 1
+        case "$2" in
+          permissions)
+            [[ ! -t 0 ]] || exit 2
+            if [[ -f "$guest/permission" ]]; then
+              cat "$guest/permission"
+            else
+              echo automation
+            fi
+            ;;
+          authorize) touch "$HOME/authorized" ;;
+          verify) [[ ! -e "$HOME/pending" || -e "$HOME/authorized" ]] ;;
+          stdio)
+            [[ $# = 2 && ! -e "$HOME/broken-stdio" ]] || exit 1
+            cat
+            ;;
+          *) exit 2 ;;
+        esac
+        ;;
       /usr/bin/true)
+        if [[ -e "$HOME/slow-agent" ]]; then
+          touch "$HOME/waiting"
+          sleep 0.3
+        fi
         for _ in {1..100}; do
           if [[ "$(<"$guest/state")" = running ]]; then exit 0; fi
           sleep 0.01
@@ -40,6 +91,28 @@ case "$1" in
         exit 1
         ;;
       /bin/bash)
+        if [[ ${3:-} = -- ]]; then
+          cat >/dev/null
+          case "$4" in
+            require-paused) [[ ! -e "$guest/service" ]]; exit ;;
+            start)
+              [[ ! -e "$guest/service" && -x "$guest$5" ]] || exit 1
+              echo "$5" > "$guest/service"
+              exit 0
+              ;;
+            status) [[ -f "$guest/service" && "$(<"$guest/service")" = "$5" ]]; exit ;;
+          esac
+          [[ "$4" = /Users/admin/*/workers/"$5" ]] || exit 2
+          if [[ -d "$guest$4" ]]; then
+            [[ $# = 6 && -x "$guest$4/guest/voiceover-mcp" ]]
+            exit
+          fi
+          [[ "$7" = /tmp/accesslint-worker.fixture && "$8" = "$(shasum -a 256 "$guest/upload" | cut -d ' ' -f1)" ]] || exit 1
+          mkdir -p "$guest$4/guest"
+          touch "$guest$4/guest/voiceover-mcp"
+          chmod +x "$guest$4/guest/voiceover-mcp"
+          exit 0
+        fi
         function /usr/bin/defaults {
           [[ "$*" = "write com.apple.loginwindow TALBlockSavingAndLaunch -bool true" ]] || exit 2
           [[ ! -e "$guest/write-failed" ]] || exit 1
@@ -54,27 +127,12 @@ case "$1" in
         { declare -f /usr/bin/defaults /bin/ps /bin/sync; cat; } | HOME="$guest" /bin/bash -s
         ;;
       /bin/sh)
+        if [[ "$2" = -c ]]; then
+          [[ "$4" = append && "$5" = /tmp/accesslint-worker.fixture ]] || exit 2
+          cat >> "$guest/upload"
+          exit 0
+        fi
         HOME="$guest" /bin/sh -s
-        ;;
-      /opt/homebrew/bin/brew)
-        case "$2" in
-          install) touch "$guest/installed" ;;
-          *) exit 2 ;;
-        esac
-        ;;
-      /opt/homebrew/bin/voiceover-mcp)
-        [[ -f "$guest/installed" ]] || exit 1
-        case "$2" in
-          authorize) touch "$HOME/authorized" ;;
-          verify)
-            [[ ! -e "$HOME/pending" || -e "$HOME/authorized" ]]
-            ;;
-          stdio)
-            [[ $# = 2 && ! -e "$HOME/broken-stdio" ]] || exit 1
-            cat
-            ;;
-          *) exit 2 ;;
-        esac
         ;;
       /usr/bin/pgrep) test -e "$guest/voiceover" ;;
       /usr/bin/lsappinfo)

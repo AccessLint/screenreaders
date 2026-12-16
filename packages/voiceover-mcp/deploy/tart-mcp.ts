@@ -2,15 +2,26 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { testUrlSchema } from '../src/config.js';
 import { createSessionServer, result } from '../src/mcp-server.js';
 import { serveSession } from '../src/stdio.js';
 import manifest from '../package.json' with { type: 'json' };
 
-const [, bundle, launcher, mode] = process.argv;
-const bundled = mode === '--bundled';
-if (!bundle || !launcher) {
-  throw new Error('Missing VoiceOver VM launcher.');
+function parseLauncher(args: string[]) {
+  try {
+    const { positionals, tokens } = parseArgs({
+      args,
+      strict: true,
+      tokens: true,
+      allowPositionals: true,
+    });
+    if (positionals.length === 1 && tokens.at(-1)?.kind === 'positional') {
+      return positionals[0];
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 let guest: Client | undefined;
@@ -27,7 +38,7 @@ async function connect(script: string) {
   };
   const transport = new StdioClientTransport({
     command: '/bin/bash',
-    args: bundled ? [script, '--bundled', 'mcp'] : [script, 'mcp'],
+    args: ['--', script, 'mcp'],
     stderr: 'pipe',
   });
   let startupError = '';
@@ -37,7 +48,7 @@ async function connect(script: string) {
   try {
     await client.connect(transport, { timeout: 190_000 });
 
-    if (bundled && client.getServerVersion()?.version !== manifest.version) {
+    if (client.getServerVersion()?.version !== manifest.version) {
       throw new Error('The guest worker version changed. Run Screen Reader Lab setup again.');
     }
 
@@ -71,28 +82,43 @@ async function call(name: string, args: Record<string, unknown>, signal: AbortSi
   return client.callTool({ name: `voiceover_session_${name}`, arguments: args }, { signal });
 }
 
-void serveSession(
-  () =>
-    createSessionServer({
-      widget: () => readFileSync(join(dirname(launcher), 'session.html'), 'utf8'),
-      open(args, signal) {
-        if (!testUrlSchema.safeParse(args.url).success) {
-          return result({
-            outcome: 'blocked',
-            reason: 'Supply an HTTP or HTTPS URL without credentials.',
-          });
-        }
-        ready ??= connect(launcher);
+async function run(args: string[]) {
+  const launcher = parseLauncher(args);
+  if (!launcher) {
+    console.error('Usage: tart-mcp LAUNCHER_PATH');
+    process.exitCode = 2;
 
-        return call('open', args, signal);
-      },
-      command: (args, signal) => call('command', args, signal),
-      status: (args, signal) => call('status', args, signal),
-      close: (args, signal) => call('close', args, signal),
-      view: (args, signal) => call('view', args, signal),
-      preview: (args, signal) => call('preview', args, signal),
-    }),
-  async () => {
-    await guest?.close();
-  },
-);
+    return;
+  }
+
+  await serveSession(
+    () =>
+      createSessionServer({
+        widget: () => readFileSync(join(dirname(launcher), 'session.html'), 'utf8'),
+        open(args, signal) {
+          if (!testUrlSchema.safeParse(args.url).success) {
+            return result({
+              outcome: 'blocked',
+              reason: 'Supply an HTTP or HTTPS URL without credentials.',
+            });
+          }
+          ready ??= connect(launcher);
+
+          return call('open', args, signal);
+        },
+        command: (args, signal) => call('command', args, signal),
+        status: (args, signal) => call('status', args, signal),
+        close: (args, signal) => call('close', args, signal),
+        view: (args, signal) => call('view', args, signal),
+        preview: (args, signal) => call('preview', args, signal),
+      }),
+    async () => {
+      await guest?.close();
+    },
+  );
+}
+
+void run(process.argv.slice(2)).catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});

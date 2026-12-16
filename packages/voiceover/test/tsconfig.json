@@ -4,5 +4,6 @@
     "module": "Preserve",
     "types": ["node", "bun"],
     "noEmit": true
-  }
+  },
+  "include": ["../scripts/*.mts", "./**/*.ts"]
 }

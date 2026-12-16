@@ -1,20 +1,16 @@
 import { serveLocal, verifyObserver } from './local.js';
+import { findCommand, observerCommands, runWorker, workerCommand } from './worker-arguments.js';
 
-async function run([command, ...args]: string[]) {
-  if (command === 'stdio' && !args.length) {
+const commands = [workerCommand('stdio', '', {}), ...observerCommands];
+
+function parse([name, ...args]: string[]) {
+  return findCommand(commands, name).parse(args);
+}
+
+void runWorker(parse, async (command) => {
+  if (command.name === 'stdio') {
     return serveLocal();
   }
 
-  if (
-    (command === 'authorize' || command === 'verify') &&
-    (!args.length || (args.length === 1 && args[0] === '--preview'))
-  ) {
-    return verifyObserver(command === 'authorize', args.length === 1);
-  }
-  throw new Error('Use stdio, authorize [--preview] or verify [--preview].');
-}
-
-void run(process.argv.slice(2)).catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
+  return verifyObserver(command.name === 'authorize', !!command.values.preview);
 });

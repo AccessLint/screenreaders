@@ -4,7 +4,7 @@ Test Safari with VoiceOver locally or [through AccessLint](#use-the-hosted-mcp).
 
 ## Local VoiceOver testing
 
-[Screen Reader Lab](https://github.com/AccessLint/skills/tree/main/plugins/screen-reader-lab) sets up a local Tart VM and connects to it over stdio. You need Homebrew and an Apple silicon Mac that supports a macOS 27 guest.
+[Screen Reader Lab](https://github.com/AccessLint/skills/tree/main/plugins/screen-reader-lab) runs Safari and VoiceOver in a dedicated virtual machine on an Apple silicon Mac that supports a macOS 27 guest. The runtime includes Tart, Bun, the local MCP server and the guest worker.
 
 ### Install the plugin
 
@@ -24,24 +24,22 @@ claude plugin marketplace add AccessLint/skills
 claude plugin install screen-reader-lab@accesslint
 ```
 
+Both plugins download the same 64 MB runtime on first launch and verify its SHA-256 before extracting it. For a standalone installation, download and extract the [desktop ZIP](https://github.com/AccessLint/skills/releases/tag/screen-reader-lab-v0.6.2).
+
 Choose setup after installation or ask in a new local chat.
 
 > Set up Screen Reader Lab on this Mac and verify VoiceOver in Safari.
 
-The setup skill installs missing tools and runs `voiceover-vm setup`. [Grant permissions inside the VM](#grant-permissions-in-the-vm) when prompted. Once setup finishes, [test a page](#run-a-voiceover-session).
-
-### Install Tart and the host CLI
-
-For a first installation, run these commands in Terminal on your Mac. Add the OpenAI tap first so Homebrew can find Tart and Softnet.
+For manual setup, run the following commands from the plugin directory in Terminal. Use `./scripts/voiceover-vm --help` for the command list or `./scripts/voiceover-vm setup --help` for an example. Help and `--version` work offline. Creating a VM downloads a 32 GB macOS image. [Grant permissions inside the VM](#grant-permissions-in-the-vm) when prompted.
 
 ```sh
-brew tap openai/tools
-brew install openai/tools/softnet openai/tools/tart
-brew install accesslint/tap/voiceover-vm
-voiceover-vm setup
+./scripts/voiceover-vm setup
+./scripts/voiceover-vm doctor
 ```
 
-Setup downloads a pinned macOS image on first use and starts `accesslint-voiceover-local`. It installs or updates the worker in that VM, enables Safari WebDriver, starts VoiceOver and checks the worker connection and cursor.
+Setup starts `accesslint-voiceover-local`, installs the matching worker, enables Safari WebDriver and checks the VoiceOver cursor. With closed stdin, setup checks permissions without requesting them.
+
+MCP clients launch `./scripts/voiceover-mcp` with no arguments. Discovery lists the available tools without starting the VM.
 
 ### Grant permissions in the VM
 
@@ -51,9 +49,9 @@ Use the guest desktop for all approvals. The default guest username and password
 2. Grant the observer **Accessibility** access (**Device Control and Data Access** on macOS 27.2).
 3. If **VoiceOver Utility** opens, go to **General** and enable **Allow VoiceOver to be controlled with AppleScript**.
 
-Run `voiceover-vm doctor` to diagnose an existing VM without requesting permissions.
+Run `./scripts/voiceover-vm doctor` to diagnose an existing VM without requesting permissions.
 
-For [Watch live](#watch-a-session), run `voiceover-vm setup --preview` on your Mac. In the guest, allow the observer under **Privacy & Security → Screen & System Audio Recording**.
+For live preview, run `./scripts/voiceover-vm setup --preview` on your Mac. In the guest, allow the observer under **Privacy & Security → Screen & System Audio Recording**.
 
 ## Run a VoiceOver session
 
@@ -61,29 +59,41 @@ Start a new chat. Use any HTTP or HTTPS URL the VM can reach.
 
 > Open https://example.com/ with VoiceOver. Read the current item, move forward once, and tell me what VoiceOver says at each step. Close the session and confirm cleanup.
 
-After cleanup, you can test another URL or run `voiceover-vm stop`.
+After cleanup, you can test another URL or run `./scripts/voiceover-vm stop`.
 
 ### Test a development server on your Mac
 
 For an app running on port `3000`, run this in a separate terminal on your Mac.
 
 ```sh
-voiceover-vm forward 3000
+./scripts/voiceover-vm forward 3000
 ```
 
 Leave it open and ask your agent to test `http://127.0.0.1:3000/`. Press Ctrl-C to stop forwarding.
 
 ## Use the hosted MCP
 
-### Pair a dedicated Mac or macOS VM
-
-Keep `accesslint-voiceover-local` dedicated to local testing. For hosted sessions, sign in to a separate Apple silicon Mac or macOS VM and turn on VoiceOver. Run these commands **inside that desktop**.
+Use the separate `screen-reader-lab-hosted-runtime-darwin-arm64.zip` from the [VoiceOver MCP workflow](https://github.com/AccessLint/screenreaders/actions/workflows/voiceover-mcp.yml). Verify the archive against its SHA-256 file and extract it to a permanent folder. In that folder on your Mac, run these commands one at a time.
 
 ```sh
-brew install accesslint/tap/voiceover-mcp
-voiceover-mcp setup
+./scripts/voiceover-hosted setup
+./scripts/voiceover-hosted connect
 ```
 
-### Choose a Mac and approved websites
+Approve the permissions in `accesslint-voiceover-hosted`, including Screen Recording for live preview. Run `connect` in Terminal and keep the pairing code private. Enter it in AccessLint under **Settings → Connect a Mac** and approve your test websites. Add `https://mcp.accesslint.com/mcp` to the client. See `./scripts/voiceover-hosted --help` and the [hosted setup guide](deploy/desktop/hosted-readme.md) for service controls and diagnostics.
 
-Add `https://mcp.accesslint.com/mcp` to the client.
+## Build from the workspace
+
+Run `bun run build:voiceover-mcp` from the repository root, then use `packages/voiceover-mcp/lib/cli.js --help` for the development worker. Run `bun run format` separately to format sources.
+
+On an Apple silicon Mac, `bun run package:desktop` builds the local ZIP and writes its SHA-256 alongside it in `tmp/desktop`. Add `--hosted` for the hosted ZIP. Use `--observer PATH` to supply a signed observer app and an optional final directory to choose where to write the ZIP.
+
+`bun run release:desktop` produces release artifacts in `tmp/desktop-release`. It signs and notarizes the observer or validates the notarization of a supplied app. Use `--help` to inspect either task without starting a build.
+
+## Dependency updates
+
+[Renovate](../../.github/renovate.json) checks weekly. Routine workspace and Actions updates can merge after VoiceOver CI passes and GitHub verifies the bot commits. Major upgrades and bundled tools require review.
+
+Review the version and archive checksum together in [runtime-dependencies.json](deploy/runtime-dependencies.json). Bun must match the root `packageManager` version. The packager verifies upstream archives before extraction and checks the signing identities of Bun and cloudflared. Review any change to their license files before updating a license checksum.
+
+Update the macOS image digest and its three size fields together after testing the new image. Check download progress when upgrading Tart.

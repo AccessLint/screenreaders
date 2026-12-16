@@ -58,7 +58,7 @@ jobs:
       - run: bun run build:voiceover-mcp
       - name: Build the development observer
         if: github.event_name == 'pull_request' || !inputs.release
-        run: node packages/voiceover/scripts/build-observer.mjs
+        run: node packages/voiceover/scripts/build-observer.mts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: inputs.release
         with:
@@ -68,31 +68,33 @@ jobs:
       - name: Install the notarized observer
         if: inputs.release
         run: tar -xf "$RUNNER_TEMP/voiceover-observer.tar" -C packages/voiceover
-      - name: Package the worker
-        run: node packages/voiceover-mcp/scripts/package-release.mjs ${{ inputs.release && '--release' || '' }}
       - run: bun run --filter @accesslint/voiceover-mcp check
       - run: bun run --filter @accesslint/voiceover-mcp test
       - run: bun run --filter @accesslint/voiceover test
-      - name: Verify the extracted service and record its checksum
-        run: |
-          mkdir "$RUNNER_TEMP/voiceover-mcp"
-          tar -xzf tmp/voiceover-mcp/*.tgz -C "$RUNNER_TEMP/voiceover-mcp"
-          node "$RUNNER_TEMP/voiceover-mcp/packages/voiceover-mcp/lib/cli.js" --help
-          cd tmp/voiceover-mcp
-          shasum -a 256 ./*.tgz > SHA256SUMS
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: voiceover-mcp-darwin-arm64${{ inputs.release && '-release' || '' }}
-          path: tmp/voiceover-mcp/
+      - run: packages/voiceover-mcp/lib/cli.js --help
       - name: Package the standalone Screen Reader Lab runtime
         run: |
-          python3 packages/voiceover-mcp/scripts/package-desktop.py tmp/desktop ${{ !inputs.release && '--development' || '' }}
-          node packages/voiceover-mcp/scripts/check-desktop.mjs tmp/desktop/screen-reader-lab-runtime-darwin-arm64.zip
+          node packages/voiceover-mcp/scripts/package-desktop.ts ${{ inputs.release && '--release' || '' }}
+          (cd tmp/desktop && shasum -a 256 -c screen-reader-lab-runtime-darwin-arm64.zip.sha256)
+          node packages/voiceover-mcp/scripts/check-desktop.ts tmp/desktop/screen-reader-lab-runtime-darwin-arm64.zip
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: screen-reader-lab-runtime-darwin-arm64${{ inputs.release && '-release' || '' }}
           path: |
-            tmp/desktop/*.zip
-            tmp/desktop/*.zip.sha256
+            tmp/desktop/screen-reader-lab-runtime-darwin-arm64.zip
+            tmp/desktop/screen-reader-lab-runtime-darwin-arm64.zip.sha256
+          compression-level: 0
+          if-no-files-found: error
+      - name: Package the hosted Mac runtime
+        run: |
+          node packages/voiceover-mcp/scripts/package-desktop.ts --hosted ${{ inputs.release && '--release' || '' }}
+          (cd tmp/desktop && shasum -a 256 -c screen-reader-lab-hosted-runtime-darwin-arm64.zip.sha256)
+          node packages/voiceover-mcp/scripts/check-hosted.ts tmp/desktop/screen-reader-lab-hosted-runtime-darwin-arm64.zip
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: screen-reader-lab-hosted-runtime-darwin-arm64${{ inputs.release && '-release' || '' }}
+          path: |
+            tmp/desktop/screen-reader-lab-hosted-runtime-darwin-arm64.zip
+            tmp/desktop/screen-reader-lab-hosted-runtime-darwin-arm64.zip.sha256
           compression-level: 0
           if-no-files-found: error
