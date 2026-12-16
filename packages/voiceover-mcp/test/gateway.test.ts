@@ -80,7 +80,7 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
         cleanup = {
           status: 'verified',
           browser: 'closed',
-          voiceover: 'restored',
+          voiceover: 'unchanged',
           reason: 'Closed by the test.',
         };
         lifecycle.abort();
@@ -236,7 +236,7 @@ test('an OAuth caller opens, reads, and closes its hosted VoiceOver session over
       assert.deepEqual(closed.cleanup, {
         status: 'verified',
         browser: 'closed',
-        voiceover: 'restored',
+        voiceover: 'unchanged',
       });
       assert.deepEqual(await readdir(stateDirectory), []);
       assert.deepEqual(calls, ['open', 'read', 'move', 'close']);

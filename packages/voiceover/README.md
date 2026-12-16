@@ -5,7 +5,8 @@
 ## Requirements
 
 - Apple silicon Mac running macOS 27 or later, in a logged-in desktop session.
-- Node.js 22 or later and a full installation of Xcode 27 or later. Select Xcode with `xcode-select` or set `DEVELOPER_DIR` to Xcode’s `Contents/Developer` directory.
+- Node.js 22 or later. The npm package includes the native observer and runs without developer tools.
+- Start VoiceOver before opening a session. In VoiceOver Utility, enable **Allow VoiceOver to be controlled with AppleScript**. Grant **AccessLint VoiceOver Observer** Accessibility access and permission to automate VoiceOver.
 - URL targets require Safari WebDriver. Run `/usr/bin/safaridriver --enable` or enable remote automation in Safari's Developer settings. [Safari WebDriver setup](https://developer.apple.com/documentation/safari-developer-tools/macos-enabling-webdriver)
 
 > **Keep the test window in the foreground.** The runner stops the session and starts cleanup if that window loses focus, even between commands. Runs use the desktop and can affect its focus and audio.
@@ -16,20 +17,24 @@
 npm install @accesslint/voiceover
 ```
 
-To read, move, activate web items and enter test text in a dedicated Safari test window, pass `{ backend: 'apple-events' }` to `openVoiceOver()` or `withVoiceOver()`. This backend uses the observer shipped in the npm package and runs without Xcode or Command Line Tools on Apple silicon macOS 27 or later. Enable Safari WebDriver, start VoiceOver, and grant **AccessLint VoiceOver Observer** Accessibility and VoiceOver Automation access in the logged-in account. From a source checkout, build the observer with `bun run --filter @accesslint/voiceover build:observer`.
+The SDK, Playwright, Vitest, and MCP all use the same Apple Events observer. Run your script in the logged-in desktop session. You can omit the `backend` option. Existing calls with `{ backend: 'apple-events' }` still work.
+
+To request permissions the first time, run this with VoiceOver on. For subsequent checks, call `checkAppleEvents()` without options.
+
+```ts
+import { checkAppleEvents } from '@accesslint/voiceover';
+
+await checkAppleEvents({ prompt: true });
+```
 
 Completed Apple Events reads and moves expose both `cursorText` and `lastPhrase` through `session.run()`. VoiceOver can report `Reviews link` under the cursor while speaking `link Reviews`. The SDK preserves each order.
 
 - A read returns `cursorText` as `speech` with source `cursor-text`. A matching `lastPhrase` may predate the read.
 - A move returns `lastPhrase` as `speech` with source `move-announcement`. If no fresh phrase matches a cursor change, both are `null`. The receipt still includes the final `cursorText` when available.
 
-The Apple Events backend accepts two `act` commands. Use `{ kind: 'act', action: 'vo-activate' }` to perform the default action under the VoiceOver cursor. The observer checks that the center of the cursor is over web content in the marked window. Use `{ kind: 'act', action: 'type-test-text', text: 'Ada' }` to send printable ASCII test data to the focused editable field through Safari WebDriver. The receipt includes the baseline and the sample after input. Never use credentials or other sensitive data.
+Safari URL sessions accept two `act` commands. Use `{ kind: 'act', action: 'vo-activate' }` to perform the default action under the VoiceOver cursor. The observer checks that the center of the cursor is over web content in the marked window. Use `{ kind: 'act', action: 'type-test-text', text: 'Ada' }` to send printable ASCII test data to the focused editable field through Safari WebDriver. The receipt includes the baseline and the sample after input. Never use credentials or other sensitive data.
 
-The Apple Events backend keeps Safari on its starting URL by default. Pass `navigation: 'same-site'` to allow other pages on the same registrable domain, including sibling subdomains. A navigation outside that domain returns `blocked` and leaves the session open. Keep the automation window in front. For agent-driven tests in a local VM, see [Screen Reader Lab](../voiceover-mcp/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../voiceover-mcp/README.md#use-the-hosted-mcp).
-
-Run your script in the logged-in desktop session on the Mac you want to test. The SDK builds the XCTest runner and Swift observation helper on first use and caches them under `~/Library/Caches/com.accesslint.voiceover/xcode`. Allow extra time for the first run. Playwright and Vitest use the same local SDK.
-
-If you previously used a menu bar app, quit it and remove the SDK access export from your shell. Run only trusted tests. Your Node process now controls the desktop directly. For [keyboard actions and observations](#guarded-actions-and-observations), check the permissions of the terminal, IDE or test runner that launches Node.
+Safari URL sessions stay on the exact starting URL by default. Pass `navigation: 'same-site'` to allow other pages on the same registrable domain, including sibling subdomains. A navigation outside that domain returns `blocked` and leaves the session open. Keep the automation window in front. For agent-driven tests in a local VM, see [Screen Reader Lab](../voiceover-mcp/README.md#install-the-plugin). You can also [connect a Mac through AccessLint](../voiceover-mcp/README.md#use-the-hosted-mcp).
 
 ### Open a session
 
@@ -47,13 +52,13 @@ const speech = await withVoiceOver('https://example.com', async (session) => {
 console.log(speech);
 ```
 
-`currentSpeech()` samples the current item. `move(direction)` moves the cursor `forward`, `backward`, `in`, or `out` and samples the response. Both return a string or `null` if the command completes without speech. Speech can include browser controls and startup announcements. Both methods accept `{ signal }` for command cancellation and throw a `VoiceOverCommandError` with a `receipt` when a command is blocked or interrupted.
+`currentSpeech()` returns the text under the VoiceOver cursor. `move(direction)` moves the cursor `forward`, `backward`, `in`, or `out` and samples the response. Either method can return `null`. Use `session.run()` to inspect cursor text when a move yields no matching announcement. Both methods accept `{ signal }` for command cancellation and throw a `VoiceOverCommandError` with a `receipt` when a command is blocked or interrupted.
 
 For test runner integrations, see the [Playwright](../voiceover-playwright/README.md) and [Vitest](../voiceover-vitest/README.md) fixtures.
 
 ### Navigate the web rotor
 
-In a Safari session with `{ backend: 'apple-events' }`, check that `session.capabilities` includes `rotor`. Move to an item on the page and call `session.run({ id: 'open', command: { kind: 'rotor', action: 'open' } })`. The observer uses the default Control-Option-U shortcut. Keep Safari in front and leave the keyboard idle during the session.
+In a Safari URL session, check that `session.capabilities` includes `rotor`. Move to an item on the page and call `session.run({ id: 'open', command: { kind: 'rotor', action: 'open' } })`. The observer uses the default Control-Option-U shortcut. Keep Safari in front and leave the keyboard idle during the session.
 
 Check `rotorOpen` on the observed receipt. While it is true, use `next-list` or `previous-list` to change lists and `next-item` or `previous-item` to browse items. Each action needs its own command ID. The highlighted item can appear in `after.phrase` while the VoiceOver cursor still points at the page. Lists and their order depend on the page and VoiceOver settings.
 
@@ -67,7 +72,7 @@ Bring the intended app window to the foreground, then pass its application bundl
 const speech = await withVoiceOver('com.apple.TextEdit', (session) => session.currentSpeech());
 ```
 
-The SDK attaches to the existing window and returns a session with `applicationId`. It checks the frontmost app and original window throughout the session. Cleanup restores VoiceOver and leaves the app window open.
+The SDK attaches to the existing window and returns a session with `applicationId`. It checks the frontmost app and original window throughout the session. The focused window must have a unique, nonempty title in that app. Cleanup leaves the window open and VoiceOver running.
 
 ### Manage the session yourself
 
@@ -114,21 +119,21 @@ Use `session.run({ id, command }, { signal })` to track a command by ID. Repeati
 
 Commands in a session run one at a time, in the order you submit them. If you cancel a queued command or close the session before it starts, `run()` returns an interrupted receipt with `dispatch: 'not-sent'`.
 
-- A completed receipt identifies whether the speech came from a current-item sample (`current-speech`) or a move (`move-response`). The native VoiceOver service supplies speech. The runner verifies the Safari process, original window, and visible web view before sending a command and before reporting its speech. [Apple's XCTest VoiceOver service](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)
-- A move receipt can report `cursorProgress` as `changed`, `unchanged`, or `unknown`. `cursorProgressSource` tells you whether the runner used a cursor sample (`cursor-sample`) or compared nonempty utterances (`speech`). When a cursor sample is inconclusive or unavailable, identical speech on consecutive forward moves can indicate `unchanged`. On a backward move after a forward move, different speech can indicate `changed` and identical speech can indicate `unchanged`.
+- A move reports `cursorProgress: 'changed'` and `cursorProgressSource: 'cursor-sample'` when the cursor text changes to a nonempty value. Otherwise it reports `unknown`. Adjacent items may have identical labels.
+- Successful actions and rotor commands return `outcome: 'observed'` and `source: 'action-sample'`. The SDK and MCP report the same `cursorText`, `lastPhrase`, and `speech`. A blank phrase or a repeat of the baseline yields `null` for the last two fields. Local receipts also include the baseline and subsequent samples.
 - An interrupted receipt reports why the command stopped and whether it reached VoiceOver. If delivery is uncertain, the session closes with `dispatch: 'unknown'`. A move can also report `dispatch: 'sent'` and omit speech if the target check fails after the move. If an idle session loses focus, `session.status().cleanup` records why it closed, and `withVoiceOver()` reports the interruption even if the callback issues no further commands.
 
 ### Guarded actions and observations
 
-The SDK exports `voiceOverActions`, a map from labels to every supported `act` action. Use `session.run({ id, command: { kind: 'act', action: voiceOverActions['VO+Space'] } })` to activate the item under the VoiceOver cursor. For `voiceOverActions['Type test text']`, include a `text` field containing printable ASCII in the command.
+Use `session.run({ id, command: { kind: 'observe' } })` to sample the last phrase, VoiceOver cursor text, and keyboard cursor text without sending input. These values can differ. For a local `act` command, set `observationMs` to collect samples for a specific interval or `expectedPhrase` to stop once fresh speech contains that text.
 
-Use `session.run({ id, command: { kind: 'act', action: 'vo-rotor' } })` to open the rotor. Send rotor navigation or selection as separate actions, such as `right`, `down`, `return`, or `escape`. Use `session.run({ id, command: { kind: 'observe' } })` to sample the last spoken phrase, VoiceOver cursor text, and keyboard cursor text. Actions can return a baseline and subsequent samples. Observations describe what VoiceOver last spoke and what the cursors point to at the time of sampling.
+For keyboard input, attach to a foreground app. The SDK exports `voiceOverActions`, a map from labels to supported app actions. For example, use `session.run({ id, command: { kind: 'act', action: voiceOverActions.Tab } })`. The app hosting Node needs Accessibility access and permission to automate System Events. For regular Safari, pass `{ applicationId: 'com.apple.Safari' }` with the intended window in front.
 
-The SDK verifies the original window before and after each command and holds the session's command guard while input and sampling are in flight. Allow Accessibility and Automation access to System Events and VoiceOver for the app macOS identifies when you run your tests. Enable **Allow VoiceOver to be controlled with AppleScript** in VoiceOver Utility. Safari can intercept keyboard input in WebDriver automation windows. For a test that needs keyboard input delivered to Safari, attach to a regular foreground window with `{ applicationId: 'com.apple.Safari' }`.
+The observer checks the foreground app, process ID, and window title around each sample. The SDK serializes input and sampling. Run only trusted tests and keep the keyboard idle during automation.
 
 ## Desktop lock recovery
 
-Sessions run one at a time behind a desktop lock. If VoiceOver starts out disabled, the SDK starts it in the background. At shutdown it closes any Safari automation window it opened and restores VoiceOver to its initial enabled state. The cleanup receipt reports the browser and VoiceOver results separately. If cleanup cannot be verified, the lock remains in place alongside the diagnostics directory. Check that directory for the Xcode log and any result bundle XCTest produced.
+Sessions share an exclusive desktop lock. Cleanup closes the Safari automation window the SDK opened and leaves VoiceOver running. A verified session reports `voiceover: 'unchanged'`. If input delivery or browser cleanup cannot be verified, the SDK keeps the lock and diagnostics directory.
 
 Use an `AbortSignal` or close the session to let it finish cleanup. If the Node process exits before cleanup, including when a signal terminates it, a Safari automation session or desktop lock can remain. Run the installed diagnostics tool on the same Mac and user account. Inspect the status first. Once the test has stopped, use the reported run ID to attempt recovery.
 
@@ -137,17 +142,15 @@ npx --no-install voiceover-diagnostics status
 npx --no-install voiceover-diagnostics recover RUN_ID
 ```
 
-The next session attempts recovery under the same exclusive lock as the diagnostics tool. It checks the previous processes and cleanup record before archiving the lock. The journal records the macOS boot identifier so a reused process ID after a reboot cannot keep a session active. A pending Safari session requires a reboot and confirmation that Safari and WebDriver have exited. If VoiceOver's enabled state changed, restore its original state and retry. A lock with missing ownership or launch evidence stays in place.
+The next session attempts recovery under the same exclusive lock. It checks the previous process and boot identifier before archiving a completed record. A pending Safari session requires a reboot and confirmation that Safari and WebDriver have exited. Incomplete input or an unknown record format blocks automatic recovery. Resolve an existing lock with the SDK version that created it before upgrading.
 
 ## Development
 
-Build from the repository root with Bun 1.4.5.
+Build from the repository root on an Apple silicon Mac with Bun 1.4.5 and the macOS 27 Swift toolchain.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts
 bun run build:voiceover
 ```
 
-The SDK opens Safari through WebDriver for URL targets and attaches to the foreground window for application targets. It communicates with the XCTest runner over a loopback WebSocket using a one-time credential. On subsequent runs, the SDK uses `xcodebuild test-without-building` when the cached products match the sources, toolchain, SDK and destination.
-
-After changing `src/runner-protocol.ts`, run `bun run --filter @accesslint/voiceover schema:generate` to update the wire schema. The TypeScript and Swift contract tests share the fixtures in `test/runner-contract.json`.
+The build compiles and signs the observer for local development. To rebuild just the observer, run `bun run --filter @accesslint/voiceover build:observer`. Run `bun run test:voiceover` to exercise the session and observer logic with simulated desktop input.

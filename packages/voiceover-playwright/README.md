@@ -1,14 +1,12 @@
 # AccessLint VoiceOver for Playwright
 
-Use the `voiceover` fixture from `@accesslint/voiceover-playwright` to move the VoiceOver cursor and assert what it says. Import `test` and `expect` from the adapter in VoiceOver test files.
-
-The `voiceover`, `safariApp`, and `safariAppContext` fixtures attach the JSON receipt from each `session.run()` call to the Playwright report. The attachment name includes the command or action and its ID.
+Use the `voiceover` fixture from `@accesslint/voiceover-playwright` to move the VoiceOver cursor and assert on its speech. Import `test` and `expect` from the adapter in VoiceOver test files.
 
 ## Set up a VoiceOver project
 
 Use a logged-in Mac desktop, enable Safari WebDriver, and run the VoiceOver project with one worker. Keep the Safari automation window in the foreground. The runner stops the session and starts cleanup if that window loses focus, even between commands. [Safari setup and system requirements](../voiceover/README.md#requirements)
 
-The SDK builds the native runner on first use. Allow extra time for the first test.
+Start VoiceOver and grant the packaged AccessLint VoiceOver Observer Accessibility and VoiceOver Automation access before running tests. Cleanup leaves VoiceOver running.
 
 Playwright Test can start your application with `webServer`. The fixture opens its own Safari automation window and uses `baseURL` as the starting page. Set `voiceoverURL` to an absolute URL or a path relative to `baseURL` to open a different page. Use the `voiceover` fixture to drive Safari. The adapter disables Playwright's `browser`, `context`, and `page` fixtures.
 
@@ -50,7 +48,9 @@ test('records VoiceOver speech during checkout navigation', async ({ voiceover }
   const initial = await voiceover.currentSpeech();
   const next = await voiceover.move('forward');
 
-  expect(initial ?? next).not.toBeNull();
+  expect(initial).not.toBeNull();
+  expect(next).not.toBeNull();
+  
   await testInfo.attach('VoiceOver transcript', {
     body: JSON.stringify([initial, next], null, 2),
     contentType: 'application/json',
@@ -58,7 +58,7 @@ test('records VoiceOver speech during checkout navigation', async ({ voiceover }
 });
 ```
 
-Once the cursor reaches the item you're testing, use `expect(speech).toEqual(expect.stringContaining('Checkout'))` to assert what it says. If speech needs time to settle, call `move()` once outside the polling callback and use `expect.poll(() => voiceover.currentSpeech())` to sample it. The fixture closes Safari and restores VoiceOver after the test, including when an assertion fails or the test times out. [Playwright assertions](https://playwright.dev/docs/test-assertions) · [Playwright fixture lifecycle](https://playwright.dev/docs/test-fixtures)
+Once the cursor reaches the item you're testing, use `expect(speech).toEqual(expect.stringContaining('Checkout'))` to assert what it says.
 
 ## Serve inline HTML and collect announcements
 
@@ -88,11 +88,11 @@ test('announces the checkout heading', async ({ voiceover }) => {
 });
 ```
 
-`collectAnnouncements()` reads the current announcement first and then takes up to `maxMoves` cursor moves. It returns the nonempty announcements in order and throws if a command fails. Omit `next` to move forward, or return `undefined` from it to stop early.
+`collectAnnouncements()` reads the cursor text first and then takes up to `maxMoves` cursor moves. It returns the nonempty announcements in order and throws if a command fails. Omit `next` to move forward, or return `undefined` from it to stop early.
 
-## Use the regular Safari app
+## Use Safari
 
-Use the `safariApp` fixture for pages that expose multiple web views, such as nested iframes. It opens the configured page in regular Safari and yields a VoiceOver application session. Set `safariWindowTitle` to also match a substring of the foreground window title. Run with one worker on a dedicated graphical Mac and quit Safari first so the fixture can own and close the process for the test.
+Use the `safariApp` fixture for pages that expose multiple web views, such as iframes. It opens the configured page in regular Safari and yields a VoiceOver application session. Set `safariWindowTitle` to also match a substring of the foreground window title. Run with one worker on a dedicated graphical Mac and quit Safari first so the fixture can own and close the process for the test.
 
 ```ts
 import { expect, test } from '@accesslint/voiceover-playwright';
@@ -117,15 +117,3 @@ test('VoiceOver follows focus through checkout', async ({ safariApp }) => {
   await pressTab(safariApp, { direction: 'backward', target: 'Contact email' });
 });
 ```
-
-## Run the package smoke test
-
-From the packed test consumer on a graphical Mac with Safari automation enabled, run the live Safari smoke test. It reads the fixture headings in order and verifies cleanup for Safari and VoiceOver. To test another page, set `VOICEOVER_TEST_URL` to its absolute URL and `VOICEOVER_TEST_HEADING` to the heading VoiceOver should announce.
-
-```sh
-ACCESSLINT_SAFARI_LIVE=1 npx playwright test playwright/safari-live.spec.ts --workers=1
-```
-
-## Run the WebKit VoiceOver regressions
-
-The repository’s WebKit regression package covers iframe navigation and accessible-name announcements. The ARIA-AT suite runs the two-state checkbox interoperability cases. [WebKit regressions](../../tests/voiceover-regressions/README.md) · [ARIA-AT suite](../../tests/voiceover-aria-at/README.md)

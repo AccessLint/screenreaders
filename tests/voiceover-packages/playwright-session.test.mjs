@@ -8,6 +8,28 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 
+test('the packed collector preserves cursor text and fresh move announcements', async () => {
+  const { collectAnnouncements } = require('@accesslint/voiceover-playwright');
+  const commands = [];
+  const session = {
+    async run({ command }) {
+      commands.push(command);
+      const read = command.kind === 'read';
+      return {
+        outcome: 'completed',
+        dispatch: 'sent',
+        source: read ? 'cursor-text' : 'move-announcement',
+        speech: read ? 'Start heading level 1' : commands.length === 2 ? 'link Reviews' : null,
+        cursorText: read ? 'Start heading level 1' : 'Reviews link',
+      };
+    },
+  };
+  assert.deepEqual(await collectAnnouncements(session, { maxMoves: 2 }), [
+    'Start heading level 1', 'link Reviews',
+  ]);
+  assert.equal(commands.length, 3);
+});
+
 // Run the packed adapter under Playwright with the SDK session stubbed.
 const spec = `
 const { appendFileSync } = require('node:fs');
@@ -41,7 +63,7 @@ require.cache[sdkPath].exports = {
           return {
             outcome: 'completed',
             dispatch: 'sent',
-            source: 'current-speech',
+            source: 'cursor-text',
             speech: headings[position],
           };
         },

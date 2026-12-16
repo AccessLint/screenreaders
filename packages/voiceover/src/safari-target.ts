@@ -87,7 +87,7 @@ async function stopDriver(driver: ChildProcess, exited: Promise<void>) {
 export function createSafariTarget(
   url: string,
   journal: SafariJournal,
-  navigation?: VoiceOverSessionOptions['navigation'],
+  navigation: NonNullable<VoiceOverSessionOptions['navigation']>,
 ) {
   const marker = `AccessLint VoiceOver ${randomUUID()}`;
   const start = new URL(url);
@@ -107,7 +107,7 @@ export function createSafariTarget(
   let sessionPath: string | undefined;
   let sessionRequested = false;
   let sessionRejected = false;
-  let originalTitle: string | undefined;
+  let marked = false;
   let windowHandle: string;
 
   async function request(
@@ -153,20 +153,18 @@ export function createSafariTarget(
       return site.verify(signal);
     }
 
-    if (navigation === 'exact-url') {
-      const current = z.string().parse(await request('GET', `${sessionPath}/url`, signal));
-      if (new URL(current).href !== start.href) {
-        throw new Error('Safari navigated away from the configured VoiceOver test URL.');
-      }
+    const current = z.string().parse(await request('GET', `${sessionPath}/url`, signal));
+    if (new URL(current).href !== start.href) {
+      throw new Error('Safari navigated away from the configured VoiceOver test URL.');
+    }
 
-      if (originalTitle !== undefined) {
-        const title = await request('POST', `${sessionPath}/execute/sync`, signal, {
-          script: 'return document.title;',
-          args: [],
-        });
-        if (title !== marker) {
-          throw new Error('The original Safari automation window lost its VoiceOver marker.');
-        }
+    if (marked) {
+      const title = await request('POST', `${sessionPath}/execute/sync`, signal, {
+        script: 'return document.title;',
+        args: [],
+      });
+      if (title !== marker) {
+        throw new Error('The original Safari automation window lost its VoiceOver marker.');
       }
     }
   }
@@ -243,31 +241,13 @@ export function createSafariTarget(
       if (site) {
         return marker;
       }
-      originalTitle = z.string().parse(
-        await request('POST', `${sessionPath}/execute/sync`, signal, {
-          script: 'const title = document.title; document.title = arguments[0]; return title;',
-          args: [marker],
-        }),
-      );
+      await request('POST', `${sessionPath}/execute/sync`, signal, {
+        script: 'document.title = arguments[0];',
+        args: [marker],
+      });
+      marked = true;
 
       return marker;
-    },
-
-    async confirm(signal: AbortSignal) {
-      await verify(signal);
-      if (navigation) {
-        return;
-      }
-      const restored = await request('POST', `${sessionPath}/execute/sync`, signal, {
-        script:
-          'if (document.title !== arguments[0]) return false; document.title = arguments[1]; return true;',
-        args: [marker, originalTitle],
-      });
-      if (restored !== true) {
-        throw new Error(
-          'The Safari page title changed before VoiceOver attachment could be confirmed.',
-        );
-      }
     },
 
     verify,

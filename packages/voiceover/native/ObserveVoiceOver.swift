@@ -31,8 +31,6 @@ private enum ObserveVoiceOver {
         do {
             let arguments = Array(CommandLine.arguments.dropFirst(reply ? 2 : 1))
             switch arguments.first {
-            case nil:
-                output = try JSONEncoder().encode(observe(voiceOverEvents()))
             case "verify":
                 _ = try observe(voiceOverEvents())
             case "preflight", "authorize":
@@ -56,24 +54,29 @@ private enum ObserveVoiceOver {
                 let menu = arguments.count == 4 ? CGWindowID(arguments[3]) : nil
                 output = try await preview(processId, arguments[2], menu)
             case "window":
-                let window = try VoiceOverDesktop.foregroundWindow()
+                let bundleId = arguments.count == 2 ? arguments[1] : "com.apple.Safari"
+                let window = try VoiceOverDesktop.foregroundWindow(bundleId: bundleId)
                 output = try JSONEncoder().encode(window)
             case "sample":
-                guard arguments.count == 3, let processId = pid_t(arguments[1])
-                else { throw ObservationError(message: "Provide the Safari PID and window title.") }
+                guard (3...4).contains(arguments.count), let processId = pid_t(arguments[1])
+                else { throw ObservationError(message: "Provide the target PID and window title.") }
+                let bundleId = arguments.count == 4 ? arguments[3] : "com.apple.Safari"
                 let events = try voiceOverEvents()
-                try VoiceOverDesktop.verifyWindow(processId, arguments[2])
+                try VoiceOverDesktop.verifyWindow(processId, arguments[2], bundleId: bundleId)
                 let sample = try observe(events)
-                try VoiceOverDesktop.verifyWindow(processId, arguments[2])
+                try VoiceOverDesktop.verifyWindow(processId, arguments[2], bundleId: bundleId)
                 output = try JSONEncoder().encode(sample)
             case "move":
-                guard arguments.count == 4,
+                guard (4...5).contains(arguments.count),
                     let command = VoiceOverCursorCommand(rawValue: arguments[1]),
                     command != .activate, let processId = pid_t(arguments[2])
                 else {
-                    throw ObservationError(message: "Provide a move, Safari PID, and window title.")
+                    throw ObservationError(message: "Provide a move, target PID, and window title.")
                 }
-                try send(command, processId: processId, title: arguments[3], reply: reply)
+                let bundleId = arguments.count == 5 ? arguments[4] : "com.apple.Safari"
+                try send(
+                    command, processId: processId, title: arguments[3], reply: reply,
+                    bundleId: bundleId)
             case "activate":
                 guard arguments.count == 3, let processId = pid_t(arguments[1])
                 else { throw ObservationError(message: "Provide the Safari PID and window title.") }
@@ -161,10 +164,11 @@ private enum ObserveVoiceOver {
     }
 
     private static func send(
-        _ command: VoiceOverCursorCommand, processId: pid_t, title: String, reply: Bool
+        _ command: VoiceOverCursorCommand, processId: pid_t, title: String, reply: Bool,
+        bundleId: String = "com.apple.Safari"
     ) throws {
         let events = try voiceOverEvents()
-        try VoiceOverDesktop.verifyWindow(processId, title)
+        try VoiceOverDesktop.verifyWindow(processId, title, bundleId: bundleId)
         if command == .activate {
             try VoiceOverDesktop.requireWebItem(events, in: processId, title: title)
             try VoiceOverDesktop.verifyWindow(processId, title)

@@ -1,42 +1,25 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { errorMessage, type VoiceOverCleanup } from './session';
 import * as z from 'zod';
 
-import type { RunnerMessage } from './runner-protocol';
-
 const desktopLockName = 'desktop.lock';
 const desktopRecordName = 'state.json';
 const pidSchema = z.int32().positive();
 
-const voiceOverStateSchema = z.discriminatedUnion('state', [
-  z.object({ state: z.enum(['untouched', 'restored', 'move-pending']) }),
-  z.object({
-    state: z.enum(['pending', 'settled']),
-    initiallyEnabled: z.boolean(),
-    session: z.int().optional(),
-  }),
-]);
 const desktopRecordSchema = z.object({
-  version: z.literal(1),
+  // Older records may have outstanding ownership of VoiceOver. Never reclaim them here.
+  version: z.literal(2),
   runId: z.string().regex(/^run-[A-Za-z0-9]+$/),
   ownerPid: pidSchema,
   bootId: z.uuid().optional(),
-  xcodebuild: z.union([z.literal('starting'), pidSchema]).nullable(),
-  runnerPid: pidSchema.optional(),
   browser: z.enum(['untouched', 'safari-pending', 'closed']),
-  voiceover: voiceOverStateSchema,
-});
-const desktopSnapshotSchema = z.object({
-  session: z.int(),
-  voiceOverEnabled: z.boolean(),
-  voiceOverRunning: z.boolean(),
+  inputPending: z.boolean(),
 });
 
-export type DesktopRecord = z.infer<typeof desktopRecordSchema>;
-type DesktopSnapshot = z.infer<typeof desktopSnapshotSchema>;
+type DesktopRecord = z.infer<typeof desktopRecordSchema>;
 
 export interface DesktopLease {
   directory: string;
@@ -51,15 +34,15 @@ export interface VoiceOverLockStatus {
   detail?: string;
 }
 
-export function cacheDirectory() {
+function cacheDirectory() {
   return path.join(os.homedir(), 'Library', 'Caches', 'com.accesslint.voiceover');
 }
 
-export function hasErrorCode(error: unknown, code: string): boolean {
+function hasErrorCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
 }
 
-export function processExists(pid: number): boolean {
+function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
 
@@ -281,7 +264,7 @@ export function acquireDesktopLock(cache = cacheDirectory()): DesktopLease {
   }
 }
 
-export function writeDesktopRecord(directory: string, record: DesktopRecord) {
+function writeDesktopRecord(directory: string, record: DesktopRecord) {
   const temporary = path.join(directory, 'state.tmp');
   const fd = fs.openSync(temporary, 'wx', 0o600);
   try {
@@ -317,36 +300,12 @@ function readDesktopRecord(directory: string): DesktopRecord | undefined {
 }
 
 function cleanupIssue(record: DesktopRecord, rebooted: boolean): string | undefined {
-  if (record.xcodebuild === 'starting') {
-    return 'XCTest startup was interrupted before its PID was recorded.';
-  }
-
-  if (
-    !rebooted &&
-    ((record.xcodebuild !== null && processExists(record.xcodebuild)) ||
-      (record.runnerPid !== undefined && processExists(record.runnerPid)))
-  ) {
-    return 'The previous XCTest processes have not been verified as exited.';
-  }
-
   if (record.browser === 'safari-pending' && (!rebooted || !safariStopped())) {
     return 'The previous Safari WebDriver session did not report verified teardown.';
   }
 
-  if (record.voiceover.state === 'move-pending') {
+  if (record.inputPending) {
     return 'The previous VoiceOver input did not report completion.';
-  }
-
-  if (record.voiceover.state === 'pending') {
-    return 'The previous VoiceOver startup did not report an outcome.';
-  }
-
-  if (record.voiceover.state === 'settled' && rebooted) {
-    return 'The previous VoiceOver graphical session ended before restoration was verified.';
-  }
-
-  if (record.voiceover.state === 'settled' && record.voiceover.session === undefined) {
-    return 'The previous VoiceOver graphical session could not be identified.';
   }
 }
 
@@ -369,7 +328,7 @@ export function inspectDesktopLock(cache: string): VoiceOverLockStatus {
   if (!record) {
     return {
       state: 'cleanup-unverified',
-      detail: 'The lock has no complete cleanup record.',
+      detail: 'The lock has no complete cleanup record for this SDK version.',
     };
   }
 
@@ -388,45 +347,17 @@ export function inspectDesktopLock(cache: string): VoiceOverLockStatus {
     return { ...info, state: 'cleanup-unverified', detail };
   }
 
-  if (record.voiceover.state === 'settled') {
-    return {
-      ...info,
-      state: 'cleanup-unverified',
-      detail:
-        'Run voiceover-diagnostics recover with this run ID to verify the current VoiceOver state.',
-    };
-  }
-
   return { ...info, state: 'recoverable' };
-}
-
-function readDesktopSnapshot(): DesktopSnapshot {
-  const stdout = execFileSync(
-    '/usr/bin/xcrun',
-    ['swift', path.join(__dirname, '..', 'native', 'CheckDesktop.swift')],
-    {
-      encoding: 'utf8',
-      timeout: 30_000,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
-  const value: unknown = JSON.parse(stdout);
-  const snapshot = desktopSnapshotSchema.safeParse(value);
-  if (!snapshot.success) {
-    throw new Error('Could not verify the current VoiceOver desktop state.');
-  }
-
-  return snapshot.data;
 }
 
 export function recoverVoiceOverLock(runId: string) {
   return recoverDesktopLock(cacheDirectory(), runId);
 }
 
-export function recoverDesktopLock(cache: string, runId: string, snapshot = readDesktopSnapshot) {
+export function recoverDesktopLock(cache: string, runId: string) {
   const release = lockGuard(cache);
   try {
-    const recovered = recoverIfNeeded(cache, runId, snapshot);
+    const recovered = recoverIfNeeded(cache, runId);
     if (!recovered) {
       throw new Error('There is no VoiceOver desktop lock to recover.');
     }
@@ -437,7 +368,7 @@ export function recoverDesktopLock(cache: string, runId: string, snapshot = read
   }
 }
 
-function recoverIfNeeded(cache: string, runId?: string, snapshot = readDesktopSnapshot) {
+function recoverIfNeeded(cache: string, runId?: string) {
   const directory = path.join(cache, desktopLockName);
   const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
   if (!entry) {
@@ -447,7 +378,7 @@ function recoverIfNeeded(cache: string, runId?: string, snapshot = readDesktopSn
   try {
     const record = entry.isDirectory() ? readDesktopRecord(directory) : undefined;
     if (!record) {
-      throw new Error('The lock has no complete cleanup record.');
+      throw new Error('The lock has no complete cleanup record for this SDK version.');
     }
 
     if (runId !== undefined && record.runId !== runId) {
@@ -464,20 +395,6 @@ function recoverIfNeeded(cache: string, runId?: string, snapshot = readDesktopSn
     const issue = cleanupIssue(record, rebooted);
     if (issue) {
       throw new Error(issue);
-    }
-
-    if (record.voiceover.state === 'settled') {
-      const desktop = snapshot();
-      if (desktop.session !== record.voiceover.session) {
-        throw new Error('Run recovery in the graphical session that started VoiceOver.');
-      }
-
-      if (
-        desktop.voiceOverEnabled !== record.voiceover.initiallyEnabled ||
-        desktop.voiceOverRunning !== record.voiceover.initiallyEnabled
-      ) {
-        throw new Error('macOS VoiceOver has not returned to its initial enabled state.');
-      }
     }
 
     const archive = path.join(cache, `recovered-desktop-lock-${record.runId}`);
@@ -508,13 +425,12 @@ export function createDesktopJournal(lease: DesktopLease) {
   try {
     directory = fs.mkdtempSync(path.join(fs.realpathSync(path.dirname(lock)), 'run-'));
     record = {
-      version: 1,
+      version: 2,
       runId: path.basename(directory),
       ownerPid: process.pid,
       bootId: bootId(),
-      xcodebuild: null,
       browser: 'untouched',
-      voiceover: { state: 'untouched' },
+      inputPending: false,
     };
     writeDesktopRecord(lock, record);
   } catch (error) {
@@ -530,38 +446,10 @@ export function createDesktopJournal(lease: DesktopLease) {
   }
 
   const session = directory;
-  const file = (name: string) => path.join(session, name);
   function persist(change: Partial<typeof record>) {
     const updated = { ...record, ...change };
     writeDesktopRecord(lock, updated);
     record = updated;
-  }
-
-  // Returning from receive allows the transport to acknowledge the runner.
-  function recordEvent(message: Extract<RunnerMessage, { kind: 'event' }>) {
-    switch (message.event) {
-      case 'runner-started':
-        persist({ runnerPid: message.pid });
-        break;
-      case 'voiceover-owned':
-        persist({
-          voiceover: {
-            state: 'pending',
-            initiallyEnabled: message.initiallyEnabled,
-            session: message.session,
-          },
-        });
-        break;
-      case 'voiceover-settled':
-        if (record.voiceover.state !== 'pending') {
-          throw new Error('Missing VoiceOver ownership.');
-        }
-        persist({ voiceover: { ...record.voiceover, state: 'settled' } });
-        break;
-      case 'restored':
-        persist({ voiceover: { state: 'restored' } });
-        break;
-    }
   }
 
   function finish(reason: string, keepDiagnostics = false): VoiceOverCleanup {
@@ -571,14 +459,8 @@ export function createDesktopJournal(lease: DesktopLease) {
         : record.browser === 'untouched'
           ? 'not-launched'
           : record.browser;
-    const voiceover =
-      record.voiceover.state === 'restored'
-        ? 'restored'
-        : record.voiceover.state === 'untouched'
-          ? 'unchanged'
-          : 'unverified';
-    const verified =
-      record.xcodebuild === null && browser !== 'unverified' && voiceover !== 'unverified';
+    const voiceover = record.inputPending ? 'unverified' : 'unchanged';
+    const verified = browser !== 'unverified' && !record.inputPending;
     const receipt: VoiceOverCleanup = {
       status: verified ? 'verified' : 'unverified',
       browser,
@@ -612,13 +494,10 @@ export function createDesktopJournal(lease: DesktopLease) {
   }
 
   return {
-    file,
-    recordXCTest: (xcodebuild: DesktopRecord['xcodebuild']) => persist({ xcodebuild }),
-    recordInputPending: () => persist({ voiceover: { state: 'move-pending' } }),
-    recordInputComplete: () => persist({ voiceover: { state: 'untouched' } }),
+    recordInputPending: () => persist({ inputPending: true }),
+    recordInputComplete: () => persist({ inputPending: false }),
     recordSafariStarting: () => persist({ browser: 'safari-pending' }),
     recordSafariClosed: () => persist({ browser: 'closed' }),
-    recordEvent,
     finish,
   };
 }

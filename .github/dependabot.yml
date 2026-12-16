@@ -9,20 +9,6 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  - package-ecosystem: npm
-    directories:
-      - /sites/aria-at
-      - /tests/voiceover-aria-at
-      - /tests/voiceover-regressions
-    schedule:
-      interval: weekly
-    ignore:
-      - dependency-name: "@accesslint/voiceover-playwright"
-    groups:
-      npm:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
   - package-ecosystem: github-actions
     directory: /
     schedule:

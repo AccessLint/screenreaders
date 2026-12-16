@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { type Observation, sampleSchema, type voiceOverActionInput } from './commands';
+import type { voiceOverActionInput } from './commands';
 import type { VoiceOverWindow } from './session';
 import type { z } from 'zod';
 
@@ -64,20 +64,6 @@ export async function runNative(
   });
 }
 
-export async function checkTarget(
-  { bundleId, windowTitle, processId }: VoiceOverWindow,
-  { signal }: Options = {},
-): Promise<void> {
-  const output = await runNative(
-    '/usr/bin/osascript',
-    [inputScript, 'target', bundleId, windowTitle, String(processId)],
-    signal,
-  );
-  if (Number(output) !== processId) {
-    throw new Error('The foreground application process changed.');
-  }
-}
-
 export async function sendKey(
   { bundleId, windowTitle, processId }: VoiceOverWindow,
   { action, text }: KeyInput,
@@ -89,14 +75,4 @@ export async function sendKey(
   }
   args.push(String(processId));
   await runNative('/usr/bin/osascript', args, signal);
-}
-
-export async function sample(
-  voiceOverObserver: string,
-  { signal }: Options = {},
-): Promise<Observation> {
-  const output = await runNative(voiceOverObserver, [], signal);
-  const timeMs = Date.now();
-
-  return { timeMs, ...sampleSchema.parse(JSON.parse(output)) };
 }

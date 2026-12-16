@@ -4,7 +4,7 @@ Use the `withVoiceOver` fixture from `@accesslint/voiceover-vitest` to run Safar
 
 Run on a logged-in Mac with Safari WebDriver enabled. Keep the Safari automation window in the foreground. The runner stops if that window loses focus. [Safari setup and system requirements](../voiceover/README.md#requirements)
 
-The SDK builds the native runner on first use. Allow extra time for the first test.
+Start VoiceOver and grant the packaged AccessLint VoiceOver Observer Accessibility and VoiceOver Automation access before running tests. Cleanup leaves VoiceOver running.
 
 ```ts
 import { expect, test } from '@accesslint/voiceover-vitest';

@@ -14,7 +14,7 @@ export const test = base.extend<{ withVoiceOver: typeof withVoiceOver }>({
         const sessionSignal = options?.signal
           ? AbortSignal.any([testSignal, options.signal])
           : testSignal;
-        const session = withVoiceOver(url, callback, { signal: sessionSignal });
+        const session = withVoiceOver(url, callback, { ...options, signal: sessionSignal });
         pending.add(session);
         const settled = () => pending.delete(session);
         void session.then(settled, settled);

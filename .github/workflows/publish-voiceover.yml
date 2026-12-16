@@ -43,8 +43,6 @@ jobs:
         run: bun run lint:ts
       - name: Run the VoiceOver tests
         run: bun run test:voiceover
-      - name: Verify the VoiceOver protocol schema
-        run: bun run --filter @accesslint/voiceover schema:check
       - uses: actions/download-artifact@v8.0.2
         with:
           name: voiceover-observer.tar
