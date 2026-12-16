@@ -66,6 +66,7 @@ export function createSessionServer(handlers: {
       description:
         'Open an HTTP or HTTPS URL in Safari. Hosted sessions require a URL approved for this Mac.',
       inputSchema: z.strictObject({ url: z.string().min(1).max(8192) }),
+      annotations: { readOnlyHint: false, openWorldHint: true, destructiveHint: false },
     },
     (args, { mcpReq: { signal } }) => handlers.open(args, signal),
   );
@@ -75,6 +76,7 @@ export function createSessionServer(handlers: {
       description:
         'Read or move the VoiceOver cursor. With the rotor capability, open the rotor on a web item, browse lists and items, then select to jump or cancel to dismiss. With act, use vo-activate on the current web item or type-test-text to enter printable ASCII test data in the focused field. Never enter secrets. Activation can submit forms. Local sessions allow navigation within the starting domain and its subdomains. Other domains are blocked. Hosted sessions follow the approved website rules. Pinned sessions require the exact URL. cursorText identifies the item. lastPhrase may be null. Retry only with the same command ID and payload.',
       inputSchema: commandInput,
+      annotations: { readOnlyHint: false, openWorldHint: true, destructiveHint: true },
     },
     (args, { mcpReq: { signal } }) => handlers.command(args, signal),
   );
@@ -83,7 +85,7 @@ export function createSessionServer(handlers: {
     {
       description: 'Read your VoiceOver session state or its cleanup receipt.',
       inputSchema: z.strictObject({ sessionId }),
-      annotations: { readOnlyHint: true },
+      annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
     },
     (args, { mcpReq: { signal } }) => handlers.status(args, signal),
   );
@@ -92,6 +94,7 @@ export function createSessionServer(handlers: {
     {
       description: 'Close your VoiceOver session. Poll status until cleanup is reported.',
       inputSchema: z.strictObject({ sessionId }),
+      annotations: { readOnlyHint: false, openWorldHint: false, destructiveHint: true },
     },
     (args, { mcpReq: { signal } }) => handlers.close(args, signal),
   );
@@ -101,7 +104,7 @@ export function createSessionServer(handlers: {
     {
       description: 'Refresh the session widget without moving VoiceOver or extending the session.',
       inputSchema: z.strictObject({ sessionId }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
       _meta: appOnly,
     },
     (args, { mcpReq: { signal } }) => handlers.view(args, signal),
@@ -111,7 +114,7 @@ export function createSessionServer(handlers: {
     {
       description: 'Start or stop the live Safari preview in this session widget.',
       inputSchema: z.strictObject({ sessionId, enabled: z.boolean() }),
-      annotations: { destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, openWorldHint: false, destructiveHint: false },
       _meta: appOnly,
     },
     (args, { mcpReq: { signal } }) => handlers.preview(args, signal),
