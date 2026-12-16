@@ -84,3 +84,15 @@ jobs:
         with:
           name: voiceover-mcp-darwin-arm64${{ inputs.release && '-release' || '' }}
           path: tmp/voiceover-mcp/
+      - name: Package the standalone Screen Reader Lab runtime
+        run: |
+          python3 packages/voiceover-mcp/scripts/package-desktop.py tmp/desktop ${{ !inputs.release && '--development' || '' }}
+          node packages/voiceover-mcp/scripts/check-desktop.mjs tmp/desktop/screen-reader-lab-runtime-darwin-arm64.zip
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: screen-reader-lab-runtime-darwin-arm64${{ inputs.release && '-release' || '' }}
+          path: |
+            tmp/desktop/*.zip
+            tmp/desktop/*.zip.sha256
+          compression-level: 0
+          if-no-files-found: error

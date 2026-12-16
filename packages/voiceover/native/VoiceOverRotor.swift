@@ -56,12 +56,12 @@ enum VoiceOverRotor: String {
         if self == .open {
             let modifiers: CGEventFlags = [.maskControl, .maskAlternate]
             return try [
-                event(kVK_Control, true, .maskControl),
-                event(kVK_Option, true, modifiers),
+                event(kVK_Option, true, .maskAlternate),
+                event(kVK_Control, true, modifiers),
                 event(key, true, modifiers),
                 event(key, false, modifiers),
-                event(kVK_Option, false, .maskControl),
-                event(kVK_Control, false),
+                event(kVK_Control, false, .maskAlternate),
+                event(kVK_Option, false),
             ]
         }
 
