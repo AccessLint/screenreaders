@@ -12,7 +12,7 @@
   "devDependencies": {
     "@accesslint/voiceover": "1.2.0",
     "@accesslint/voiceover-playwright": "1.0.0",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@types/node": "^26",
     "typescript": "7.0.2"
   }
