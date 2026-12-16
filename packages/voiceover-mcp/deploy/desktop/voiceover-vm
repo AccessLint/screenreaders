@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+cd "$root"
+if [[ $# = 1 && $1 = mcp ]]; then
+  exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" XDG_CONFIG_HOME="$root/runtime" \
+    "$root/runtime/bun" --no-install --no-env-file "$root/host/tart-mcp.cjs" "$root/host/provision-tart.sh" --bundled
+fi
+exec /bin/bash "$root/host/provision-tart.sh" --bundled "$@"

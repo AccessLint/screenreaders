@@ -5,8 +5,10 @@ import { dirname, join } from 'node:path';
 import { testUrlSchema } from '../src/config.js';
 import { createSessionServer, result } from '../src/mcp-server.js';
 import { serveSession } from '../src/stdio.js';
+import manifest from '../package.json' with { type: 'json' };
 
-const [, bundle, launcher] = process.argv;
+const [, bundle, launcher, mode] = process.argv;
+const bundled = mode === '--bundled';
 if (!bundle || !launcher) {
   throw new Error('Missing VoiceOver VM launcher.');
 }
@@ -25,7 +27,7 @@ async function connect(script: string) {
   };
   const transport = new StdioClientTransport({
     command: '/bin/bash',
-    args: [script, 'mcp'],
+    args: bundled ? [script, '--bundled', 'mcp'] : [script, 'mcp'],
     stderr: 'pipe',
   });
   let startupError = '';
@@ -35,8 +37,16 @@ async function connect(script: string) {
   try {
     await client.connect(transport, { timeout: 190_000 });
 
+    if (bundled && client.getServerVersion()?.version !== manifest.version) {
+      throw new Error('The guest worker version changed. Run Screen Reader Lab setup again.');
+    }
+
     return client;
   } catch (error) {
+    if (guest === client) {
+      guest = undefined;
+      ready = undefined;
+    }
     await client.close();
     if (startupError.trim()) {
       throw new Error(startupError.trim());
