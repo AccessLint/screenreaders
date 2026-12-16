@@ -133,7 +133,11 @@ export function createSessionServer(handlers: {
               availableDisplayModes: ['inline', 'fullscreen', 'pip'],
               preferredDisplayMode: 'inline',
             },
-            ui: { prefersBorder: true },
+            ui: {
+              prefersBorder: true,
+              domain: 'https://www.accesslint.com',
+              csp: { connectDomains: [], resourceDomains: [] },
+            },
           },
         },
       ],
