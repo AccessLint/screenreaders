@@ -1,0 +1,65 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["schedule:weekly"],
+  "packageRules": [
+    {
+      "matchManagers": ["bun", "npm"],
+      "matchDepNames": ["!bun"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "workspace"
+    },
+    {
+      "matchManagers": ["github-actions", "custom.regex"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchManagers": ["bun", "custom.jsonata"],
+      "matchDepNames": ["bun"],
+      "groupName": "Bun",
+      "minimumGroupSize": 2,
+      "overrideDatasource": "custom.bun-arm64",
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "jsonata",
+      "managerFilePatterns": ["/^packages\\/voiceover-mcp\\/deploy\\/runtime-dependencies\\.json$/"],
+      "fileFormat": "json",
+      "matchStrings": [
+        "bun.{ 'depName': 'bun', 'datasource': 'custom.bun-arm64', 'currentValue': version, 'currentDigest': archiveSha256 }",
+        "tart.{ 'depName': 'tart', 'packageName': 'openai/tart', 'datasource': 'github-release-attachments', 'currentValue': version, 'currentDigest': archiveSha256 }",
+        "cloudflared.{ 'depName': 'cloudflared', 'packageName': 'cloudflare/cloudflared', 'datasource': 'custom.cloudflared-arm64', 'currentValue': version, 'currentDigest': archiveSha256 }"
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "uses:\\s+(?<depName>actions/(?:checkout|setup-node|upload-artifact|download-artifact))@(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "currentValueTemplate": "{{#if (equals depName 'actions/download-artifact')}}v8{{else}}v7{{/if}}",
+      "datasourceTemplate": "github-digest",
+      "versioningTemplate": "exact"
+    }
+  ],
+  "customDatasources": {
+    "bun-arm64": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/oven-sh/bun/releases",
+      "transformTemplates": [
+        "$[draft = false and prerelease = false and $substring(tag_name, 0, 5) = 'bun-v']",
+        "$.{ 'version': $substringAfter(tag_name, 'bun-v'), 'digest': $substringAfter(assets[name = 'bun-darwin-aarch64.zip' and digest].digest, 'sha256:'), 'releaseTimestamp': published_at }",
+        "{ 'releases': [$[$length(digest) = 64]], 'sourceUrl': 'https://github.com/oven-sh/bun' }"
+      ]
+    },
+    "cloudflared-arm64": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/cloudflare/cloudflared/releases",
+      "transformTemplates": [
+        "$[draft = false and prerelease = false]",
+        "$.{ 'version': tag_name, 'digest': $substringAfter(assets[name = 'cloudflared-darwin-arm64.tgz' and digest].digest, 'sha256:'), 'releaseTimestamp': published_at }",
+        "{ 'releases': [$[$length(digest) = 64]], 'sourceUrl': 'https://github.com/cloudflare/cloudflared' }"
+      ]
+    }
+  }
+}

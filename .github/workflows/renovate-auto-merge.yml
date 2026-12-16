@@ -1,10 +1,10 @@
-name: Dependabot auto-merge
+name: Renovate auto-merge
 
 on:
   workflow_run:
     workflows:
       - Required checks
-    branches: ['dependabot/**']
+    branches: ['renovate/workspace', 'renovate/github-actions']
     types: [completed]
 
 permissions:
@@ -15,7 +15,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: dependabot-merge-${{ github.event.workflow_run.head_sha }}
+  group: renovate-merge-${{ github.event.workflow_run.head_sha }}
 
 jobs:
   merge:
@@ -30,7 +30,7 @@ jobs:
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - name: Merge the tested Dependabot commit
+      - name: Merge the tested Renovate commit
         run: |
           set -euo pipefail
           pr=$(gh pr list --base main --head "$BRANCH" --state open \
@@ -39,7 +39,7 @@ jobs:
               def passed($workflow; $job):
                 any(.statusCheckRollup[]; .workflowName == $workflow and .name == $job and .conclusion == "SUCCESS");
               .[] | select(
-                .author.login == "app/dependabot" and .isCrossRepository == false and
+                .author.login == "app/renovate" and .isCrossRepository == false and
                 .isDraft == false and .headRefOid == $sha and .reviewDecision != "CHANGES_REQUESTED"
               ) | select(
                 passed("Required checks"; "VoiceOver CI")
@@ -48,5 +48,5 @@ jobs:
           if [[ -z "$pr" ]]; then exit 0; fi
           gh api --paginate --slurp "repos/$GH_REPO/pulls/$pr/commits" |
             jq -e --arg sha "$HEAD_SHA" 'add | last.sha == $sha and
-              all(.[]; .author.login == "dependabot[bot]" and .commit.verification.verified)'
+              all(.[]; .author.login == "renovate[bot]" and .commit.verification.verified)'
           gh pr merge "$pr" --auto --squash --match-head-commit "$HEAD_SHA"
