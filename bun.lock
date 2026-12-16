@@ -32,7 +32,7 @@
     },
     "packages/voiceover-mcp": {
       "name": "@accesslint/voiceover-mcp",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "bin": {
         "voiceover-mcp": "lib/cli.js",
       },
