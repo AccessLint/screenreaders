@@ -16,7 +16,9 @@ import { z } from 'zod/v4';
 import { configSchema } from './config.js';
 import { deviceGrant, enrollmentClient, grantRejection } from './device-grant.js';
 
-const origin = z.url({ protocol: /^https$/ }).refine((value) => new URL(value).origin === value);
+export const origin = z
+  .url({ protocol: /^https$/ })
+  .refine((value) => new URL(value).origin === value);
 const enrollment = z.strictObject({
   railsUrl: origin,
   pending: deviceGrant.optional(),
@@ -34,7 +36,12 @@ export function readEnrollment(path: string) {
     throw new Error('Enrollment must be a private file owned by the desktop user.');
   }
 
-  return enrollment.parse(JSON.parse(readFileSync(path, 'utf8')));
+  const data = readFileSync(path, 'utf8');
+  try {
+    return enrollment.parse(JSON.parse(data));
+  } catch {
+    throw new Error('Check the enrollment file or restore a valid copy for this Mac.');
+  }
 }
 
 type Enrollment = z.infer<typeof enrollment>;
@@ -82,11 +89,9 @@ function markRegistered(path: string, { railsUrl, secret }: Enrollment) {
   saveEnrollment(path, { railsUrl, secret, registered: true }, secret);
 }
 
-async function pair(path: string, saved: Enrollment, link: URL) {
+async function pair(path: string, saved: Enrollment, link: URL, renewal: string) {
   if (saved.registered) {
-    throw new Error(
-      'AccessLint no longer authorizes this Mac. Check access or run voiceover-mcp enroll --renew.',
-    );
+    throw new Error(`AccessLint no longer authorizes this Mac. ${renewal}`);
   }
   const { railsUrl, secret } = saved;
   const client = enrollmentClient(railsUrl);
@@ -100,7 +105,7 @@ async function pair(path: string, saved: Enrollment, link: URL) {
     saveEnrollment(path, { railsUrl, secret, pending }, secret);
   }
 
-  console.log(`Enter ${pending.user_code} at ${link.href} to approve this Mac.`);
+  console.error(`Enter ${pending.user_code} at ${link.href} to approve this Mac.`);
   const accessToken = await client.authorize(pending).catch((error: unknown) => {
     const rejection = grantRejection(error);
     if (!rejection && Date.now() < pending.expiresAt) {
@@ -111,7 +116,9 @@ async function pair(path: string, saved: Enrollment, link: URL) {
     throw rejection ?? new Error('The verification code expired. Run enrollment again.');
   });
   saveEnrollment(path, { railsUrl, secret }, secret);
-  await client.register(accessToken, secret);
+  if (!(await client.register(accessToken, secret))) {
+    throw new Error(`This Mac has a previous registration. ${renewal}`);
+  }
   markRegistered(path, saved);
 }
 
@@ -159,26 +166,33 @@ export async function checkIn(
 
 export async function enroll(
   path: string,
-  { railsUrl, renew }: { railsUrl?: string; renew?: boolean } = {},
+  { railsUrl, renew, hosted }: { railsUrl?: string; renew?: boolean; hosted?: boolean } = {},
 ) {
+  const command = hosted ? './scripts/voiceover-hosted connect' : 'voiceover-mcp enroll';
+  const file = path === defaultFile ? '' : ' --enrollment PATH with the same enrollment path';
+  const renewal = `Disconnect this Mac in AccessLint first, then run ${command} --renew${file}.`;
   let { saved, link } = startEnrollment(path, railsUrl);
   let reply = await checkIn(saved, {}, AbortSignal.timeout(10_000));
+  if (reply.status === 401 && (renew || !saved.registered) && !process.stderr.isTTY) {
+    throw new Error(`Run ${command} in an interactive terminal to see the verification code.`);
+  }
+
   if (renew) {
     if (reply.status !== 401) {
-      throw new Error('Disconnect this Mac in AccessLint before renewing its enrollment.');
+      throw new Error(renewal);
     }
     ({ saved, link } = startEnrollment(path, saved.railsUrl, saved.secret));
   }
 
   if (reply.status === 401) {
-    await pair(path, saved, link);
+    await pair(path, saved, link, renewal);
     reply = await checkIn(saved, {}, AbortSignal.timeout(10_000));
   } else if (!saved.registered) {
     markRegistered(path, saved);
   }
 
   if (reply.status === 202) {
-    console.log('Mac approved. Provisioning its tunnel.');
+    console.error('Mac approved. Provisioning its tunnel.');
   }
   const signal = AbortSignal.timeout(10 * 60_000);
   while (reply.status === 202) {

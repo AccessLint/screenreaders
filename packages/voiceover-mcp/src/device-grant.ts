@@ -61,7 +61,7 @@ export function enrollmentClient(issuer: string) {
         body: JSON.stringify({ worker_secret: secret }),
       });
       if (reply.status === 409) {
-        throw new Error('This Mac has a previous registration. Run voiceover-mcp enroll --renew.');
+        return false;
       }
 
       if (reply.status !== 201) {
@@ -69,6 +69,8 @@ export function enrollmentClient(issuer: string) {
           'Could not register this Mac. Check your workspace access and run enrollment again.',
         );
       }
+
+      return true;
     },
   };
 }

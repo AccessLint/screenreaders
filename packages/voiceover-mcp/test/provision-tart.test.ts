@@ -1,31 +1,25 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync,
-  copyFileSync,
+  appendFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { runtimeFixture } from './runtime-fixture.ts';
 
-const script = fileURLToPath(new URL('../deploy/provision-tart.sh', import.meta.url));
 const local = 'accesslint-voiceover-local';
 const mac = { skip: process.platform !== 'darwin' };
 
 function harness(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), 'voiceover-vm-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const tart = join(home, 'tart');
-  copyFileSync(new URL('./fake-tart.sh', import.meta.url), tart);
-  chmodSync(tart, 0o700);
+  const { home, host, launcher, calls, payload } = runtimeFixture(t, 'voiceover-vm');
+  const provision = join(host, 'provision-tart.sh');
+  appendFileSync(join(host, 'bundled-worker.sh'), '\nhash -p "$HOME/ssh" ssh\n');
   writeFileSync(
     join(home, 'ssh'),
     `#!/bin/bash
@@ -36,13 +30,11 @@ if [[ -e "$HOME/ssh-failure" ]]; then exit 255; fi
 `,
     { mode: 0o700 },
   );
-  const env = {
-    HOME: home,
-    PATH: `${home}:/usr/bin:/bin`,
-  };
+  const env = { HOME: home, TART_HOME: join(home, 'personal-tart') };
   const input = '{"jsonrpc":"2.0","id":1}\n';
 
   function run(...args: string[]) {
+    const script = args[0] === 'mcp' ? provision : launcher;
     const result = spawnSync('/bin/bash', [script, ...args], {
       env,
       input,
@@ -61,10 +53,8 @@ if [[ -e "$HOME/ssh-failure" ]]; then exit 255; fi
     return result.stdout;
   }
 
-  const calls = () => readFileSync(join(home, 'calls'), 'utf8');
-
   function interactiveSetup() {
-    const result = spawnSync('/usr/bin/script', ['-q', '/dev/null', '/bin/bash', script, 'setup'], {
+    const result = spawnSync('/usr/bin/script', ['-q', '/dev/null', launcher, 'setup'], {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
@@ -76,14 +66,14 @@ if [[ -e "$HOME/ssh-failure" ]]; then exit 255; fi
     return result.stdout;
   }
 
-  return { home, run, ok, calls, input, interactiveSetup };
+  return { home, run, ok, calls, input, interactiveSetup, payload };
 }
 
 test(
   'stdio starts the managed VM without a preconfigured URL and preserves both streams',
   mac,
   (t) => {
-    const { home, run, ok, input, calls } = harness(t);
+    const { home, run, ok, input, calls, payload } = harness(t);
     assert.notEqual(run('mcp', 'https://fixture.test/').status, 0);
     assert.equal(existsSync(join(home, 'calls')), false);
     const missing = run('mcp');
@@ -103,10 +93,32 @@ test(
       /clone ghcr\.io\/cirruslabs\/macos-golden-gate-base@sha256:[a-f0-9]{64} /,
     );
     assert.equal(calls().match(/^clone /gm)?.length, 1);
-    assert.match(calls(), new RegExp(`exec -i ${local} /opt/homebrew/bin/voiceover-mcp stdio`));
-    assert.doesNotMatch(calls(), /enroll|services|cloudflared|--test-url/);
+    const worker = `/Users/admin/Library/Application Support/AccessLint/VoiceOverMCP/workers/${payload}/guest/voiceover-mcp`;
+    assert.ok(calls().includes(`exec -i ${local} ${worker} stdio`));
+    assert.equal(calls().match(/\/usr\/bin\/mktemp/g)?.length, 1);
+    assert.equal(readFileSync(join(home, 'tart-homes'), 'utf8').trim(), '');
+    assert.doesNotMatch(calls(), /brew|enroll|services|cloudflared|--test-url/);
   },
 );
+
+test('setup installs the bundled worker in an existing managed VM', mac, (t) => {
+  const { home, run, ok, calls, input } = harness(t);
+  const config = join(home, 'Library/Application Support/AccessLint/VoiceOverVM');
+  const guest = join(home, local);
+  mkdirSync(config, { recursive: true });
+  mkdirSync(guest);
+  writeFileSync(join(config, `${local}.mac`), 'managed');
+  writeFileSync(join(guest, 'id'), 'managed');
+  writeFileSync(join(guest, 'state'), 'stopped');
+  for (const command of ['doctor', 'mcp']) {
+    const missing = run(command);
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /setup to install the matching worker/);
+  }
+  ok('setup');
+  assert.equal(ok('mcp'), input);
+  assert.doesNotMatch(calls(), /^clone |^rename |brew/m);
+});
 
 test('doctor and setup reuse a managed VM without replacing it', mac, (t) => {
   const { home, ok, calls, input } = harness(t);
@@ -222,8 +234,8 @@ test('forward validates one TCP port before consulting Tart', mac, (t) => {
     ['3000', '4000'],
   ]) {
     const result = run('forward', ...args);
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /Usage: voiceover-vm forward PORT/);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /voiceover-vm forward PORT/);
   }
   assert.equal(existsSync(join(home, 'calls')), false);
   assert.equal(existsSync(join(home, 'ssh-config')), false);
@@ -253,6 +265,21 @@ test('forward starts the local VM and leaves it available for MCP', mac, (t) => 
   ok('forward', '65535');
   assert.match(readFileSync(join(home, 'ssh-config'), 'utf8'), /:65535 .*:65535$/m);
   assert.equal(calls().match(/^clone /gm)?.length, 1);
+});
+
+test('local setup refuses current and legacy hosted services', mac, (t) => {
+  const { home, run, ok, calls } = harness(t);
+  ok('setup');
+  const agents = join(home, local, 'Library/LaunchAgents');
+  mkdirSync(agents, { recursive: true });
+  const previous = calls().length;
+  for (const label of ['homebrew.mxcl.voiceover-mcp', 'com.accesslint.voiceover.hosted']) {
+    const file = join(agents, `${label}.plist`);
+    writeFileSync(file, '');
+    assert.match(run('setup').stderr, /dedicated local VM/);
+    rmSync(file);
+  }
+  assert.doesNotMatch(calls().slice(previous), /workers\/|voiceover-mcp stdio/);
 });
 
 test('forward refuses enrolled VMs and propagates lookup and SSH failures', mac, (t) => {

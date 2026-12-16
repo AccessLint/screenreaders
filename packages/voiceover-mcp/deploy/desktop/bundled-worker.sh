@@ -1,6 +1,6 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 unset TART_HOME
-root=$(cd "$(dirname "$0")/.." && pwd -P)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 tart="$root/runtime/tart.app/Contents/MacOS/tart"
 [[ -x "$tart" ]] || fail 'The bundled Tart app is missing. Reinstall Screen Reader Lab.'
 
@@ -12,9 +12,11 @@ select_worker() {
   [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || fail 'Invalid Screen Reader Lab payload digest.'
   destination="$home/Library/Application Support/AccessLint/VoiceOverMCP/workers/$digest"
   worker="$destination/guest/voiceover-mcp"
-  if [[ "$command" = mcp || "$command" = doctor ]]; then
-    "$tart" exec "$vm" /bin/test -x "$worker" || fail 'Run Screen Reader Lab setup to install the matching worker in the VM.'
-  fi
+  case "$command" in
+    mcp|doctor|connect|verify|authorize)
+      "$tart" exec "$vm" /bin/test -x "$worker" || fail 'Run Screen Reader Lab setup to install the matching worker in the VM.'
+      ;;
+  esac
 }
 
 install_worker() (

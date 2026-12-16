@@ -146,7 +146,7 @@ The next session attempts recovery under the same exclusive lock. It checks the 
 
 ## Development
 
-Build from the repository root on an Apple silicon Mac with Bun 1.4.5 and the macOS 27 Swift toolchain.
+Build from the repository root on an Apple silicon Mac with the Bun version in the root [package.json](../../package.json) and the macOS 27 Swift toolchain.
 
 ```sh
 bun install --frozen-lockfile --ignore-scripts

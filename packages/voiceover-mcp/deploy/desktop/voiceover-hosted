@@ -1,0 +1,289 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+usage() {
+  case "${1:-}" in
+    setup|doctor|pause|stop) echo "Usage: ./scripts/voiceover-hosted $1" ;;
+    connect) echo 'Usage: ./scripts/voiceover-hosted connect [--renew]' ;;
+    *) echo 'Usage: ./scripts/voiceover-hosted COMMAND [options]'; echo 'Run ./scripts/voiceover-hosted --help for commands.' ;;
+  esac
+}
+
+command_help() {
+  usage "$1"
+  case "$1" in
+    setup) echo 'Prepare the dedicated VM with live preview. Approve permissions inside the guest.' ;;
+    connect)
+      echo 'Pair or resume the worker. Keep the verification code in Terminal.'
+      echo 'To pair again, disconnect the previous registration in AccessLint first.'
+      echo 'Then run ./scripts/voiceover-hosted connect --renew.'
+      ;;
+    doctor) echo 'Verify the VoiceOver cursor and check the service and tunnel.' ;;
+    pause) echo 'Stop the worker and tunnel while keeping the pairing.' ;;
+    stop) echo 'Pause the worker and shut down the idle VM.' ;;
+  esac
+  echo "Example on the host Mac: ./scripts/voiceover-hosted $1"
+}
+
+parse_hosted_cli() {
+  if [[ $# = 2 && ( $2 = -h || $2 = --help ) ]]; then
+    case "$command" in
+      setup|connect|doctor|pause|stop) command_help "$command"; exit 0 ;;
+    esac
+  fi
+  case "$command" in
+    -h|--help)
+      if [[ $# = 1 ]]; then
+        cat <<'USAGE'
+Usage: ./scripts/voiceover-hosted COMMAND [options]
+
+On the host Mac, run one of these commands from the extracted runtime directory.
+  ./scripts/voiceover-hosted setup              Prepare the dedicated VM with live preview.
+  ./scripts/voiceover-hosted connect [--renew]  Pair or resume the service.
+  ./scripts/voiceover-hosted doctor             Verify the cursor and check the hosted connection.
+  ./scripts/voiceover-hosted pause              Stop the service and tunnel while keeping the pairing.
+  ./scripts/voiceover-hosted stop               Pause the service and shut down the idle VM.
+
+Use COMMAND --help for an example or --version for version information.
+USAGE
+        exit 0
+      fi
+      ;;
+    --version)
+      if [[ $# = 1 ]]; then
+        local worker interface
+        if ! worker=$(/usr/bin/plutil -extract worker raw -expect string -o - "$root/release.json" 2>/dev/null) ||
+          ! interface=$(/usr/bin/plutil -extract interfaceVersion raw -expect integer -o - "$root/release.json" 2>/dev/null) ||
+          [[ -z "$worker" ]]; then
+          echo 'voiceover-hosted --version: Missing runtime versions. Reinstall Screen Reader Lab.' >&2
+          exit 1
+        fi
+        echo "voiceover-hosted worker $worker (JSONL interface $interface)"
+        exit 0
+      fi
+      ;;
+    connect)
+      if [[ $# = 1 || ( $# = 2 && $2 = --renew ) ]]; then
+        if [[ ! -t 2 ]]; then
+          echo "Run ./scripts/voiceover-hosted connect${2:+ $2} in Terminal to keep the pairing code private." >&2
+          exit 1
+        fi
+        return 0
+      fi
+      ;;
+    setup|doctor|pause|stop) if [[ $# = 1 ]]; then return 0; fi ;;
+  esac
+  usage "$command" >&2
+  exit 2
+}
+
+vm=accesslint-voiceover-hosted
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+structured=false
+request=
+
+event() {
+  printf '{"version":1,"operationId":"%s","targetId":"%s","type":"%s",%s}\n' "$operation" "$vm" "$1" "$2" >&3
+}
+
+finish() {
+  if [[ ${2:-} = locked ]]; then unlock_lifecycle; fi
+  if [[ "$1" != 0 ]]; then
+    event failed "\"code\":\"$failure\""
+  fi
+}
+
+progress() {
+  if $structured; then event progress "\"step\":\"$1\""; fi
+}
+
+cancel() {
+  failure=cancelled
+  exit 130
+}
+
+download_progress() {
+  local line percent last=-1 disk=false
+  local header='^pulling disk \([0-9]+\.[0-9] GB compressed\)\.\.\.$'
+  local percentage='^(100|[1-9]?[0-9])%$'
+  rm -f "$1"
+  progress creating
+  while IFS= read -r line; do
+    if [[ "$line" =~ $header ]]; then
+      if $interrupted; then kill -INT "$clone_pid" 2>/dev/null || true; fi
+      disk=true
+    elif [[ "$line" = 'pulling NVRAM...' ]]; then
+      disk=false
+    elif $disk && [[ "$line" =~ $percentage ]]; then
+      percent=${BASH_REMATCH[1]}
+      if (( percent > last )); then
+        event progress "\"step\":\"creating\",\"diskPercent\":$percent"
+        last=$percent
+      fi
+    fi
+  done
+}
+
+download_guest() {
+  local clone_pid interrupted=false pipe="$config/$operation.progress"
+  mkfifo "$pipe"
+  set -m
+  "$tart" clone "$base" "$vm" </dev/null >"$pipe" 3>&- &
+  clone_pid=$!
+  set +m
+  trap 'interrupted=true; kill -INT "$clone_pid" 2>/dev/null || true' USR1
+  download_progress "$pipe" <"$pipe"
+  if ! wait "$clone_pid"; then
+    $interrupted || exit 1
+    wait "$clone_pid" || cancel
+  fi
+  trap 'interrupted=true' USR1
+  record_identity
+  trap cancel USR1
+  if $interrupted; then cancel; fi
+}
+
+valid_permission() {
+  case "$1" in
+    automation|accessibility|voiceover-applescript|screen-recording) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if [[ ${1:-} = --jsonl ]]; then
+  structured=true
+  operation=${3:-}
+  [[ "$operation" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]] || exit 2
+  exec 3>&1 >/dev/null 2>&1
+  trap 'finish "$?"' EXIT
+  failure=incompatible_version
+  [[ "$2" = 1 && "$(/usr/bin/plutil -extract interfaceVersion raw -expect integer -o - "$root/release.json")" = 1 ]] || exit 2
+  failure=invalid_arguments
+  command=${4:-}
+  shift 4 || exit 2
+  case "$command" in
+    setup|verify) ;;
+    authorize)
+      request=${1:-}
+      valid_permission "$request" || exit 2
+      shift
+      ;;
+    *) exit 2 ;;
+  esac
+  [[ $# = 0 || ( $# = 1 && $1 = --preview ) ]] || exit 2
+else
+  command=${1:-}
+  parse_hosted_cli "$@"
+  shift
+fi
+
+failure=runtime_unavailable
+source "$root/host/managed-vm.sh"
+source "$root/host/bundled-worker.sh"
+export TART_HOME="$config/hosted"
+cd "$root"
+
+check_worker() {
+  "$tart" exec "$vm" "$worker" "$@"
+}
+
+service() {
+  "$tart" exec -i "$vm" /bin/bash -s -- "$1" "$worker" < host/hosted-service.sh
+}
+
+failure=lifecycle_busy
+lock_lifecycle
+if $structured; then
+  trap 'finish "$?" locked' EXIT
+  trap cancel USR1
+fi
+failure=identity_mismatch
+if "$tart" get "$vm" >/dev/null 2>&1; then
+  require_managed
+elif [[ -e "$identity" ]]; then
+  fail "Could not find the managed VM $vm. Check Tart before continuing."
+elif [[ "$command" = setup ]]; then
+  failure=creation_failed
+  if $structured; then download_guest; else create_vm; fi
+else
+  failure=setup_required
+  fail 'Run ./scripts/voiceover-hosted setup first.'
+fi
+
+failure=guest_unavailable
+state=$(vm_field State)
+if [[ "$command" = verify || "$command" = authorize ]]; then
+  [[ "$state" = running ]] || fail 'The hosted VM is not running.'
+  progress checking
+else
+  if [[ "$state" = stopped ]]; then
+    case "$command" in
+      stop) exit 0 ;;
+      doctor|pause) fail 'The hosted VM is stopped.' ;;
+    esac
+  fi
+  progress starting
+  start_guest </dev/null >&2
+fi
+failure=worker_unavailable
+select_worker
+failure=desktop_unavailable
+require_idle
+case "$command" in
+  pause|stop)
+    service pause
+    if [[ "$command" = stop ]]; then stop_guest; fi
+    exit 0
+    ;;
+  setup|connect|verify|authorize)
+    failure=service_not_paused
+    service require-paused
+    ;;
+esac
+
+failure=safari_unavailable
+require_safari_ready
+if $structured; then
+  if [[ "$command" = setup ]]; then
+    failure=preparation_failed
+    progress installing
+    prepare_guest
+    progress checking
+  fi
+  failure=permission_check_failed
+  set -- --preview
+  if [[ -n "$request" ]]; then set -- "$@" --request "$request"; fi
+  result=$(check_worker permissions "$@")
+  if [[ "$result" = verified ]]; then
+    event completed '"cursorVerified":true'
+  else
+    valid_permission "$result" || exit 1
+    event permissionRequired "\"permission\":\"$result\""
+  fi
+  exit 0
+fi
+case "$command" in
+  setup)
+    echo 'Approve Automation and Accessibility for AccessLint VoiceOver Observer inside the hosted VM.' >&2
+    echo 'In VoiceOver Utility, allow VoiceOver to be controlled with AppleScript.' >&2
+    echo 'For live preview, grant the observer Screen & System Audio Recording inside the hosted VM.' >&2
+    setup --preview >&2
+    echo 'VoiceOver is ready. Run ./scripts/voiceover-hosted connect to pair with AccessLint.'
+    ;;
+  connect)
+    install_worker >&2
+    start_voiceover >&2
+    check_worker verify --preview >&2
+    echo 'Approve this Mac and its test websites in AccessLint. Keep the verification code out of chat.' >&2
+    "$tart" exec -t "$vm" "$worker" enroll "$@" >&2
+    service start >&2
+    check_worker wait >&2 || fail 'Connection unconfirmed. Run ./scripts/voiceover-hosted doctor or pause the service.'
+    echo 'The hosted service is running in the VM. You can close this terminal.'
+    ;;
+  doctor)
+    check_worker verify --preview
+    service status
+    check_worker wait
+    ;;
+esac

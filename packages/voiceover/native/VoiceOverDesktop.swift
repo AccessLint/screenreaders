@@ -56,9 +56,13 @@ enum VoiceOverCursorCommand: String {
 
 @MainActor
 enum VoiceOverDesktop {
-    static func requireAccessibility(prompt: Bool = false) throws {
+    static func hasAccessibility(prompt: Bool) -> Bool {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
-        guard AXIsProcessTrustedWithOptions(options as CFDictionary) else {
+        return AXIsProcessTrustedWithOptions(options as CFDictionary)
+    }
+
+    static func requireAccessibility(prompt: Bool = false) throws {
+        guard hasAccessibility(prompt: prompt) else {
             throw ObservationError(
                 message: "Grant Accessibility access to AccessLint VoiceOver Observer.")
         }

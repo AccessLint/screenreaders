@@ -9,19 +9,19 @@
   "files": ["lib"],
   "bin": { "voiceover-mcp": "lib/cli.js" },
   "scripts": {
-    "build": "rimraf lib && tsc && bun build deploy/tart-mcp.ts --target=node --format=cjs --minify --outfile=lib/tart-mcp.cjs",
+    "build": "rimraf lib && tsc && chmod +x lib/cli.js",
     "check": "tsc --project test/tsconfig.json",
     "test": "bun test"
   },
   "dependencies": {
     "@accesslint/voiceover": "workspace:*",
-    "@modelcontextprotocol/node": "2.1.2",
-    "@modelcontextprotocol/server": "2.5.0",
-    "jose": "6.3.1",
-    "openid-client": "6.9.1",
-    "zod": "4.6.7"
+    "@modelcontextprotocol/node": "~2.1.2",
+    "@modelcontextprotocol/server": "~2.5.0",
+    "jose": "~6.3.1",
+    "openid-client": "~6.9.1",
+    "zod": "~4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.5.0"
+    "@modelcontextprotocol/client": "~2.5.0"
   }
 }

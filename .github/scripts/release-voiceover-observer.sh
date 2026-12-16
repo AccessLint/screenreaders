@@ -33,4 +33,4 @@ if [[ -n "${VOICEOVER_NOTARY_ISSUER:-}" ]]; then
 fi
 xcrun notarytool store-credentials accesslint-voiceover --keychain "$keychain" "${credentials[@]}"
 umask 022
-VOICEOVER_SIGNING_KEYCHAIN="$keychain" node packages/voiceover/scripts/build-observer.mjs --release
+VOICEOVER_SIGNING_KEYCHAIN="$keychain" node packages/voiceover/scripts/build-observer.mts --release

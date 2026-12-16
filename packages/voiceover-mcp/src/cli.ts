@@ -1,242 +1,161 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { once } from 'node:events';
-import { existsSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
-import { checkAppleEvents, openVoiceOver } from '@accesslint/voiceover';
-import { checkIn, defaultFile, enroll, readEnrollment, serviceConfig } from './enrollment.js';
-import { metadataPath } from './gateway-oauth.js';
+import manifest from '../package.json' with { type: 'json' };
+import {
+  checkIn,
+  defaultFile,
+  enroll,
+  origin,
+  readEnrollment,
+  serviceConfig,
+} from './enrollment.js';
 import { testUrlSchema } from './config.js';
 import { serveLocal, verifyObserver } from './local.js';
-import { runTunnel } from './tunnel.js';
-import { createGatewayHandler } from './gateway-handler.js';
+import { serve, waitForTunnel } from './hosted-service.js';
+import {
+  UsageError,
+  findCommand,
+  observerCommands,
+  preview,
+  renew,
+  runWorker,
+  workerCommand,
+} from './worker-arguments.js';
 
-async function serve(path: string) {
-  const saved = readEnrollment(path);
-  const stop = new AbortController();
-  const shutdown = () => stop.abort();
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
+const enrollment = { type: 'string' } as const;
+const commands = [
+  workerCommand('setup', '[--preview] [--enrollment PATH]', { preview, enrollment }),
+  workerCommand('enroll', '[--rails-url HTTPS_ORIGIN] [--renew] [--enrollment PATH]', {
+    'rails-url': { type: 'string' },
+    renew,
+    enrollment,
+  }),
+  workerCommand('serve', '[--enrollment PATH]', { enrollment }),
+  workerCommand('wait', '[--enrollment PATH]', { enrollment }),
+  workerCommand('doctor', '[--enrollment PATH]', { enrollment }),
+  workerCommand('stdio', '[--test-url URL]', { 'test-url': { type: 'string' } }),
+  ...observerCommands,
+];
 
-  try {
-    try {
-      await checkAppleEvents({ signal: stop.signal });
-    } catch (error) {
-      if (stop.signal.aborted) {
-        return;
-      }
-      throw error;
-    }
-    if (stop.signal.aborted) {
-      return;
-    }
-    const reply = await checkIn(saved, { include_token: true }, stop.signal);
-    if (reply.status !== 200 || !reply.assignment.tunnel_token) {
-      throw new Error('Finish enrollment before starting the service.');
-    }
-    const config = serviceConfig(path, reply.assignment);
-    const gateway = createGatewayHandler(config, (target, { signal, navigation }) =>
-      openVoiceOver(target, { signal, navigation }),
+const descriptions = {
+  setup: 'Enable Safari WebDriver, request permissions, pair this Mac and run the worker.',
+  enroll:
+    'Pair this Mac in Terminal. Disconnect its registration in AccessLint before using --renew.',
+  serve: 'Run the hosted worker using a saved enrollment.',
+  wait: 'Wait for the enrolled worker’s tunnel to become reachable.',
+  doctor: 'Check the tunnel assignment and VoiceOver cursor without requesting permissions.',
+  stdio: 'Serve MCP on standard input and output. Supply --test-url to pin one HTTP or HTTPS URL.',
+  verify: 'Check the VoiceOver cursor without prompts. Add --preview to check Screen Recording.',
+  authorize: 'Request missing permissions. Add --preview to include Screen Recording.',
+};
+
+function help(command?: (typeof commands)[number]) {
+  const location = 'Run the workspace worker on the test Mac.';
+  if (command) {
+    return [
+      `Usage: ${command.usage}`,
+      location,
+      descriptions[command.name],
+      `Example: voiceover-mcp ${command.name}`,
+    ].join('\n');
+  }
+
+  return [
+    location,
+    'Usage: voiceover-mcp COMMAND [OPTIONS]',
+    ...commands.map(({ usage }) => `  ${usage}`),
+    'Use -h or --help after a command for an example. Use --version for the worker version.',
+  ].join('\n');
+}
+
+function isHelp(value?: string) {
+  return value === '--help' || value === '-h';
+}
+
+function parse([name, ...args]: string[]) {
+  if (name === undefined || (isHelp(name) && !args.length)) {
+    return { name: 'help', text: help() } as const;
+  }
+
+  if (name === '--version' && !args.length) {
+    return { name: 'version' } as const;
+  }
+
+  const command = findCommand(commands, name);
+
+  if (args.length === 1 && isHelp(args[0])) {
+    return { name: 'help', text: help(command) } as const;
+  }
+
+  const request = command.parse(args);
+  if (
+    request.name === 'stdio' &&
+    !testUrlSchema.optional().safeParse(request.values['test-url']).success
+  ) {
+    throw new UsageError(
+      `Usage: ${command.usage}\nSupply an HTTP or HTTPS URL without credentials.`,
     );
-    const server = createServer((request, response) => {
-      void gateway.request(request, response).catch(() => {
-        if (!response.headersSent) {
-          response.writeHead(500);
-        }
-        response.end();
-      });
-    });
-
-    let tasks: Promise<void>[] = [];
-    try {
-      await once(server.listen(config.port, '127.0.0.1'), 'listening');
-      if (!stop.signal.aborted) {
-        console.log(`VoiceOver MCP listening at 127.0.0.1:${config.port}`);
-        const heartbeat = async () => {
-          let assignment = reply.assignment;
-          while (!stop.signal.aborted) {
-            const report = gateway.idleReport(assignment.reservation, assignment.can_release_idle);
-            const next = await checkIn(saved, report, stop.signal);
-            if (next.status !== 200 || next.assignment.resource !== config.resource) {
-              throw new Error('Rails no longer authorizes this worker.');
-            }
-            gateway.updateTargets(serviceConfig(path, next.assignment));
-            assignment = next.assignment;
-            await delay(3000, undefined, { signal: stop.signal });
-          }
-        };
-        tasks = [runTunnel(reply.assignment.tunnel_token, stop.signal), heartbeat()];
-        try {
-          await Promise.race(tasks);
-        } catch (error) {
-          if (!stop.signal.aborted) {
-            throw error;
-          }
-        }
-      }
-    } finally {
-      stop.abort();
-      server.close();
-      try {
-        await Promise.all([gateway.shutdown(), Promise.allSettled(tasks)]);
-      } finally {
-        server.closeAllConnections();
-      }
-    }
-  } finally {
-    process.removeListener('SIGINT', shutdown);
-    process.removeListener('SIGTERM', shutdown);
   }
+
+  if (
+    request.name === 'enroll' &&
+    !origin.optional().safeParse(request.values['rails-url']).success
+  ) {
+    throw new UsageError(`Usage: ${command.usage}\nSupply an HTTPS origin without a path.`);
+  }
+
+  return request;
 }
 
-async function waitForTunnel(path: string) {
-  const timeout = AbortSignal.timeout(180_000);
-  const saved = readEnrollment(path);
-  const reply = await checkIn(saved, {}, timeout);
-  if (reply.status !== 200) {
-    throw new Error('Finish enrollment before checking the tunnel.');
-  }
-  const config = serviceConfig(path, reply.assignment);
-  const url = new URL(metadataPath, config.resource);
-  while (!timeout.aborted) {
-    try {
-      const response = await fetch(url, {
-        redirect: 'error',
-        signal: AbortSignal.any([timeout, AbortSignal.timeout(5000)]),
-      });
-      if (response.ok && (await response.json()).resource === config.resource) {
-        console.log(`VoiceOver MCP is reachable through ${config.resource}`);
-
-        return;
-      }
-      await response.body?.cancel();
-    } catch {
-      if (timeout.aborted) {
-        break;
-      }
-    }
-    await delay(2000, undefined, { signal: timeout }).catch(() => {});
-  }
-  throw new Error(
-    'The tunnel did not become reachable. Check the guest desktop permissions and the VoiceOver MCP service log.',
-  );
-}
-
-async function setup(path: string, preview: boolean, service: boolean) {
+async function setup(path: string, preview: boolean) {
   if (process.platform !== 'darwin' || process.getuid?.() === 0) {
     throw new Error('Run setup as the signed-in desktop user on the test Mac.');
   }
 
-  let plist: string | undefined;
-  if (service) {
-    const prefix = execFileSync('brew', ['--prefix'], { encoding: 'utf8' }).trim();
-    plist = join(prefix, 'etc/voiceover-mcp/homebrew.mxcl.voiceover-mcp.plist');
-    if (!existsSync(plist)) {
-      throw new Error('Install the Homebrew service definition or run setup without --service.');
-    }
-  }
-
-  console.log('Enabling Safari WebDriver. macOS may request administrator approval.');
-  execFileSync('/usr/bin/safaridriver', ['--enable'], { stdio: 'inherit' });
-  console.log(
+  console.error('Enabling Safari WebDriver. macOS may request administrator approval.');
+  execFileSync('/usr/bin/safaridriver', ['--enable'], { stdio: ['inherit', 2, 2] });
+  console.error(
     'Start VoiceOver on this desktop and approve access for AccessLint VoiceOver Observer.',
   );
   await verifyObserver(true, preview);
   await enroll(path);
-  if (plist) {
-    execFileSync('brew', ['services', 'start', 'accesslint/tap/voiceover-mcp', '--file=' + plist], {
-      stdio: 'inherit',
-    });
-    await waitForTunnel(path);
-  } else {
-    console.log('Starting the worker in this terminal. Press Control-C to stop.');
-    await serve(path);
+  console.error('Starting the worker in this terminal. Press Control-C to stop.');
+  await serve(path);
+}
+
+async function run(command: ReturnType<typeof parse>) {
+  switch (command.name) {
+    case 'help':
+      return console.log(command.text);
+    case 'version':
+      return console.log(manifest.version);
+    case 'setup':
+      return setup(command.values.enrollment ?? defaultFile, !!command.values.preview);
+    case 'stdio':
+      return serveLocal(command.values['test-url']);
+    case 'enroll':
+      return enroll(command.values.enrollment ?? defaultFile, {
+        railsUrl: command.values['rails-url'],
+        renew: command.values.renew,
+      });
+    case 'serve':
+      return serve(command.values.enrollment ?? defaultFile);
+    case 'wait':
+      return waitForTunnel(command.values.enrollment ?? defaultFile);
+    case 'doctor': {
+      const path = command.values.enrollment ?? defaultFile;
+      const reply = await checkIn(readEnrollment(path), {}, AbortSignal.timeout(10_000));
+      if (reply.status !== 200) {
+        throw new Error('Rails has not assigned this Mac a tunnel.');
+      }
+      serviceConfig(path, reply.assignment);
+
+      return verifyObserver(false, false);
+    }
+    case 'verify':
+    case 'authorize':
+      return verifyObserver(command.name === 'authorize', !!command.values.preview);
   }
 }
 
-async function main() {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: {
-      enrollment: { type: 'string' },
-      'rails-url': { type: 'string' },
-      renew: { type: 'boolean' },
-      preview: { type: 'boolean' },
-      service: { type: 'boolean' },
-      'test-url': { type: 'string' },
-      help: { type: 'boolean', short: 'h' },
-    },
-  });
-  const [command] = positionals;
-  if (values.help || !command) {
-    console.log(
-      'Usage: voiceover-mcp serve | setup [--preview] [--service] | stdio [--test-url URL] | enroll [--rails-url HTTPS_ORIGIN] [--renew] | wait | doctor | verify [--preview] | authorize [--preview]. Use --enrollment PATH to choose the credential file.',
-    );
-
-    return;
-  }
-
-  if (positionals.length !== 1) {
-    throw new Error('Provide one command. See voiceover-mcp --help.');
-  }
-
-  const path = values.enrollment ?? defaultFile;
-  if ((values['rails-url'] || values.renew) && command !== 'enroll') {
-    throw new Error('Use enrollment options with the enroll command.');
-  }
-
-  if (values['test-url'] !== undefined && command !== 'stdio') {
-    throw new Error('--test-url is available with stdio.');
-  }
-
-  if (values.service && command !== 'setup') {
-    throw new Error('Use --service with setup.');
-  }
-
-  if (values.preview && !['setup', 'verify', 'authorize'].includes(command)) {
-    throw new Error('Use --preview with setup, verify or authorize.');
-  }
-
-  if (command === 'setup') {
-    if (values.service && path !== defaultFile) {
-      throw new Error('The Homebrew service requires the default enrollment file.');
-    }
-    await setup(path, !!values.preview, !!values.service);
-  } else if (command === 'stdio') {
-    const testUrl = testUrlSchema.optional().safeParse(values['test-url']);
-    if (!testUrl.success || values.enrollment !== undefined) {
-      throw new Error(
-        'Use voiceover-mcp stdio [--test-url URL] with an optional HTTP or HTTPS URL and no enrollment.',
-      );
-    }
-    await serveLocal(testUrl.data);
-  } else if (command === 'enroll') {
-    await enroll(path, {
-      railsUrl: values['rails-url'],
-      renew: values.renew,
-    });
-  } else if (command === 'serve') {
-    await serve(path);
-  } else if (command === 'wait') {
-    await waitForTunnel(path);
-  } else if (command === 'doctor') {
-    const reply = await checkIn(readEnrollment(path), {}, AbortSignal.timeout(10_000));
-    if (reply.status !== 200) {
-      throw new Error('Rails has not assigned this Mac a tunnel.');
-    }
-    serviceConfig(path, reply.assignment);
-    await verifyObserver(false, false);
-  } else if (command === 'verify' || command === 'authorize') {
-    await verifyObserver(command === 'authorize', !!values.preview);
-  } else {
-    throw new Error('Provide a command and its options. See voiceover-mcp --help.');
-  }
-}
-
-void main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-});
+void runWorker(parse, run);

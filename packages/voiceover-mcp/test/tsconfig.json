@@ -1,5 +1,10 @@
 {
   "extends": "../../../tsconfig.voiceover.json",
-  "compilerOptions": { "noEmit": true, "declaration": false, "allowImportingTsExtensions": true },
-  "include": ["../src", "../deploy/tart-mcp.ts", "./*.ts"]
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true
+  },
+  "include": ["../src", "../deploy/*.ts", "../scripts/*.ts", "./*.ts"]
 }

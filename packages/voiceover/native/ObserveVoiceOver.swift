@@ -15,6 +15,13 @@ private struct ObserverReply: Encodable {
     let output: String
 }
 
+private enum GuestPermission: String {
+    case automation
+    case accessibility
+    case voiceOverAppleScript = "voiceover-applescript"
+    case screenRecording = "screen-recording"
+}
+
 @main
 @MainActor
 private enum ObserveVoiceOver {
@@ -33,18 +40,23 @@ private enum ObserveVoiceOver {
             switch arguments.first {
             case "verify":
                 _ = try observe(voiceOverEvents())
+            case "permissions", "permissions-preview":
+                let preview = arguments.first == "permissions-preview"
+                let request = arguments.dropFirst().first.flatMap(GuestPermission.init(rawValue:))
+                guard arguments.count == (request == nil ? 1 : 2),
+                    preview || request != .screenRecording
+                else { throw ObservationError(message: "Invalid guest permission request.") }
+                let next = try await nextPermission(request: request, preview: preview)
+                output = Data((next?.rawValue ?? "verified").utf8)
             case "preflight", "authorize":
                 let prompt = arguments.first == "authorize"
                 let pid = try voiceOverPID()
-                let permission = await Task.detached {
-                    VoiceOverAppleEvents(processIdentifier: pid).permission(askUserIfNeeded: prompt)
-                }.value
+                let permission = await automationPermission(for: pid, prompt: prompt)
                 try requirePermission(permission)
                 try VoiceOverDesktop.requireAccessibility(prompt: prompt)
             case "preflight-preview", "authorize-preview":
                 let prompt = arguments.first == "authorize-preview"
-                guard CGPreflightScreenCaptureAccess() || (prompt && CGRequestScreenCaptureAccess())
-                else {
+                guard hasScreenRecording(prompt: prompt) else {
                     throw ObservationError(
                         message: "Grant the observer Screen Recording in this guest and retry.")
                 }
@@ -201,6 +213,48 @@ private enum ObserveVoiceOver {
         return application.processIdentifier
     }
 
+    private static func automationPermission(for pid: pid_t, prompt: Bool) async -> OSStatus {
+        await Task.detached {
+            VoiceOverAppleEvents(processIdentifier: pid).permission(askUserIfNeeded: prompt)
+        }.value
+    }
+
+    private static func hasScreenRecording(prompt: Bool) -> Bool {
+        CGPreflightScreenCaptureAccess() || (prompt && CGRequestScreenCaptureAccess())
+    }
+
+    private static func nextPermission(request: GuestPermission?, preview: Bool) async throws
+        -> GuestPermission?
+    {
+        let pid = try voiceOverPID()
+        let status = await automationPermission(for: pid, prompt: request == .automation)
+        if status == errAEEventWouldRequireUserConsent || status == errAEEventNotPermitted {
+            return .automation
+        }
+        try requirePermission(status)
+        guard VoiceOverDesktop.hasAccessibility(prompt: request == .accessibility) else {
+            return .accessibility
+        }
+        do {
+            _ = try readText(
+                textUnderCursor, of: VoiceOverAppleEvents.voiceOverCursor,
+                using: VoiceOverAppleEvents(processIdentifier: pid), requireValue: true)
+        } catch let error as NSError where error.domain == NSOSStatusErrorDomain {
+            switch error.code {
+            case Int(errAEEventNotPermitted), Int(errAEEventWouldRequireUserConsent):
+                return .automation
+            case Int(errAEEventNotHandled), Int(errAEPrivilegeError):
+                return .voiceOverAppleScript
+            default:
+                throw error
+            }
+        }
+        if preview && !hasScreenRecording(prompt: request == .screenRecording) {
+            return .screenRecording
+        }
+        return nil
+    }
+
     private static func requirePermission(_ permission: OSStatus) throws {
         guard permission == noErr else {
             throw ObservationError(
@@ -223,7 +277,8 @@ private enum ObserveVoiceOver {
     }
 
     private static func readText(
-        _ property: OSType, of container: OSType, using events: VoiceOverAppleEvents
+        _ property: OSType, of container: OSType, using events: VoiceOverAppleEvents,
+        requireValue: Bool = false
     ) throws -> String {
         guard let object = VoiceOverAppleEvents.property(container),
             let property = VoiceOverAppleEvents.property(property, of: object)
@@ -235,6 +290,9 @@ private enum ObserveVoiceOver {
         if value.descriptorType == DescType(typeNull) || value.descriptorType == missingValue
             || (value.descriptorType == DescType(typeType) && value.typeCodeValue == missingValue)
         {
+            if requireValue {
+                throw ObservationError(message: "VoiceOver did not return a cursor value.")
+            }
             return ""
         }
         guard let text = value.stringValue else {

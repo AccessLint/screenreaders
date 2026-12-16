@@ -4,4 +4,4 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
 exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" XDG_CONFIG_HOME="$root/runtime" \
-  "$root/runtime/bun" --no-install --no-env-file "$root/guest/lib/worker.cjs" "$@"
+  "$root/runtime/bun" --no-install --no-env-file "$root/guest/lib/worker.cjs" -- "$@"
