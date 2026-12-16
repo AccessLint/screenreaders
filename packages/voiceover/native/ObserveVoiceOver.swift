@@ -89,7 +89,7 @@ private enum ObserveVoiceOver {
                 let title = arguments[3]
                 let events = try voiceOverEvents()
                 try VoiceOverDesktop.verifyWindow(processId, title)
-                if command == .open {
+                if command != .cancel {
                     try VoiceOverDesktop.requireWebItem(events, in: processId, title: title)
                 }
                 let menu = try await command.send(window: window) {
