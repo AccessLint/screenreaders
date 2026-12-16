@@ -26,8 +26,7 @@ import {
 
 export type RunnerOperation = 'read' | 'scope' | VoiceOverDirection;
 export type RunnerTarget =
-  | { kind: 'safari'; titleMarker: string }
-  | { kind: 'application'; applicationId: string };
+  { kind: 'safari'; titleMarker: string } | { kind: 'application'; applicationId: string };
 
 type RunnerReply = {
   speech?: string;
