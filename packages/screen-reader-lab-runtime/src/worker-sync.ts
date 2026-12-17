@@ -1,8 +1,8 @@
 import { lstatSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { checkVoiceOverPermissions, createVoiceOverReservation } from '@accesslint/voiceover';
-import { checkIn, readEnrollment } from './enrollment.js';
-import { switchWorker } from './worker-service.js';
+import { checkIn, checkRegistration, readEnrollment, startEnrollment } from './enrollment.js';
+import { pauseWorker, switchWorker } from './worker-service.js';
 
 type SyncOptions = {
   build: number;
@@ -37,22 +37,23 @@ async function checkAssignment(path: string) {
   return 'ready';
 }
 
-export async function syncWorker(
+async function withWorkerDesktop<T>(
   path: string,
   root: string,
-  { build, resume, request }: SyncOptions,
-  operations = {
-    reserve: createVoiceOverReservation,
-    permissions: checkVoiceOverPermissions,
-    activate: switchWorker,
-  },
+  reserve: typeof createVoiceOverReservation,
+  recover: boolean,
+  run: (worker: { digest: string; directory: string }) => Promise<T>,
 ) {
   const directory = dirname(path);
   const digest = basename(root);
   if (!/^[0-9a-f]{64}$/.test(digest) || root !== join(directory, 'workers', digest)) {
     return 'worker_unknown';
   }
-  const desktop = operations.reserve(join(directory, 'desktop'));
+  const desktop = reserve(join(directory, 'desktop'));
+  if (recover && !desktop.idle({ recoverLock: true })) {
+    return 'busy';
+  }
+
   try {
     desktop.acquire('worker-update');
   } catch (error) {
@@ -74,6 +75,58 @@ export async function syncWorker(
     ) {
       return 'busy';
     }
+
+    return await run({ digest, directory });
+  } finally {
+    desktop.release();
+  }
+}
+
+export async function renewWorker(
+  path: string,
+  root: string,
+  build: number,
+  operations = { reserve: createVoiceOverReservation, pause: pauseWorker },
+) {
+  const registration = await checkRegistration(path);
+  if (registration.state !== 'pairing_revoked') {
+    return registration.state === 'paired' ? 'connection_unconfirmed' : registration.state;
+  }
+  const { saved } = registration;
+  try {
+    return await withWorkerDesktop(path, root, operations.reserve, true, async (worker) => {
+      const current = readEnrollment(path);
+      if (
+        !current.registered ||
+        current.secret !== saved.secret ||
+        current.railsUrl !== saved.railsUrl
+      ) {
+        return 'worker_unknown';
+      }
+      const result = await operations.pause({ ...worker, build });
+      if (result !== 'paused') {
+        return result;
+      }
+      startEnrollment(path, saved.railsUrl, saved.secret);
+
+      return 'unpaired';
+    });
+  } catch {
+    return 'recovery_required';
+  }
+}
+
+export async function syncWorker(
+  path: string,
+  root: string,
+  { build, resume, request }: SyncOptions,
+  operations = {
+    reserve: createVoiceOverReservation,
+    permissions: checkVoiceOverPermissions,
+    activate: switchWorker,
+  },
+) {
+  return withWorkerDesktop(path, root, operations.reserve, false, async (worker) => {
     const assignment = await checkAssignment(path);
     if (assignment !== 'ready') {
       return assignment;
@@ -89,8 +142,6 @@ export async function syncWorker(
       return permission;
     }
 
-    return await operations.activate({ directory, digest, build, resume });
-  } finally {
-    desktop.release();
-  }
+    return operations.activate({ ...worker, build, resume });
+  });
 }

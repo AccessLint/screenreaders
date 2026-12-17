@@ -182,6 +182,24 @@ export async function checkIn(
   return { status: 200, assignment: assigned.parse(await reply.json()) } as const;
 }
 
+export async function checkRegistration(path: string) {
+  let saved: Enrollment;
+  try {
+    saved = readEnrollment(path);
+  } catch {
+    return { state: 'worker_unknown' } as const;
+  }
+  if (!saved.registered || saved.railsUrl !== accessLintOrigin) {
+    return { state: 'worker_unknown' } as const;
+  }
+  const reply = await checkIn(saved, {}, AbortSignal.timeout(10_000)).catch(() => undefined);
+  if (reply?.status === 401) {
+    return { state: 'pairing_revoked', saved } as const;
+  }
+
+  return { state: reply?.status === 200 ? 'paired' : 'connection_unconfirmed' } as const;
+}
+
 async function registerMac(
   path: string,
   { railsUrl, renew, hosted }: EnrollmentOptions,

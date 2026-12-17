@@ -244,9 +244,15 @@ export function createVoiceOverReservation(stateDirectory: string) {
       fs.unlinkSync(marker);
       held = undefined;
     },
-    idle() {
+    idle({ recoverLock = false } = {}) {
       try {
         recover();
+        if (recoverLock) {
+          const status = inspectDesktopLock(cache);
+          if (status.state === 'recoverable' && status.runId) {
+            recoverDesktopLock(cache, status.runId);
+          }
+        }
 
         return (
           !fs.lstatSync(marker, { throwIfNoEntry: false }) &&
