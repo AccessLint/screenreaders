@@ -46,9 +46,14 @@ export function runtimeFixture(t: TestContext, mode: 'local' | 'hosted') {
   writeFileSync(join(root, 'payload.sha256'), files);
   writeFileSync(
     join(root, 'release.json'),
-    JSON.stringify({ interfaceVersion: 1, worker: '1', payload }),
+    JSON.stringify({
+      interfaceVersion: 1,
+      worker: '1',
+      payload,
+      supportsWorkerSync: mode === 'hosted',
+    }),
   );
   const calls = () => readFileSync(join(home, 'calls'), 'utf8');
 
-  return { home, host, launcher, calls, payload };
+  return { home, host, root, launcher, calls, payload };
 }

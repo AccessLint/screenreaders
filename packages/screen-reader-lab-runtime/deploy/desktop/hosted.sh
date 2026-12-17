@@ -77,6 +77,9 @@ USAGE
 vm=accesslint-voiceover-hosted
 structured=false
 request=
+build=
+start=false
+resume=false
 
 event() {
   printf '{"version":1,"operationId":"%s","targetId":"%s","type":"%s",%s}\n' "$operation" "$vm" "$1" "$2" >&3
@@ -150,6 +153,10 @@ valid_permission() {
   esac
 }
 
+valid_build() {
+  [[ "$1" =~ ^[1-9][0-9]{0,14}$ ]]
+}
+
 if [[ ${1:-} = --jsonl ]]; then
   structured=true
   operation=${3:-}
@@ -162,7 +169,28 @@ if [[ ${1:-} = --jsonl ]]; then
   command=${4:-}
   shift 4 || exit 2
   case "$command" in
-    setup|verify|connect) ;;
+    setup|verify) ;;
+    connect)
+      if [[ ${1:-} = --build ]]; then
+        build=${2:-}
+        valid_build "$build" || exit 2
+        shift 2
+      fi
+      ;;
+    sync)
+      build=${1:-}
+      valid_build "$build" || exit 2
+      shift
+      case "${1:-}" in
+        --start) start=true; shift ;;
+        --resume) resume=true; shift ;;
+      esac
+      if [[ ${1:-} = --request ]]; then
+        request=${2:-}
+        valid_permission "$request" || exit 2
+        shift 2
+      fi
+      ;;
     authorize)
       request=${1:-}
       valid_permission "$request" || exit 2
@@ -188,7 +216,7 @@ check_worker() {
 }
 
 service() {
-  "$tart" exec -i "$vm" /bin/bash -s -- "$1" "$worker" < host/hosted-service.sh
+  "$tart" exec -i "$vm" /bin/bash -s -- "$1" "$worker" "${@:2}" < host/hosted-service.sh
 }
 
 read_pairing() {
@@ -250,7 +278,70 @@ confirm_connection() {
     exit 1
   }
   trap cancel USR1
-  event completed '"connected":true'
+  if [[ "$command" = sync ]]; then
+    sync_result connected
+  else
+    event completed '"connected":true'
+  fi
+}
+
+sync_result() {
+  event sync "\"state\":\"$1\""
+  exit 0
+}
+
+sync_guest() {
+  local status result
+  case "$state" in
+    stopped)
+      if ! $start; then sync_result stopped; fi
+      progress starting
+      start_guest </dev/null >&2
+      progress checking
+      ;;
+    running)
+      progress checking
+      wait_for_guest </dev/null >&2
+      ;;
+    *) exit 1 ;;
+  esac
+  select_worker
+  failure=worker_unknown
+  status=$(service inspect "$build")
+  case "$status" in
+    unpaired) sync_result unpaired ;;
+    paused) if ! $resume; then sync_result paused; fi ;;
+    current) confirm_connection ;;
+    upgrade|recover) ;;
+    *) exit 1 ;;
+  esac
+
+  failure=desktop_unavailable
+  if ! desktop_idle sync; then sync_result busy; fi
+  failure=update_failed
+  progress installing
+  install_worker
+  set -- sync --build "$build"
+  if $resume; then set -- "$@" --resume; fi
+  if [[ -n "$request" ]]; then set -- "$@" --request "$request"; fi
+  failure=recovery_required
+  trap '' USR1
+  progress updating
+  result=$(check_worker "$@")
+  trap cancel USR1
+  case "$result" in
+    ready) confirm_connection ;;
+    busy|paused) sync_result "$result" ;;
+    worker_unknown|update_failed|update_rolled_back|recovery_required|connection_unconfirmed|pairing_revoked|permission_check_failed)
+      failure=$result
+      exit 1
+      ;;
+    *)
+      valid_permission "$result" || exit 1
+      event permissionRequired "\"permission\":\"$result\""
+      exit 0
+      ;;
+  esac
 }
 
 failure=lifecycle_busy
@@ -262,8 +353,10 @@ fi
 failure=identity_mismatch
 if "$tart" get "$vm" >/dev/null 2>&1; then
   require_managed
-elif [[ -e "$identity" ]]; then
+elif [[ -e "$identity" || -L "$identity" || -e "$TART_HOME/vms/$vm" || -L "$TART_HOME/vms/$vm" ]]; then
   fail "Could not find the managed VM $vm. Check Tart before continuing."
+elif [[ "$command" = sync ]]; then
+  sync_result absent
 elif [[ "$command" = setup ]]; then
   failure=creation_failed
   if $structured; then download_guest; else create_vm; fi
@@ -274,6 +367,7 @@ fi
 
 failure=guest_unavailable
 state=$(vm_field State)
+if [[ "$command" = sync ]]; then sync_guest; fi
 if $structured && [[ "$command" != setup ]]; then
   [[ "$state" = running ]] || fail 'The hosted VM is not running.'
   progress checking
@@ -328,7 +422,7 @@ if $structured; then
     failure=desktop_unavailable
     require_idle
     failure=service_start_failed
-    service start
+    service start "$build"
     confirm_connection
   else
     event completed '"cursorVerified":true'

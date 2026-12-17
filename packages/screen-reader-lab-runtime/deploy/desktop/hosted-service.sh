@@ -3,8 +3,8 @@ set -euo pipefail
 umask 077
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
-if [[ $# != 2 || ! $1 =~ ^(require-paused|start|status|pause)$ || $2 != /* ]]; then
-  echo 'Usage: hosted-service.sh {require-paused|start|status|pause} WORKER' >&2
+if [[ $# -lt 2 || $# -gt 3 || ! $1 =~ ^(require-paused|start|status|pause|inspect)$ || $2 != /* ]]; then
+  echo 'Usage: hosted-service.sh {require-paused|start|status|pause|inspect} WORKER [BUILD]' >&2
   exit 2
 fi
 action=$1
@@ -14,9 +14,19 @@ domain="gui/$(id -u)"
 agents="$HOME/Library/LaunchAgents"
 plist="$agents/$label.plist"
 legacy="$agents/homebrew.mxcl.voiceover-mcp.plist"
-workers="$HOME/Library/Application Support/AccessLint/ScreenReaderLab/workers"
+directory="$HOME/Library/Application Support/AccessLint/ScreenReaderLab"
+workers="$directory/workers"
+build=${3:-}
+record="$directory/worker-build.json"
+pending="$directory/worker-update.json"
+enrollment="$directory/enrollment.json"
+if [[ -n "$build" && ! "$build" =~ ^[1-9][0-9]{0,14}$ ]]; then exit 2; fi
 
 fail() {
+  if [[ "$action" = inspect ]]; then
+    echo worker_unknown
+    exit 0
+  fi
   echo "$*" >&2
   exit 1
 }
@@ -25,9 +35,57 @@ loaded() {
   launchctl print "$domain/$label" >/dev/null 2>&1
 }
 
+record_build() {
+  local digest file saved
+  [[ -n "$build" ]] || return 0
+  digest=${worker#"$workers/"}
+  digest=${digest%/guest/voiceover-worker}
+  [[ "$digest" =~ ^[0-9a-f]{64}$ && ! -L "$record" ]] || return 1
+  if [[ -f "$record" ]]; then
+    saved=$(plutil -extract build raw -expect integer -o - "$record")
+    [[ "$saved" =~ ^[1-9][0-9]{0,14}$ ]] || fail 'Invalid worker build.'
+    if [[ "$saved" -ge "$build" ]]; then
+      [[ "$(plutil -extract digest raw -o - "$record")" = "$digest" ]] || fail 'Newer worker recorded.'
+      return 0
+    fi
+  fi
+  file=$(mktemp "$directory/.worker-build.XXXXXXXX")
+  printf '{"build":%s,"digest":"%s"}\n' "$build" "$digest" > "$file"
+  mv "$file" "$record"
+}
+
+inspect() {
+  local job program
+  [[ ! -L "$pending" && ! -L "$enrollment" && ! -L "$record" ]] || fail 'Invalid service state.'
+  if [[ -f "$pending" ]]; then
+    echo recover
+  elif job=$(launchctl print "$domain/$label" 2>/dev/null); then
+    program=$(awk '/^[[:space:]]*program = / {sub(/^[[:space:]]*program = /, ""); print; exit}' <<< "$job")
+    [[ -n "$program" && "$program" = "${previous:-}" && -x "$program" ]] || fail 'Unrecognized loaded service.'
+    if [[ "$program" != "$worker" ]]; then
+      echo upgrade
+    elif grep -Eq '^[[:space:]]*state = running$' <<< "$job" && grep -Eq '^[[:space:]]*pid = [1-9][0-9]*$' <<< "$job"; then
+      record_build
+      echo current
+    else
+      echo recover
+    fi
+  elif [[ -e "$plist" ]]; then
+    fail 'The configured service is not loaded.'
+  elif [[ -f "$enrollment" && "$(plutil -extract registered raw -o - "$enrollment" 2>/dev/null)" = true ]]; then
+    echo paused
+  else
+    echo unpaired
+  fi
+}
+
 [[ ! -e "$legacy" && ! -L "$legacy" ]] || fail 'Another worker is installed on this desktop.'
 [[ ! -L "$plist" ]] || fail 'Refusing to replace a linked service definition.'
 if [[ -e "$plist" ]]; then
+  if plutil -extract Program raw -o - "$plist" >/dev/null 2>&1 ||
+    plutil -extract ProgramArguments.2 raw -o - "$plist" >/dev/null 2>&1; then
+    fail 'Unrecognized launch arguments.'
+  fi
   previous=$(plutil -extract ProgramArguments.0 raw -o - "$plist")
   [[ "$previous" = "$workers/"*/guest/voiceover-worker && "$(plutil -extract Label raw -o - "$plist")" = "$label" &&
      "$(plutil -extract ProgramArguments.1 raw -o - "$plist")" = serve ]] ||
@@ -35,6 +93,10 @@ if [[ -e "$plist" ]]; then
 fi
 
 case "$action" in
+  inspect)
+    inspect
+    exit 0
+    ;;
   pause)
     if loaded; then
       [[ -f "$plist" ]] || fail 'Cannot verify the loaded service definition.'
@@ -80,3 +142,4 @@ if ! launchctl bootstrap "$domain" "$plist"; then
   rm "$plist"
   fail 'Could not load the hosted service in the signed-in guest desktop.'
 fi
+record_build

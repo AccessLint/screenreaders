@@ -4,6 +4,7 @@ import manifest from '../package.json' with { type: 'json' };
 import { PairingError } from './device-grant.js';
 import { defaultFile, enroll, pairHosted } from './enrollment.js';
 import { serve, TunnelDnsError, waitForTunnel } from './hosted-service.js';
+import { syncWorker } from './worker-sync.js';
 import { verifyObserver } from './local.js';
 import {
   UsageError,
@@ -17,6 +18,11 @@ import {
 
 const commands = [
   workerCommand('version', '', {}),
+  workerCommand('sync', '--build NUMBER [--resume] [--request NAME]', {
+    build: { type: 'string' },
+    resume: { type: 'boolean' },
+    request: { type: 'string' },
+  }),
   workerCommand('permissions', '[--preview] [--request NAME]', {
     preview,
     request: { type: 'string' },
@@ -31,6 +37,19 @@ const commands = [
 function parse([name, ...args]: string[]) {
   const command = findCommand(commands, name);
   const request = command.parse(args);
+  if (request.name === 'sync') {
+    const { build, resume } = request.values;
+    const permission = voiceOverPermissionSchema.optional().safeParse(request.values.request);
+    if (!build || !/^[1-9][0-9]{0,14}$/.test(build) || !permission.success) {
+      throw new UsageError(`Usage: ${command.usage}`);
+    }
+
+    return {
+      name: 'sync',
+      values: { build: Number(build), resume: !!resume, request: permission.data },
+    } as const;
+  }
+
   if (request.name !== 'permissions') {
     return request;
   }
@@ -52,6 +71,8 @@ function parse([name, ...args]: string[]) {
 
 void runWorker(parse, async (command) => {
   switch (command.name) {
+    case 'sync':
+      return console.log(await syncWorker(defaultFile, join(__dirname, '../..'), command.values));
     case 'permissions':
       return console.log(await checkVoiceOverPermissions(command.values));
     case 'authorize':

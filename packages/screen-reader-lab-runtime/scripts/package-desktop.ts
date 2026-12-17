@@ -355,6 +355,7 @@ function packageDesktop(values: ReturnType<typeof parseDesktop>) {
         cloudflared: cloudflared.version,
         interfaceVersion: 1,
         supportsPairing: true,
+        supportsWorkerSync: true,
         imageSize: image.size,
       }),
     };
