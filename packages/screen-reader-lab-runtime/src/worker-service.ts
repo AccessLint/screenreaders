@@ -18,6 +18,7 @@ import { z } from 'zod/v4';
 const legacy = new Set([
   '7b5fffd7698161224bc1ad453513051018e732a0cd7f6459463b57faa839100e',
   'a18cc9ece6bdcd88fc6838e03088c6d9a83601a8a0b4938f23c3d071e0832de1',
+  '708bd37e66a2b5d1183eb0e19150f0328d6f1a8b3a35393ff6461c64343dce4e',
 ]);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const release = z.strictObject({ digest, build: z.int().positive() });
@@ -254,6 +255,66 @@ function launchAgent(
   return { inspect, verify, activate };
 }
 
+function canUpgrade(from: Release, to: Release) {
+  return from.build < to.build || (from.build === to.build && from.digest === to.digest);
+}
+
+function knownWorker(current: string, last: Release | null) {
+  return last ? current === last.digest : legacy.has(current);
+}
+
+export async function pauseWorker(
+  input: Release & { directory: string },
+  run = command,
+  pause = () => delay(500),
+) {
+  const { directory } = input;
+  let failure: 'worker_unknown' | 'recovery_required' = 'worker_unknown';
+  try {
+    const journal = join(directory, 'worker-update.json');
+    const interrupted = fileExists(journal);
+    if (interrupted) {
+      failure = 'recovery_required';
+    }
+    const record = join(directory, 'worker-build.json');
+    const last = fileExists(record)
+      ? release.parse(JSON.parse(readFileSync(record, 'utf8')))
+      : null;
+    const target = release.parse({ digest: input.digest, build: input.build });
+    if (last && !canUpgrade(last, target)) {
+      return 'worker_unknown';
+    }
+    const agent = launchAgent(directory, true, run, pause);
+    const { current } = agent.inspect();
+    if (interrupted) {
+      const pending = update.parse(JSON.parse(readFileSync(journal, 'utf8')));
+      if (
+        !canUpgrade(pending.target, target) ||
+        (last && !canUpgrade(last, pending.target)) ||
+        (current && current !== pending.target.digest && current !== pending.previous)
+      ) {
+        return 'recovery_required';
+      }
+    }
+    agent.verify(target.digest);
+    if (current && current !== target.digest) {
+      if (!knownWorker(current, last)) {
+        return 'worker_unknown';
+      }
+      agent.verify(current);
+    }
+    failure = 'recovery_required';
+    await agent.activate(null, current);
+    if (interrupted) {
+      unlinkSync(journal);
+    }
+
+    return 'paused';
+  } catch {
+    return failure;
+  }
+}
+
 export async function switchWorker(
   input: Release & { directory: string; resume: boolean },
   run = command,
@@ -276,12 +337,7 @@ export async function switchWorker(
     for (;;) {
       const { current } = agent.inspect();
       const next = pending?.target ?? target;
-      if (
-        next.build > target.build ||
-        (next.build === target.build && next.digest !== target.digest) ||
-        (last &&
-          (next.build < last.build || (next.build === last.build && next.digest !== last.digest)))
-      ) {
+      if (!canUpgrade(next, target) || (last && !canUpgrade(last, next))) {
         return 'worker_unknown';
       }
 
@@ -295,7 +351,7 @@ export async function switchWorker(
             return 'paused';
           }
 
-          if (current && (last ? current !== last.digest : !legacy.has(current))) {
+          if (current && !knownWorker(current, last)) {
             return 'worker_unknown';
           }
           failure = 'update_failed';

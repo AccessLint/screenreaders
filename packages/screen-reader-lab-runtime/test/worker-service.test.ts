@@ -14,13 +14,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { switchWorker } from '../src/worker-service.ts';
+import { pauseWorker, switchWorker } from '../src/worker-service.ts';
 
 function hash(text: string) {
   return createHash('sha256').update(text).digest('hex');
 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, operation: 'switch' | 'pause' = 'switch') {
   const library = realpathSync(mkdtempSync(join(tmpdir(), 'Screen Reader Lab ')));
   t.after(() => rmSync(library, { recursive: true, force: true }));
   const directory = join(library, 'Application Support/AccessLint/ScreenReaderLab');
@@ -101,7 +101,7 @@ function fixture(t: TestContext) {
           return '';
         }
 
-        if (!existsSync(journal)) {
+        if (operation === 'switch' && !existsSync(journal)) {
           throw new Error('Missing journal');
         }
 
@@ -141,7 +141,22 @@ function fixture(t: TestContext) {
   const sync = (resume = false) =>
     switchWorker({ ...target, directory, resume }, run, async () => {});
 
-  return { service, configure, worker, target, old, plist, journal, record, sync, agents, library };
+  const pause = () => pauseWorker({ ...target, directory }, run, async () => {});
+
+  return {
+    service,
+    configure,
+    worker,
+    target,
+    old,
+    plist,
+    journal,
+    record,
+    sync,
+    agents,
+    library,
+    pause,
+  };
 }
 
 test('updates a staged payload only after the old tunnel exits and does not restart it twice', async (t) => {
@@ -284,4 +299,63 @@ test('a worker that never drains cannot be replaced or started a second time', a
     service.events.filter((event) => event !== 'draining'),
     [`stop ${old}`],
   );
+});
+
+test('renewal drains a recognized earlier or current worker and accepts a paused Mac', async (t) => {
+  const { service, old, target, configure, pause, record, plist } = fixture(t, 'pause');
+  const previous = JSON.stringify({ build: 6, digest: old });
+  writeFileSync(record, previous);
+  target.build = 7;
+  service.tunnelPolls = 1;
+  assert.equal(await pause(), 'paused');
+  assert.ok(!existsSync(plist));
+  assert.equal(readFileSync(record, 'utf8'), previous);
+  assert.equal(await pause(), 'paused');
+  configure(target.digest);
+  service.exited = true;
+  writeFileSync(record, JSON.stringify(target));
+  assert.equal(await pause(), 'paused');
+  assert.deepEqual(service.events, [`stop ${old}`, 'draining', `stop ${target.digest}`]);
+  assert.ok(!existsSync(plist));
+});
+
+test('renewal resolves an interrupted update only after a verified shutdown', async (t) => {
+  const { service, old, target, journal, pause } = fixture(t, 'pause');
+  const pending = { previous: old, target, phase: 'restore' };
+  writeFileSync(journal, JSON.stringify({ ...pending, previous: null }));
+  assert.equal(await pause(), 'recovery_required');
+  assert.deepEqual(service.events, []);
+  writeFileSync(journal, JSON.stringify(pending));
+  service.bootoutFails = true;
+  assert.equal(await pause(), 'recovery_required');
+  assert.ok(existsSync(journal));
+  service.bootoutFails = false;
+  assert.equal(await pause(), 'paused');
+  assert.equal(service.loaded, null);
+  assert.ok(!existsSync(journal));
+});
+
+test('renewal refuses invalid journals, unknown or damaged workers and downgrades', async (t) => {
+  const { service, old, worker, pause, record, journal, plist } = fixture(t, 'pause');
+  writeFileSync(journal, '{}');
+  assert.equal(await pause(), 'recovery_required');
+  rmSync(journal);
+  rmSync(record);
+  assert.equal(await pause(), 'worker_unknown');
+  for (const build of [9, 8]) {
+    writeFileSync(record, JSON.stringify({ build, digest: old }));
+    assert.equal(await pause(), 'worker_unknown');
+  }
+  writeFileSync(record, JSON.stringify({ build: 7, digest: old }));
+  writeFileSync(worker(old), 'damaged');
+  assert.equal(await pause(), 'worker_unknown');
+  assert.ok(existsSync(plist));
+  assert.deepEqual(service.events, []);
+});
+
+test('an unsuccessful renewal pause preserves the service definition', async (t) => {
+  const { service, pause, plist } = fixture(t, 'pause');
+  service.bootoutFails = true;
+  assert.equal(await pause(), 'recovery_required');
+  assert.ok(existsSync(plist));
 });

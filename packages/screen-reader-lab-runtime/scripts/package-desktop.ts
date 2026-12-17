@@ -356,6 +356,7 @@ function packageDesktop(values: ReturnType<typeof parseDesktop>) {
         interfaceVersion: 1,
         supportsPairing: true,
         supportsWorkerSync: true,
+        supportsPairingRenewal: true,
         imageSize: image.size,
       }),
     };

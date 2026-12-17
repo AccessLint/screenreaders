@@ -51,4 +51,6 @@ Run commands from the extracted folder on the Mac. Let active sessions close and
 | `./scripts/screen-reader-lab hosted connect` | Start or resume the worker using the saved pairing. |
 | `./scripts/screen-reader-lab hosted connect --renew` | Pair again after disconnecting the previous registration in AccessLint. |
 
-To disconnect, pause the service and choose **Disconnect Mac** in AccessLint. To change versions with the standalone CLI, pause the worker, extract the desired version to a separate folder, then run setup and connect from there. Keep the previous folder for rollback.
+To disconnect, pause the service and choose **Disconnect Mac** in AccessLint. To reconnect in Screen Reader Lab for Mac, open the app, resume if prompted and choose **Pair Again**. Enter the new code and approve websites in AccessLint. The virtual Mac stays in place.
+
+To change versions with the standalone CLI, pause the worker, extract the desired version to a separate folder, then run setup and connect from there. Keep the previous folder for rollback.

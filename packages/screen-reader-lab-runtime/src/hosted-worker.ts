@@ -2,9 +2,9 @@ import { join } from 'node:path';
 import { checkVoiceOverPermissions, voiceOverPermissionSchema } from '@accesslint/voiceover';
 import manifest from '../package.json' with { type: 'json' };
 import { PairingError } from './device-grant.js';
-import { defaultFile, enroll, pairHosted } from './enrollment.js';
+import { checkRegistration, defaultFile, enroll, pairHosted } from './enrollment.js';
 import { serve, TunnelDnsError, waitForTunnel } from './hosted-service.js';
-import { syncWorker } from './worker-sync.js';
+import { renewWorker, syncWorker } from './worker-sync.js';
 import { verifyObserver } from './local.js';
 import {
   UsageError,
@@ -18,6 +18,8 @@ import {
 
 const commands = [
   workerCommand('version', '', {}),
+  workerCommand('registration', '', {}),
+  workerCommand('renew', '--build NUMBER', { build: { type: 'string' } }),
   workerCommand('sync', '--build NUMBER [--resume] [--request NAME]', {
     build: { type: 'string' },
     resume: { type: 'boolean' },
@@ -37,10 +39,18 @@ const commands = [
 function parse([name, ...args]: string[]) {
   const command = findCommand(commands, name);
   const request = command.parse(args);
-  if (request.name === 'sync') {
-    const { build, resume } = request.values;
+  if (request.name === 'sync' || request.name === 'renew') {
+    const { build } = request.values;
+    if (!build || !/^[1-9][0-9]{0,14}$/.test(build)) {
+      throw new UsageError(`Usage: ${command.usage}`);
+    }
+
+    if (request.name === 'renew') {
+      return { name: 'renew', build: Number(build) } as const;
+    }
+    const { resume } = request.values;
     const permission = voiceOverPermissionSchema.optional().safeParse(request.values.request);
-    if (!build || !/^[1-9][0-9]{0,14}$/.test(build) || !permission.success) {
+    if (!permission.success) {
       throw new UsageError(`Usage: ${command.usage}`);
     }
 
@@ -71,6 +81,10 @@ function parse([name, ...args]: string[]) {
 
 void runWorker(parse, async (command) => {
   switch (command.name) {
+    case 'registration':
+      return console.log((await checkRegistration(defaultFile)).state);
+    case 'renew':
+      return console.log(await renewWorker(defaultFile, join(__dirname, '../..'), command.build));
     case 'sync':
       return console.log(await syncWorker(defaultFile, join(__dirname, '../..'), command.values));
     case 'permissions':

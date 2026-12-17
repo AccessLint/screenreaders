@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { EventEmitter, once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import * as os from 'node:os';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appleEventsCommandSchema, openVoiceOver, withVoiceOver } from '../src';
@@ -91,6 +92,31 @@ function desktop(bundleId = applicationId) {
 
   return { calls, create, directory, lock, preflight, state };
 }
+
+test.skipIf(process.platform !== 'darwin')(
+  'explicit recovery archives only abandoned, verified desktop locks without a lease',
+  () => {
+    const home = mkdtempSync(join(tmpdir(), 'accesslint-lock-test-'));
+    directories.push(home);
+    spyOn(os, 'homedir').mockReturnValue(home);
+    const cache = join(home, 'Library/Caches/com.accesslint.voiceover');
+    const lock = join(cache, 'desktop.lock');
+    mkdirSync(lock, { recursive: true });
+    const desktop = desktopLock.createVoiceOverReservation(join(home, 'desktop'));
+    const state = { version: 2, runId: 'run-Test', browser: 'closed' };
+    function record(ownerPid: number, inputPending: boolean) {
+      writeFileSync(join(lock, 'state.json'), JSON.stringify({ ...state, ownerPid, inputPending }));
+    }
+    record(process.pid, false);
+    expect(desktop.idle({ recoverLock: true })).toBe(false);
+    record(2_000_000_000, true);
+    expect(desktop.idle({ recoverLock: true })).toBe(false);
+    record(2_000_000_000, false);
+    expect(desktop.idle()).toBe(false);
+    expect(desktop.idle({ recoverLock: true })).toBe(true);
+    expect(existsSync(join(cache, 'recovered-desktop-lock-run-Test/state.json'))).toBe(true);
+  },
+);
 
 test('Safari uses the observer by default and keeps cursor text separate from speech', async () => {
   const { create, state, lock } = desktop('com.apple.Safari');

@@ -71,6 +71,7 @@ await checkArchive('hosted', process.argv.slice(2), (archive) => {
     assert.equal(release.interfaceVersion, 1);
     assert.equal(release.supportsPairing, true);
     assert.equal(release.supportsWorkerSync, true);
+    assert.equal(release.supportsPairingRenewal, true);
     assert.ok(release.imageSize.compressedDiskBytes > 0);
     assert.ok(release.imageSize.downloadBytes >= release.imageSize.compressedDiskBytes);
     assert.ok(release.imageSize.uncompressedDiskBytes > 0);
@@ -114,6 +115,10 @@ await checkArchive('hosted', process.argv.slice(2), (archive) => {
     expectResult({ type: 'sync', state: 'connected' }, 'sync', '6');
     expectResult({ type: 'sync', state: 'connected' }, 'sync', '6');
     assert.equal(readFileSync(join(home, 'calls'), 'utf8').match(/ sync --build 6/g)?.length, 1);
+    writeFileSync(join(home, targetId, 'revoked'), '');
+    expectResult({ type: 'failed', code: 'pairing_revoked' }, 'sync', '6');
+    expectResult({ type: 'sync', state: 'unpaired' }, 'sync', '6', '--renew');
+    expectResult({ type: 'sync', state: 'unpaired' }, 'sync', '6');
     console.log('Hosted archive passed JSONL setup with simulated Tart.');
   } finally {
     rmSync(temp, { recursive: true, force: true });

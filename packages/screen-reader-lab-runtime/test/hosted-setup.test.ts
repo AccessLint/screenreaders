@@ -329,6 +329,8 @@ test(
       ['0'],
       ['-1'],
       ['1', '--start', '--resume'],
+      ['1', '--renew', '--resume'],
+      ['1', '--renew', '--request', 'automation'],
       ['1', '--request', 'bad'],
     ]) {
       assert.equal(invoke('sync', ...args, '--preview').result.code, 'invalid_arguments');
@@ -424,6 +426,61 @@ test('sync defers for active tests and rechecks permissions before switching', m
   assert.equal(sync('--request', 'accessibility').result.state, 'connected');
   assert.match(calls(), / sync --build 6 --request accessibility$/m);
   assert.equal(calls().match(/\/usr\/bin\/mktemp/g)?.length, 1);
+});
+
+test('web disconnect is visible during a busy upgrade, before the worker can switch', mac, (t) => {
+  const { guest, service, previous, sync, calls, invoke } = installedMac(t);
+  const desktop = join(guest, 'Library/Application Support/AccessLint/ScreenReaderLab/desktop');
+  mkdirSync(desktop, { recursive: true });
+  const lease = join(desktop, 'desktop.lease');
+  writeFileSync(lease, 'active');
+  assert.equal(sync().result.state, 'busy');
+  writeFileSync(join(guest, 'unreachable'), '');
+  assert.equal(sync().result.code, 'connection_unconfirmed');
+  rmSync(join(guest, 'unreachable'));
+  writeFileSync(join(guest, 'revoked'), '');
+  assert.equal(sync().result.code, 'pairing_revoked');
+  assert.doesNotMatch(calls(), / sync --build| renew | pair$|-- pause /m);
+  assert.equal(sync('--renew').result.code, 'desktop_unavailable');
+  assert.equal(readFileSync(service, 'utf8'), previous);
+  assert.equal(readFileSync(lease, 'utf8'), 'active');
+  rmSync(lease);
+  assert.equal(sync('--renew').result.state, 'unpaired');
+  assert.equal(existsSync(service), false);
+  assert.equal(sync().result.state, 'unpaired');
+  writeFileSync(join(guest, 'permission'), 'verified');
+  assert.equal(invoke('setup').result.cursorVerified, true);
+  writeFileSync(join(guest, 'pairing'), `code NEW12345 ${Date.now() + 300_000}\napproved\nready\n`);
+  const { events, result } = invoke('connect', '--build', '6', '--preview');
+  assert.equal(events.find((event) => event.type === 'pairing').userCode, 'NEW12345');
+  assert.equal(result.connected, true);
+  assert.equal(sync().result.state, 'connected');
+  assert.doesNotMatch(calls(), /^(clone|run|stop) |NEW12345/m);
+});
+
+test('renewal rechecks a revoked running or paused Mac and preserves a valid pairing', mac, (t) => {
+  const { guest, service, sync, calls, target } = installedMac(t);
+  assert.equal(sync().result.state, 'connected');
+  writeFileSync(join(guest, 'revoked'), '');
+  assert.equal(sync().result.code, 'pairing_revoked');
+  rmSync(join(guest, 'revoked'));
+  assert.equal(sync('--renew').result.code, 'connection_unconfirmed');
+  assert.equal(readFileSync(service, 'utf8').trim(), target);
+  rmSync(service);
+  writeFileSync(join(guest, 'paired'), '');
+  writeFileSync(join(guest, 'revoked'), '');
+  assert.equal(sync().result.state, 'paused');
+  assert.equal(sync('--resume').result.code, 'pairing_revoked');
+  assert.equal(sync('--renew').result.state, 'unpaired');
+  assert.doesNotMatch(calls(), / pair$|-- start |enroll/m);
+});
+
+test('a disconnect during a worker reservation check replaces the busy result', mac, (t) => {
+  const { guest, service, previous, sync } = installedMac(t);
+  writeFileSync(join(guest, 'sync-result'), 'busy');
+  writeFileSync(join(guest, 'revoked'), '');
+  assert.equal(sync().result.code, 'pairing_revoked');
+  assert.equal(readFileSync(service, 'utf8'), previous);
 });
 
 test('sync reports rollback and recovery failures without leaking guest output', mac, (t) => {

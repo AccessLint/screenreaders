@@ -81,12 +81,30 @@ case "$1" in
               *) exit 1 ;;
             esac
             ;;
+          registration)
+            [[ $# = 2 ]] || exit 2
+            if [[ -e "$guest/unreachable" ]]; then echo connection_unconfirmed
+            elif [[ -e "$guest/revoked" ]]; then echo pairing_revoked
+            else echo paired; fi
+            ;;
+          renew)
+            [[ $# = 4 && "$3" = --build && "$4" =~ ^[1-9][0-9]*$ ]] || exit 2
+            if [[ ! -e "$guest/revoked" || -e "$guest/unreachable" ]]; then
+              echo connection_unconfirmed
+            elif [[ -e "$guest/Library/Application Support/AccessLint/ScreenReaderLab/desktop/desktop.lease" ]]; then
+              echo busy
+            else
+              rm -f "$guest/service" "$guest/revoked" "$guest/paired"
+              echo unpaired
+            fi
+            ;;
           sync)
             [[ "$3" = --build && "$4" =~ ^[1-9][0-9]*$ ]] || exit 2
             if [[ -f "$guest/sync-result" ]]; then
               cat "$guest/sync-result"
               exit
             fi
+            if [[ -e "$guest/revoked" ]]; then echo pairing_revoked; exit; fi
             if [[ -f "$guest/slow-switch" ]]; then
               touch "$guest/switching"
               sleep 0.4

@@ -80,6 +80,7 @@ request=
 build=
 start=false
 resume=false
+renew=false
 
 event() {
   printf '{"version":1,"operationId":"%s","targetId":"%s","type":"%s",%s}\n' "$operation" "$vm" "$1" "$2" >&3
@@ -184,8 +185,9 @@ if [[ ${1:-} = --jsonl ]]; then
       case "${1:-}" in
         --start) start=true; shift ;;
         --resume) resume=true; shift ;;
+        --renew) renew=true; shift ;;
       esac
-      if [[ ${1:-} = --request ]]; then
+      if ! $renew && [[ ${1:-} = --request ]]; then
         request=${2:-}
         valid_permission "$request" || exit 2
         shift 2
@@ -290,6 +292,18 @@ sync_result() {
   exit 0
 }
 
+check_busy_registration() {
+  local registration
+  failure=connection_unconfirmed
+  registration=$(check_worker registration)
+  case "$registration" in
+    pairing_revoked) failure=pairing_revoked ;;
+    paired) sync_result busy ;;
+    worker_unknown) failure=worker_unknown ;;
+  esac
+  exit 1
+}
+
 sync_guest() {
   local status result
   case "$state" in
@@ -310,28 +324,40 @@ sync_guest() {
   status=$(service inspect "$build")
   case "$status" in
     unpaired) sync_result unpaired ;;
-    paused) if ! $resume; then sync_result paused; fi ;;
-    current) confirm_connection ;;
+    paused) if ! $resume && ! $renew; then sync_result paused; fi ;;
+    current) if ! $renew; then confirm_connection; fi ;;
     upgrade|recover) ;;
     *) exit 1 ;;
   esac
 
-  failure=desktop_unavailable
-  if ! desktop_idle sync; then sync_result busy; fi
   failure=update_failed
   progress installing
   install_worker
-  set -- sync --build "$build"
-  if $resume; then set -- "$@" --resume; fi
-  if [[ -n "$request" ]]; then set -- "$@" --request "$request"; fi
+  if $renew; then
+    set -- renew --build "$build"
+  else
+    if ! desktop_idle sync; then check_busy_registration; fi
+    set -- sync --build "$build"
+    if $resume; then set -- "$@" --resume; fi
+    if [[ -n "$request" ]]; then set -- "$@" --request "$request"; fi
+  fi
   failure=recovery_required
   trap '' USR1
   progress updating
   result=$(check_worker "$@")
   trap cancel USR1
+  if $renew; then
+    case "$result" in
+      unpaired) sync_result unpaired ;;
+      busy) failure=desktop_unavailable ;;
+      connection_unconfirmed|worker_unknown|recovery_required) failure=$result ;;
+    esac
+    exit 1
+  fi
   case "$result" in
     ready) confirm_connection ;;
-    busy|paused) sync_result "$result" ;;
+    busy) check_busy_registration ;;
+    paused) sync_result paused ;;
     worker_unknown|update_failed|update_rolled_back|recovery_required|connection_unconfirmed|pairing_revoked|permission_check_failed)
       failure=$result
       exit 1
