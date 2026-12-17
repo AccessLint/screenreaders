@@ -4,8 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { checkAppleEvents, openVoiceOver } from '@accesslint/voiceover';
 import { PairingError } from './device-grant.js';
 import { checkIn, readEnrollment, serviceConfig } from './enrollment.js';
-import { metadataPath } from './gateway-oauth.js';
-import { runTunnel } from './tunnel.js';
+import { probeTunnel, runTunnel } from './tunnel.js';
 import { createGatewayHandler } from './gateway-handler.js';
 
 export async function serve(path: string) {
@@ -86,6 +85,8 @@ export async function serve(path: string) {
   }
 }
 
+export class TunnelDnsError extends Error {}
+
 export async function waitForTunnel(path: string) {
   const timeout = AbortSignal.timeout(180_000);
   const saved = readEnrollment(path);
@@ -97,24 +98,29 @@ export async function waitForTunnel(path: string) {
   if (reply.status !== 200) {
     throw new Error('Finish enrollment before checking the tunnel.');
   }
-  const config = serviceConfig(path, reply.assignment);
-  const url = new URL(metadataPath, config.resource);
+  const { resource } = serviceConfig(path, reply.assignment);
+  let dnsFailureSince: number | undefined;
   while (!timeout.aborted) {
-    try {
-      const response = await fetch(url, {
-        redirect: 'error',
-        signal: AbortSignal.any([timeout, AbortSignal.timeout(5000)]),
-      });
-      if (response.ok && (await response.json()).resource === config.resource) {
-        console.log(`Screen Reader Lab MCP is reachable through ${config.resource}`);
+    const started = performance.now();
+    const result = await probeTunnel(
+      resource,
+      AbortSignal.any([timeout, AbortSignal.timeout(5000)]),
+    );
+    if (result === 'ready') {
+      console.log(`Screen Reader Lab MCP is reachable through ${resource}`);
 
-        return;
+      return;
+    }
+
+    if (result === 'dns') {
+      dnsFailureSince ??= started;
+      if (performance.now() - dnsFailureSince >= 8000) {
+        throw new TunnelDnsError(
+          'DNS could not resolve this Mac’s tunnel hostname. Keep the virtual Mac running and check the connection again in a few minutes.',
+        );
       }
-      await response.body?.cancel();
-    } catch {
-      if (timeout.aborted) {
-        break;
-      }
+    } else {
+      dnsFailureSince = undefined;
     }
     await delay(2000, undefined, { signal: timeout }).catch(() => {});
   }

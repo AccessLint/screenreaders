@@ -3,7 +3,7 @@ import { checkVoiceOverPermissions, voiceOverPermissionSchema } from '@accesslin
 import manifest from '../package.json' with { type: 'json' };
 import { PairingError } from './device-grant.js';
 import { defaultFile, enroll, pairHosted } from './enrollment.js';
-import { serve, waitForTunnel } from './hosted-service.js';
+import { serve, TunnelDnsError, waitForTunnel } from './hosted-service.js';
 import { verifyObserver } from './local.js';
 import {
   UsageError,
@@ -75,11 +75,14 @@ void runWorker(parse, async (command) => {
       try {
         return await waitForTunnel(defaultFile);
       } catch (error) {
-        if (!(error instanceof PairingError) || error.reason !== 'revoked') {
+        if (error instanceof TunnelDnsError) {
+          process.exitCode = 68;
+        } else if (error instanceof PairingError && error.reason === 'revoked') {
+          process.exitCode = 77;
+        } else {
           throw error;
         }
         console.error(error.message);
-        process.exitCode = 77;
       }
   }
 });
