@@ -172,7 +172,7 @@ export function createVoiceOverReservation(stateDirectory: string) {
     return fs.readFileSync(marker, 'utf8').trim();
   }
 
-  function recover() {
+  function recover(updating = false) {
     if (!fs.lstatSync(marker, { throwIfNoEntry: false })) {
       return;
     }
@@ -189,6 +189,10 @@ export function createVoiceOverReservation(stateDirectory: string) {
       }
 
       if (z.uuid().safeParse(contents).success) {
+        if (updating) {
+          throw busy(marker);
+        }
+
         if (!previousBoot({}, marker)) {
           throw new Error('The previous worker did not record its PID.');
         }
@@ -197,9 +201,17 @@ export function createVoiceOverReservation(stateDirectory: string) {
         if (!previousBoot(prior, marker) && processExists(prior.ownerPid)) {
           throw busy(marker);
         }
+
+        if (updating && prior.id !== 'worker-update') {
+          throw busy(marker);
+        }
       }
 
-      if (!recoverIfNeeded(cache) && !safariStopped()) {
+      if (updating && fs.lstatSync(path.join(cache, desktopLockName), { throwIfNoEntry: false })) {
+        throw busy(marker);
+      }
+
+      if (!updating && !recoverIfNeeded(cache) && !safariStopped()) {
         throw new Error('Cannot verify Safari cleanup without a desktop journal.');
       }
 
@@ -213,7 +225,7 @@ export function createVoiceOverReservation(stateDirectory: string) {
 
   return {
     acquire(id: string) {
-      recover();
+      recover(id === 'worker-update');
       const contents = JSON.stringify({ id, ...owner });
       try {
         fs.writeFileSync(marker, contents, { flag: 'wx', mode: 0o600, flush: true });

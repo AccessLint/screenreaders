@@ -23,6 +23,7 @@ await checkArchive('hosted', process.argv.slice(2), (archive) => {
   const env = { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
 
   type ExpectedResult =
+    | { type: 'sync'; state: string }
     | { type: 'permissionRequired'; permission: string }
     | { type: 'completed'; cursorVerified: true }
     | { type: 'failed'; code: string };
@@ -55,7 +56,11 @@ await checkArchive('hosted', process.argv.slice(2), (archive) => {
       assert.equal(event.operationId, operationId);
       assert.equal(event.targetId, targetId);
       assert.equal(event.type, 'progress');
-      assert.ok(['creating', 'starting', 'installing', 'checking'].includes(event.step));
+      assert.ok(
+        ['creating', 'starting', 'installing', 'checking', 'updating', 'connecting'].includes(
+          event.step,
+        ),
+      );
     }
   }
 
@@ -65,6 +70,7 @@ await checkArchive('hosted', process.argv.slice(2), (archive) => {
     const release = JSON.parse(readFileSync(join(root, 'release.json'), 'utf8'));
     assert.equal(release.interfaceVersion, 1);
     assert.equal(release.supportsPairing, true);
+    assert.equal(release.supportsWorkerSync, true);
     assert.ok(release.imageSize.compressedDiskBytes > 0);
     assert.ok(release.imageSize.downloadBytes >= release.imageSize.compressedDiskBytes);
     assert.ok(release.imageSize.uncompressedDiskBytes > 0);
@@ -81,7 +87,9 @@ await checkArchive('hosted', process.argv.slice(2), (archive) => {
     chmodSync(tart, 0o700);
 
     const state = join(home, targetId, 'permission');
+    expectResult({ type: 'sync', state: 'absent' }, 'sync', '6');
     expectResult({ type: 'permissionRequired', permission: 'automation' }, 'setup');
+    expectResult({ type: 'sync', state: 'unpaired' }, 'sync', '6');
     for (const permission of [
       'automation',
       'accessibility',
@@ -102,6 +110,10 @@ await checkArchive('hosted', process.argv.slice(2), (archive) => {
 
     writeFileSync(state, 'verified\nprivate guest data');
     expectResult({ type: 'failed', code: 'permission_check_failed' }, 'verify');
+    writeFileSync(join(home, targetId, 'service'), '/Users/admin/older-worker');
+    expectResult({ type: 'sync', state: 'connected' }, 'sync', '6');
+    expectResult({ type: 'sync', state: 'connected' }, 'sync', '6');
+    assert.equal(readFileSync(join(home, 'calls'), 'utf8').match(/ sync --build 6/g)?.length, 1);
     console.log('Hosted archive passed JSONL setup with simulated Tart.');
   } finally {
     rmSync(temp, { recursive: true, force: true });

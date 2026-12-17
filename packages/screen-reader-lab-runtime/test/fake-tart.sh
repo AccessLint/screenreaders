@@ -81,6 +81,20 @@ case "$1" in
               *) exit 1 ;;
             esac
             ;;
+          sync)
+            [[ "$3" = --build && "$4" =~ ^[1-9][0-9]*$ ]] || exit 2
+            if [[ -f "$guest/sync-result" ]]; then
+              cat "$guest/sync-result"
+              exit
+            fi
+            if [[ -f "$guest/slow-switch" ]]; then
+              touch "$guest/switching"
+              sleep 0.4
+            fi
+            echo "$1" > "$guest/service"
+            rm -f "$guest/recovery"
+            echo ready
+            ;;
           wait)
             if [[ -e "$guest/revoked" ]]; then exit 77; fi
             if [[ -e "$guest/dns-unavailable" ]]; then exit 68; fi
@@ -108,6 +122,18 @@ case "$1" in
         if [[ ${3:-} = -- ]]; then
           cat >/dev/null
           case "$4" in
+            inspect)
+              if [[ -e "$guest/recovery" ]]; then
+                echo recover
+              elif [[ ! -e "$guest/service" ]]; then
+                if [[ -e "$guest/paired" ]]; then echo paused; else echo unpaired; fi
+              elif [[ "$(<"$guest/service")" = "$5" ]]; then
+                echo current
+              else
+                echo upgrade
+              fi
+              exit
+              ;;
             require-paused) [[ ! -e "$guest/service" ]]; exit ;;
             start)
               [[ ! -e "$guest/service" && -x "$guest$5" ]] || exit 1
@@ -146,7 +172,7 @@ case "$1" in
           cat >> "$guest/upload"
           exit 0
         fi
-        HOME="$guest" /bin/sh -s
+        HOME="$guest" /bin/sh -s -- "${4:-}"
         ;;
       /usr/bin/pgrep) test -e "$guest/voiceover" ;;
       /usr/bin/lsappinfo)

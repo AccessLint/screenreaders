@@ -45,7 +45,7 @@ require_managed() {
 }
 
 start_guest() {
-  local logs deadline
+  local logs
   case "$(vm_field State)" in
     stopped)
       logs="$HOME/Library/Logs/AccessLint"
@@ -57,7 +57,11 @@ start_guest() {
     running) ;;
     *) fail "Cannot start $vm in its current state." ;;
   esac
-  deadline=$((SECONDS + 180))
+  wait_for_guest
+}
+
+wait_for_guest() {
+  local deadline=$((SECONDS + 180))
   until "$tart" exec "$vm" /usr/bin/true >/dev/null 2>&1; do
     if (( SECONDS >= deadline )); then
       fail "The guest agent on $vm did not become available. Check the guest login and $HOME/Library/Logs/AccessLint/$vm.log."
@@ -102,16 +106,23 @@ GUEST
   fi
 }
 
-require_idle() {
-  if ! "$tart" exec -i "$vm" /bin/sh -s <<'GUEST'
+desktop_idle() {
+  "$tart" exec -i "$vm" /bin/sh -s -- "${1:-}" <<'GUEST'
 root="$HOME/Library/Application Support/AccessLint"
 for lease in "$root/ScreenReaderLab/desktop/desktop.lease" "$root/VoiceOverMCP/desktop/desktop.lease"; do
+  if [ "${1:-}" = sync ] && [ "$lease" = "$root/ScreenReaderLab/desktop/desktop.lease" ] &&
+     [ -f "$lease" ] && [ ! -L "$lease" ] && [ "$(plutil -extract id raw -o - "$lease" 2>/dev/null)" = worker-update ]; then
+    continue
+  fi
   test ! -e "$lease" && test ! -L "$lease" || exit 1
 done
 journal="$HOME/Library/Caches/com.accesslint.voiceover/desktop.lock"
 test ! -e "$journal" && test ! -L "$journal"
 GUEST
-  then
+}
+
+require_idle() {
+  if ! desktop_idle; then
     fail "Close the session and wait for verified cleanup on $vm before continuing."
   fi
 }

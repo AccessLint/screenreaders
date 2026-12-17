@@ -39,6 +39,8 @@ Hosted commands and session results travel through AccessLint and the outbound t
 
 ## Manage the service
 
+If you use Screen Reader Lab for Mac, open the updated app to check the virtual Mac and install the matching VoiceOver tools. The app waits for tests to finish and keeps your approved websites and pairing. A paused connection stays paused until you choose **Resume**. If you see **Waiting for DNS**, choose **Check Again**.
+
 Run commands from the extracted folder on the Mac. Let active sessions close and verify cleanup before pausing, stopping or upgrading.
 
 | Command | Effect |
@@ -49,4 +51,4 @@ Run commands from the extracted folder on the Mac. Let active sessions close and
 | `./scripts/screen-reader-lab hosted connect` | Start or resume the worker using the saved pairing. |
 | `./scripts/screen-reader-lab hosted connect --renew` | Pair again after disconnecting the previous registration in AccessLint. |
 
-To disconnect, pause the service and choose **Disconnect Mac** in AccessLint. To change versions, pause the worker, extract the desired version to a separate folder, then run setup and connect from there. Keep the previous folder for rollback.
+To disconnect, pause the service and choose **Disconnect Mac** in AccessLint. To change versions with the standalone CLI, pause the worker, extract the desired version to a separate folder, then run setup and connect from there. Keep the previous folder for rollback.

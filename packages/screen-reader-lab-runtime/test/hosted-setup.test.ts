@@ -13,7 +13,7 @@ const targetId = 'accesslint-voiceover-hosted';
 const envelope = { version: 1, operationId, targetId };
 
 function harness(t: TestContext) {
-  const { home, launcher, calls } = runtimeFixture(t, 'hosted');
+  const { home, root, launcher, calls, payload } = runtimeFixture(t, 'hosted');
 
   function run(...args: string[]) {
     const reply = spawnSync(launcher, ['hosted', '--jsonl', ...args], {
@@ -38,7 +38,7 @@ function harness(t: TestContext) {
     return { events, status: reply.status, result: events.at(-1) };
   }
 
-  return { home, launcher, run, invoke, calls };
+  return { home, root, launcher, run, invoke, calls, payload };
 }
 
 test('incompatible setup fails before touching Tart or the lifecycle lock', mac, (t) => {
@@ -68,13 +68,13 @@ test('setup with closed stdin asks for the next permission without requesting it
   );
 });
 
-async function cancelSetup(
+async function interrupt(
   home: string,
   launcher: string,
   ready: (output: string) => boolean,
-  command = 'setup',
+  args: string[],
 ) {
-  const child = spawn(launcher, ['hosted', '--jsonl', '1', operationId, command, '--preview'], {
+  const child = spawn(launcher, ['hosted', '--jsonl', '1', operationId, ...args, '--preview'], {
     env: { HOME: home },
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 5000,
@@ -89,16 +89,24 @@ async function cancelSetup(
   }
   assert.ok(ready(output), output);
   child.kill('SIGUSR1');
-  assert.deepEqual(await closed, [130, null]);
-  assert.deepEqual(JSON.parse(output.trim().split('\n').at(-1) ?? ''), {
-    ...envelope,
-    type: 'failed',
-    code: 'cancelled',
-  });
+  const exit = await closed;
   assert.equal(
     existsSync(join(home, 'Library/Application Support/AccessLint/VoiceOverVM/lifecycle.lock')),
     false,
   );
+
+  return { exit, result: JSON.parse(output.trim().split('\n').at(-1) ?? '') };
+}
+
+async function cancelSetup(
+  home: string,
+  launcher: string,
+  ready: (output: string) => boolean,
+  command = 'setup',
+) {
+  const { exit, result } = await interrupt(home, launcher, ready, [command]);
+  assert.deepEqual(exit, [130, null]);
+  assert.deepEqual(result, { ...envelope, type: 'failed', code: 'cancelled' });
 }
 
 test('setup streams download progress and allows cancellation and retry', mac, async (t) => {
@@ -169,7 +177,7 @@ test('live preview checks screen recording before requesting access', mac, (t) =
 test('connect checks permissions before pairing and only forwards a validated code', mac, (t) => {
   const { home, invoke, calls } = harness(t);
   const guest = join(home, targetId);
-  const connect = () => invoke('connect', '--preview');
+  const connect = () => invoke('connect', '--build', '6', '--preview');
   assert.equal(invoke('setup').status, 0);
   assert.equal(connect().result.permission, 'automation');
   assert.doesNotMatch(calls(), / pair$|--request/m);
@@ -189,7 +197,7 @@ test('connect checks permissions before pairing and only forwards a validated co
     },
     { ...envelope, type: 'completed', connected: true },
   ]);
-  assert.match(calls(), / pair\n.*-- start .* wait$/ms);
+  assert.match(calls(), / pair\n.*-- start .*voiceover-worker 6\n.* wait$/ms);
   assert.doesNotMatch(calls(), /ABCD1234|enroll/);
 });
 
@@ -290,3 +298,257 @@ test('authorization respects desktop leases and refuses a stopped or replaced gu
   assert.equal(request().code, 'identity_mismatch');
   assert.doesNotMatch(calls().slice(before), /permissions|^run |clone |enroll/m);
 });
+
+function installedMac(t: TestContext) {
+  const fixture = harness(t);
+  const { home, invoke, payload } = fixture;
+  const guest = join(home, targetId);
+  const config = join(home, 'Library/Application Support/AccessLint/VoiceOverVM');
+  const service = join(guest, 'service');
+  const workers = '/Users/admin/Library/Application Support/AccessLint/ScreenReaderLab/workers';
+  const previous = join(workers, 'a'.repeat(64), 'guest/voiceover-worker');
+  const target = join(workers, payload, 'guest/voiceover-worker');
+  mkdirSync(config, { recursive: true });
+  mkdirSync(guest);
+  writeFileSync(join(config, `${targetId}.mac`), 'managed');
+  writeFileSync(join(guest, 'id'), 'managed');
+  writeFileSync(join(guest, 'state'), 'running');
+  writeFileSync(service, previous);
+  const sync = (...args: string[]) => invoke('sync', '6', ...args, '--preview');
+
+  return { ...fixture, guest, config, service, previous, target, sync };
+}
+
+test(
+  'sync validates its arguments before inspecting the Mac and never clones a guest',
+  mac,
+  (t) => {
+    const { home, invoke } = harness(t);
+    for (const args of [
+      [],
+      ['0'],
+      ['-1'],
+      ['1', '--start', '--resume'],
+      ['1', '--request', 'bad'],
+    ]) {
+      assert.equal(invoke('sync', ...args, '--preview').result.code, 'invalid_arguments');
+    }
+    assert.equal(existsSync(join(home, 'calls')), false);
+    assert.deepEqual(invoke('sync', '6', '--preview').result, {
+      ...envelope,
+      type: 'sync',
+      state: 'absent',
+    });
+    assert.equal(existsSync(join(home, targetId)), false);
+  },
+);
+
+test('sync respects the host lock and refuses changed or missing VM identities', mac, (t) => {
+  const { config, guest, calls, sync } = installedMac(t);
+  const lock = join(config, 'lifecycle.lock');
+  writeFileSync(lock, `${process.pid}\n`);
+  assert.equal(sync().result.code, 'lifecycle_busy');
+  assert.ok(existsSync(lock));
+  rmSync(lock);
+  writeFileSync(join(guest, 'id'), 'other');
+  assert.equal(sync('--start').result.code, 'identity_mismatch');
+  rmSync(join(config, `${targetId}.mac`));
+  assert.equal(sync().result.code, 'identity_mismatch');
+  rmSync(guest, { recursive: true });
+  mkdirSync(join(config, 'hosted/vms', targetId), { recursive: true });
+  assert.equal(sync().result.code, 'identity_mismatch');
+  assert.doesNotMatch(calls(), /^(clone|exec|run|stop) /m);
+});
+
+test('sync leaves stopped and paused Macs alone until explicitly resumed', mac, (t) => {
+  const { guest, service, sync, calls } = installedMac(t);
+  rmSync(service);
+  writeFileSync(join(guest, 'state'), 'stopped');
+  assert.equal(sync().result.state, 'stopped');
+  assert.doesNotMatch(calls(), /^run |^exec /m);
+  assert.equal(sync('--start').result.state, 'unpaired');
+  assert.match(calls(), /^run accesslint-voiceover-hosted$/m);
+  writeFileSync(join(guest, 'paired'), '');
+  assert.equal(sync().result.state, 'paused');
+  assert.doesNotMatch(calls(), /mktemp| sync --build| wait$/m);
+  assert.equal(sync('--resume').result.state, 'connected');
+  assert.match(calls(), / sync --build 6 --resume$/m);
+  assert.doesNotMatch(calls(), /clone |enroll| pair$|--renew/m);
+});
+
+test('sync upgrades a missing payload and checks the tunnel without switching again', mac, (t) => {
+  const { guest, service, target, sync, calls } = installedMac(t);
+  writeFileSync(join(guest, 'dns-unavailable'), '');
+  const { events, result } = sync();
+  assert.deepEqual(result, {
+    ...envelope,
+    type: 'failed',
+    code: 'connection_unconfirmed',
+    reason: 'dns',
+  });
+  assert.equal(readFileSync(service, 'utf8').trim(), target);
+  const steps = events.map((event) => event.step).filter(Boolean);
+  assert.deepEqual(steps.slice(-3), ['installing', 'updating', 'connecting']);
+  assert.match(calls(), /-- inspect .*mktemp .* sync --build 6\n.* wait$/ms);
+  rmSync(join(guest, 'dns-unavailable'));
+  const before = calls().length;
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(sync().result, { ...envelope, type: 'sync', state: 'connected' });
+  }
+  assert.doesNotMatch(calls().slice(before), /mktemp| sync --build/);
+  assert.doesNotMatch(calls(), / pair$|--renew|enroll|-- (start|pause) |^(stop|clone|run) /m);
+});
+
+test('sync defers for active tests and rechecks permissions before switching', mac, (t) => {
+  const { guest, service, previous, sync, calls } = installedMac(t);
+  const desktop = join(guest, 'Library/Application Support/AccessLint/ScreenReaderLab/desktop');
+  mkdirSync(desktop, { recursive: true });
+  const lease = join(desktop, 'desktop.lease');
+  writeFileSync(lease, 'active');
+  assert.equal(sync().result.state, 'busy');
+  assert.equal(readFileSync(lease, 'utf8'), 'active');
+  assert.doesNotMatch(calls(), / sync --build/);
+  rmSync(lease);
+  const response = join(guest, 'sync-result');
+  writeFileSync(response, 'busy');
+  assert.equal(sync().result.state, 'busy');
+  writeFileSync(response, 'accessibility');
+  assert.deepEqual(sync().result, {
+    ...envelope,
+    type: 'permissionRequired',
+    permission: 'accessibility',
+  });
+  assert.equal(readFileSync(service, 'utf8'), previous);
+  assert.doesNotMatch(calls(), /--request| wait$/m);
+  rmSync(response);
+  assert.equal(sync('--request', 'accessibility').result.state, 'connected');
+  assert.match(calls(), / sync --build 6 --request accessibility$/m);
+  assert.equal(calls().match(/\/usr\/bin\/mktemp/g)?.length, 1);
+});
+
+test('sync reports rollback and recovery failures without leaking guest output', mac, (t) => {
+  const { guest, service, previous, sync, calls } = installedMac(t);
+  const response = join(guest, 'sync-result');
+  for (const code of [
+    'worker_unknown',
+    'update_failed',
+    'update_rolled_back',
+    'recovery_required',
+    'pairing_revoked',
+  ]) {
+    writeFileSync(response, code);
+    assert.deepEqual(sync().result, { ...envelope, type: 'failed', code });
+  }
+  writeFileSync(response, 'ready\nprivate guest data');
+  const { status, events } = sync();
+  assert.equal(status, 1);
+  assert.doesNotMatch(JSON.stringify(events), /private guest data/);
+  assert.equal(readFileSync(service, 'utf8'), previous);
+  assert.doesNotMatch(calls(), / pair$| wait$|--renew|enroll/m);
+});
+
+test('a cancelled or damaged update leaves the previous worker running', mac, async (t) => {
+  const { home, root, launcher, service, previous, sync, calls } = installedMac(t);
+  writeFileSync(join(home, 'slow-agent'), '');
+  const { exit, result } = await interrupt(
+    home,
+    launcher,
+    () => existsSync(join(home, 'waiting')),
+    ['sync', '6'],
+  );
+  assert.deepEqual(exit, [130, null]);
+  assert.equal(result.code, 'cancelled');
+  rmSync(join(home, 'slow-agent'));
+  writeFileSync(join(root, 'guest/voiceover-worker'), 'damaged');
+  assert.equal(sync().result.code, 'update_failed');
+  assert.equal(readFileSync(service, 'utf8'), previous);
+  assert.doesNotMatch(calls(), / sync --build|-- pause |-- start | wait$/m);
+});
+
+test(
+  'sync recovers an interrupted switch and defers cancellation during replacement',
+  mac,
+  async (t) => {
+    const { home, guest, service, target, launcher, sync } = installedMac(t);
+    rmSync(service);
+    writeFileSync(join(guest, 'paired'), '');
+    writeFileSync(join(guest, 'recovery'), '');
+    writeFileSync(join(guest, 'slow-switch'), '');
+    const { exit, result } = await interrupt(
+      home,
+      launcher,
+      () => existsSync(join(guest, 'switching')),
+      ['sync', '6'],
+    );
+    assert.deepEqual(exit, [0, null]);
+    assert.deepEqual(result, { ...envelope, type: 'sync', state: 'connected' });
+    assert.equal(readFileSync(service, 'utf8').trim(), target);
+    assert.equal(sync().result.state, 'connected');
+  },
+);
+
+test(
+  'service inspection verifies the loaded program and records the highest matching build',
+  mac,
+  (t) => {
+    const { host, home, payload } = runtimeFixture(t, 'hosted');
+    const root = join(home, 'Library/Application Support/AccessLint/ScreenReaderLab');
+    const agents = join(home, 'Library/LaunchAgents');
+    const label = 'com.accesslint.voiceover.hosted';
+    const plist = join(agents, `${label}.plist`);
+    const pending = join(root, 'worker-update.json');
+    const record = join(root, 'worker-build.json');
+    mkdirSync(agents, { recursive: true });
+
+    function install(digest: string) {
+      const guest = join(root, 'workers', digest, 'guest');
+      const path = join(guest, 'voiceover-worker');
+      mkdirSync(guest, { recursive: true });
+      writeFileSync(path, '', { mode: 0o700 });
+
+      return path;
+    }
+
+    const previous = install('a'.repeat(64));
+    const target = install(payload);
+    function inspect(program = '', build = 6) {
+      const result = spawnSync('/bin/bash', ['-s', '--', 'inspect', target, String(build)], {
+        env: { HOME: home, PROGRAM: program },
+        input: `launchctl() {
+        [[ "$1" = print && -n "$PROGRAM" ]] || return 1
+        printf '  program = %s\\n  state = running\\n  pid = 123\\n' "$PROGRAM"
+      }
+      ${readFileSync(join(host, 'hosted-service.sh'), 'utf8')}`,
+        encoding: 'utf8',
+        timeout: 3000,
+      });
+      assert.equal(result.status, 0, result.stderr);
+
+      return result.stdout.trim();
+    }
+
+    assert.equal(inspect(), 'unpaired');
+    writeFileSync(join(root, 'enrollment.json'), JSON.stringify({ registered: true }));
+    assert.equal(inspect(), 'paused');
+    writeFileSync(pending, '{}');
+    assert.equal(inspect(), 'recover');
+    rmSync(pending);
+    writeFileSync(plist, JSON.stringify({ Label: label, ProgramArguments: [previous, 'serve'] }));
+    assert.equal(inspect(previous), 'upgrade');
+    assert.equal(inspect(target), 'worker_unknown');
+    assert.equal(existsSync(record), false);
+    writeFileSync(
+      plist,
+      JSON.stringify({ Label: label, Program: previous, ProgramArguments: [target, 'serve'] }),
+    );
+    assert.equal(inspect(target), 'worker_unknown');
+    writeFileSync(plist, JSON.stringify({ Label: label, ProgramArguments: [target, 'serve'] }));
+    assert.equal(inspect(target), 'current');
+    assert.equal(inspect(target, 5), 'current');
+    assert.deepEqual(JSON.parse(readFileSync(record, 'utf8')), { build: 6, digest: payload });
+    rmSync(target);
+    assert.equal(inspect(target), 'worker_unknown');
+    writeFileSync(join(agents, 'homebrew.mxcl.voiceover-mcp.plist'), '');
+    assert.equal(inspect(), 'worker_unknown');
+  },
+);
