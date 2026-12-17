@@ -85,7 +85,11 @@ event() {
 finish() {
   if [[ ${2:-} = locked ]]; then unlock_lifecycle; fi
   if [[ "$1" != 0 ]]; then
-    event failed "\"code\":\"$failure\""
+    if [[ "$failure" = tunnel_dns_unavailable ]]; then
+      event failed '"code":"connection_unconfirmed","reason":"dns"'
+    else
+      event failed "\"code\":\"$failure\""
+    fi
   fi
 }
 
@@ -239,7 +243,10 @@ confirm_connection() {
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true; cancel' USR1
   wait "$pid" || {
-    if [[ $? = 77 ]]; then failure=pairing_revoked; fi
+    case $? in
+      68) failure=tunnel_dns_unavailable ;;
+      77) failure=pairing_revoked ;;
+    esac
     exit 1
   }
   trap cancel USR1

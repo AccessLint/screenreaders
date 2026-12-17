@@ -83,6 +83,7 @@ case "$1" in
             ;;
           wait)
             if [[ -e "$guest/revoked" ]]; then exit 77; fi
+            if [[ -e "$guest/dns-unavailable" ]]; then exit 68; fi
             [[ -f "$guest/service" && "$(<"$guest/service")" = "$1" && ! -e "$guest/unreachable" ]]
             ;;
           stdio)

@@ -238,6 +238,14 @@ test('connect retries an unconfirmed service without pairing or starting it agai
   assert.equal(invoke('connect', '--preview').result.code, 'connection_unconfirmed');
   const before = calls().length;
   rmSync(join(guest, 'unreachable'));
+  writeFileSync(join(guest, 'dns-unavailable'), '');
+  assert.deepEqual(invoke('connect', '--preview').result, {
+    ...envelope,
+    type: 'failed',
+    code: 'connection_unconfirmed',
+    reason: 'dns',
+  });
+  rmSync(join(guest, 'dns-unavailable'));
   assert.deepEqual(invoke('connect', '--preview').result, {
     ...envelope,
     type: 'completed',

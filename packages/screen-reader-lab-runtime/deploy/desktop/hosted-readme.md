@@ -31,6 +31,8 @@ Run this command on the host Mac.
 
 Enter the code shown in Terminal in AccessLint under **Settings → Connect a Mac**. Approve the Mac, choose the workspace and allow the specific websites you want to test. Keep the code out of chat. The worker runs as a background service in the signed-in guest account. Wait for the connection check to succeed before closing Terminal.
 
+If DNS can’t resolve a new AccessLint tunnel address, the worker retries the public connection check using Cloudflare DNS over HTTPS. This lookup is limited to the generated AccessLint tunnel hostname and leaves system DNS settings unchanged. If the lookup still fails, keep the virtual Mac signed in and run `./scripts/screen-reader-lab hosted doctor` again in a few minutes.
+
 Keep the host awake and the guest signed in. Authorize the hosted MCP connection with the same AccessLint user and workspace. Use an approved URL reachable from the VM. For localhost forwarding, use the separate local developer runtime.
 
 Hosted commands and session results travel through AccessLint and the outbound tunnel. Use synthetic test data. The chat client can receive URLs, page text, VoiceOver speech and typed test text.
