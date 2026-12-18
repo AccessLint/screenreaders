@@ -298,9 +298,29 @@ check_busy_registration() {
   registration=$(check_worker registration)
   case "$registration" in
     pairing_revoked) failure=pairing_revoked ;;
-    paired) sync_result busy ;;
+    paired)
+      if [[ ${1:-} = test_active ]]; then failure=test_active; else sync_result busy; fi
+      ;;
     worker_unknown) failure=worker_unknown ;;
   esac
+  exit 1
+}
+
+check_hosted_desktop() {
+  local result
+  if desktop_idle "$1"; then return; fi
+  failure=desktop_unavailable
+  if [[ "$command" = setup ]]; then install_worker; fi
+  result=$(check_worker recover-desktop)
+  case "$result" in
+    idle) if desktop_idle "$1"; then return; fi ;;
+    cleanup_required|cleanup_safari|test_active) failure=$result ;;
+    busy) ;;
+    *) failure=worker_unknown; exit 1 ;;
+  esac
+  if [[ "$command" = sync ]] && ! $renew && [[ "$failure" = desktop_unavailable || "$failure" = test_active ]]; then
+    check_busy_registration "$failure"
+  fi
   exit 1
 }
 
@@ -333,10 +353,10 @@ sync_guest() {
   failure=update_failed
   progress installing
   install_worker
+  check_hosted_desktop sync
   if $renew; then
     set -- renew --build "$build"
   else
-    if ! desktop_idle sync; then check_busy_registration; fi
     set -- sync --build "$build"
     if $resume; then set -- "$@" --resume; fi
     if [[ -n "$request" ]]; then set -- "$@" --request "$request"; fi
@@ -410,7 +430,7 @@ fi
 failure=worker_unavailable
 select_worker
 failure=desktop_unavailable
-require_idle
+if $structured; then check_hosted_desktop ""; else require_idle; fi
 case "$command" in
   pause|stop)
     service pause

@@ -224,6 +224,73 @@ export function createVoiceOverReservation(stateDirectory: string) {
   }
 
   return {
+    recoverAfterReboot() {
+      const directory = path.join(cache, desktopLockName);
+      try {
+        const release = lockGuard(cache);
+        try {
+          const contents = readMarker();
+          const lease =
+            contents === undefined ? undefined : reservationSchema.parse(JSON.parse(contents));
+          const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
+          const record = entry?.isDirectory() ? readDesktopRecord(directory) : undefined;
+          if (entry && !record) {
+            return 'cleanup_required';
+          }
+          const current = bootId()?.toLowerCase();
+          if (
+            current &&
+            record?.bootId?.toLowerCase() === current &&
+            processExists(record.ownerPid)
+          ) {
+            return 'test_active';
+          }
+          for (const owner of [lease, record]) {
+            if (!owner) {
+              continue;
+            }
+
+            if (!current || !owner.bootId) {
+              return 'cleanup_required';
+            }
+
+            if (owner.bootId.toLowerCase() === current) {
+              return processExists(owner.ownerPid) ? 'busy' : 'cleanup_required';
+            }
+          }
+
+          if (record?.inputPending) {
+            return 'cleanup_required';
+          }
+
+          if ((record?.browser === 'safari-pending' || (lease && !record)) && !safariStopped()) {
+            return 'cleanup_safari';
+          }
+
+          if (record) {
+            recoverIfNeeded(cache, record.runId);
+          }
+
+          if (readMarker() !== contents) {
+            return 'busy';
+          }
+
+          if (lease) {
+            fs.unlinkSync(marker);
+          }
+
+          return 'idle';
+        } finally {
+          release();
+        }
+      } catch (error) {
+        if (hasErrorCode(error, 'VOICEOVER_DESKTOP_BUSY')) {
+          return inspectDesktopLock(cache).state === 'active' ? 'test_active' : 'busy';
+        }
+
+        return 'cleanup_required';
+      }
+    },
     acquire(id: string) {
       recover(id === 'worker-update');
       const contents = JSON.stringify({ id, ...owner });

@@ -137,6 +137,7 @@ test('a session winning the race for the desktop prevents the update', async (t)
     acquire() {
       throw Object.assign(new Error('In use'), { code: 'VOICEOVER_DESKTOP_BUSY' });
     },
+    recoverAfterReboot: () => 'busy',
     idle: () => false,
     release: () => assert.fail('An unowned reservation cannot be released'),
   });
