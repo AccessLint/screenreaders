@@ -428,6 +428,28 @@ test('sync defers for active tests and rechecks permissions before switching', m
   assert.equal(calls().match(/\/usr\/bin\/mktemp/g)?.length, 1);
 });
 
+test('desktop recovery reports the blocker and rechecks locks before switching', mac, (t) => {
+  const { guest, sync, calls } = installedMac(t);
+  const desktop = join(guest, 'Library/Application Support/AccessLint/ScreenReaderLab/desktop');
+  mkdirSync(desktop, { recursive: true });
+  const lease = join(desktop, 'desktop.lease');
+  writeFileSync(lease, 'active');
+  const result = join(guest, 'desktop-result');
+  for (const code of ['cleanup_safari', 'cleanup_required', 'test_active']) {
+    writeFileSync(result, code);
+    assert.equal(sync().result.code, code);
+    assert.equal(sync('--renew').result.code, code);
+  }
+  writeFileSync(join(guest, 'revoked'), '');
+  assert.equal(sync().result.code, 'pairing_revoked');
+  rmSync(join(guest, 'revoked'));
+  writeFileSync(result, 'idle');
+  assert.equal(sync().result.state, 'busy');
+  assert.doesNotMatch(calls(), / sync --build| renew --build/);
+  rmSync(lease);
+  assert.equal(sync().result.state, 'connected');
+});
+
 test('web disconnect is visible during a busy upgrade, before the worker can switch', mac, (t) => {
   const { guest, service, previous, sync, calls, invoke } = installedMac(t);
   const desktop = join(guest, 'Library/Application Support/AccessLint/ScreenReaderLab/desktop');

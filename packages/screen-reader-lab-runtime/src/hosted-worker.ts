@@ -1,5 +1,10 @@
-import { join } from 'node:path';
-import { checkVoiceOverPermissions, voiceOverPermissionSchema } from '@accesslint/voiceover';
+import { lstatSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import {
+  createVoiceOverReservation,
+  checkVoiceOverPermissions,
+  voiceOverPermissionSchema,
+} from '@accesslint/voiceover';
 import manifest from '../package.json' with { type: 'json' };
 import { PairingError } from './device-grant.js';
 import { checkRegistration, defaultFile, enroll, pairHosted } from './enrollment.js';
@@ -18,6 +23,7 @@ import {
 
 const commands = [
   workerCommand('version', '', {}),
+  workerCommand('recover-desktop', '', {}),
   workerCommand('registration', '', {}),
   workerCommand('renew', '--build NUMBER', { build: { type: 'string' } }),
   workerCommand('sync', '--build NUMBER [--resume] [--request NAME]', {
@@ -81,6 +87,20 @@ function parse([name, ...args]: string[]) {
 
 void runWorker(parse, async (command) => {
   switch (command.name) {
+    case 'recover-desktop': {
+      const directory = dirname(defaultFile);
+      if (
+        lstatSync(join(directory, '../VoiceOverMCP/desktop/desktop.lease'), {
+          throwIfNoEntry: false,
+        })
+      ) {
+        return console.log('busy');
+      }
+
+      return console.log(
+        createVoiceOverReservation(join(directory, 'desktop')).recoverAfterReboot(),
+      );
+    }
     case 'registration':
       return console.log((await checkRegistration(defaultFile)).state);
     case 'renew':

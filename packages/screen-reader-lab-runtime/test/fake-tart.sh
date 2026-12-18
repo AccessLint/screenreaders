@@ -81,6 +81,9 @@ case "$1" in
               *) exit 1 ;;
             esac
             ;;
+          recover-desktop)
+            if [[ -f "$guest/desktop-result" ]]; then cat "$guest/desktop-result"; else echo busy; fi
+            ;;
           registration)
             [[ $# = 2 ]] || exit 2
             if [[ -e "$guest/unreachable" ]]; then echo connection_unconfirmed

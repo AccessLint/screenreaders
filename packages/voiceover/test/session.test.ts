@@ -1,4 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
@@ -115,6 +117,50 @@ test.skipIf(process.platform !== 'darwin')(
     expect(desktop.idle()).toBe(false);
     expect(desktop.idle({ recoverLock: true })).toBe(true);
     expect(existsSync(join(cache, 'recovered-desktop-lock-run-Test/state.json'))).toBe(true);
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'reboot recovery checks both owners and never clears unverified input or an active desktop',
+  () => {
+    const home = mkdtempSync(join(tmpdir(), 'accesslint-reboot-'));
+    directories.push(home);
+    spyOn(os, 'homedir').mockReturnValue(home);
+    const cache = join(home, 'Library/Caches/com.accesslint.voiceover');
+    const lock = join(cache, 'desktop.lock');
+    mkdirSync(lock, { recursive: true });
+    const desktop = desktopLock.createVoiceOverReservation(join(home, 'desktop'));
+    const lease = join(home, 'desktop/desktop.lease');
+    const current = execFileSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], {
+      encoding: 'utf8',
+    }).trim();
+    const prior = randomUUID();
+    const owner = { ownerPid: process.pid, bootId: prior };
+    const state = {
+      ...owner,
+      version: 2,
+      runId: 'run-Reboot',
+      browser: 'closed',
+      inputPending: false,
+    };
+    const file = join(lock, 'state.json');
+    writeFileSync(lease, JSON.stringify({ ...owner, id: randomUUID() }));
+    writeFileSync(file, JSON.stringify({ ...state, bootId: current.toLowerCase() }));
+    expect(desktop.recoverAfterReboot()).toBe('test_active');
+    writeFileSync(file, JSON.stringify({ ...state, inputPending: true }));
+    expect(desktop.recoverAfterReboot()).toBe('cleanup_required');
+    expect(existsSync(lease)).toBe(true);
+    expect(existsSync(file)).toBe(true);
+    writeFileSync(file, JSON.stringify(state));
+    writeFileSync(lease, JSON.stringify({ ownerPid: process.pid, id: randomUUID() }));
+    expect(desktop.recoverAfterReboot()).toBe('cleanup_required');
+    writeFileSync(lease, JSON.stringify({ ...owner, bootId: current, id: randomUUID() }));
+    expect(desktop.recoverAfterReboot()).toBe('busy');
+    writeFileSync(lease, JSON.stringify({ ...owner, id: randomUUID() }));
+    expect(desktop.recoverAfterReboot()).toBe('idle');
+    expect(existsSync(lease)).toBe(false);
+    expect(existsSync(join(cache, 'recovered-desktop-lock-run-Reboot/state.json'))).toBe(true);
+    expect(desktop.recoverAfterReboot()).toBe('idle');
   },
 );
 
