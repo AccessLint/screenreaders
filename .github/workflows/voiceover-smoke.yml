@@ -1,0 +1,83 @@
+name: Native Safari and VoiceOver smoke test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.repository == 'AccessLint/screen-reader-lab' && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Identify the runner and Safari WebDriver
+        run: |
+          sw_vers
+          uname -m
+          /usr/bin/safaridriver --version
+          [[ $(uname -m) == arm64 ]]
+          launchctl print "gui/$(id -u)" >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: package.json
+      - name: Build the repository SDK
+        id: sdk
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run --filter @accesslint/voiceover build
+      - name: Install and verify the signed AccessLint observer
+        env:
+          REVISION: 2b4c28add1cc1f50ac72d8ee40e24d76b1f53e2d
+          SHA256: 476ca9a4734b4ad467b9564b661d376f3a22d98bea1c996969608bd5ad212868
+        run: |
+          archive=screen-reader-lab-hosted-runtime-darwin-arm64.zip
+          file="$RUNNER_TEMP/$archive"
+          curl --proto '=https' --proto-redir '=https' -fsSL --max-time 90 \
+            "https://github.com/AccessLint/screen-reader-lab/releases/download/screen-reader-lab-runtime-$REVISION/$archive" -o "$file"
+          printf '%s  %s\n' "$SHA256" "$file" | shasum -a 256 -c -
+          app="native/darwin-arm64/AccessLint VoiceOver Observer.app"
+          /usr/bin/tar -xf "$file" -C packages/voiceover --strip-components 1 "guest/$app/*"
+          test -x "packages/voiceover/$app/Contents/MacOS/voiceover-observer"
+          requirement='identifier "com.accesslint.voiceover.observer" and anchor apple generic'
+          requirement+=' and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+          requirement+=' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          requirement+=' and certificate leaf[subject.OU] = "S67XH5G33M"'
+          codesign --verify --deep --strict -R "=$requirement" "packages/voiceover/$app"
+          xcrun stapler validate "packages/voiceover/$app"
+      - name: Enable Safari WebDriver
+        timeout-minutes: 1
+        run: |
+          if ! sudo -n /usr/bin/safaridriver --enable; then
+            echo "::error::Could not enable Safari WebDriver without interactive authentication."
+            exit 1
+          fi
+      - name: Start VoiceOver in the runner's desktop session
+        timeout-minutes: 1
+        run: |
+          /usr/bin/open -b com.apple.VoiceOver
+          for _ in {1..30}; do
+            if /usr/bin/lsappinfo find bundleID=com.apple.VoiceOver | grep -q '^ASN:'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::VoiceOver did not start within 30 seconds."
+          exit 1
+      - name: Check permissions and exercise one native Safari session
+        timeout-minutes: 5
+        run: node tests/voiceover-packages/safari-smoke.mts
+      - name: Verify the desktop lock was released
+        if: always() && steps.sdk.outcome == 'success'
+        run: node packages/voiceover/bin/voiceover-diagnostics.cjs status | jq -e '.state, (.state == "free")'

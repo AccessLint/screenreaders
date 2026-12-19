@@ -9,10 +9,13 @@ export const headingMarkup = `<!doctype html>
     <main><h1>${headings[0]}</h1><h2>${headings[1]}</h2></main>
   </html>`;
 
-export async function withSafariFixture<T>(use: (url: string) => Promise<T>): Promise<T> {
+export async function withSafariFixture<T>(
+  use: (url: string) => Promise<T>,
+  markup = headingMarkup,
+): Promise<T> {
   const server = createServer((_request, response) => {
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
-    response.end(headingMarkup);
+    response.end(markup);
   });
 
   await once(server.listen(0, '127.0.0.1'), 'listening');

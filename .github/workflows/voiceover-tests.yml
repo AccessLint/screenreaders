@@ -67,4 +67,4 @@ jobs:
           cd consumer
           npm install --ignore-scripts --no-audit --no-fund --no-package-lock ../*.tgz @types/node@22
           "$GITHUB_WORKSPACE/node_modules/.bin/tsc" --project tsconfig.json
-          node --test core.test.mjs playwright-session.test.mjs
+          node --test core.test.mjs playwright-session.test.mjs safari-smoke.test.mjs
