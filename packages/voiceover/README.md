@@ -156,3 +156,24 @@ bun run build:voiceover
 ```
 
 The build compiles and signs the observer for local development. To rebuild just the observer, run `bun run --filter @accesslint/voiceover build:observer`. Run `bun run test:voiceover` to exercise the session and observer logic with simulated desktop input.
+
+### Native Safari smoke test on GitHub Actions
+
+In `AccessLint/screen-reader-lab`, choose **Actions → Native Safari and VoiceOver smoke test → Run workflow** on `main`. The [manual workflow](../../.github/workflows/voiceover-smoke.yml) runs once on a fresh `xcode-27` Mac with a ten-minute job limit. It takes no inputs and uses no signing secrets, Tart VM, paired Mac or remote command channel.
+
+The job builds the SDK from the checkout. It checks the SHA-256 of a pinned hosted runtime release, extracts only the observer app and verifies the bundle identifier, Developer ID team and stapled notarization ticket. When changing the observer, update `REVISION` and `SHA256` together from the reviewed runtime release.
+
+The [fixture](../../tests/voiceover-packages/safari-smoke.mts) runs on loopback. In one Safari WebDriver window the test reads the **Parcel tracking** heading, moves to **Track parcel**, opens the rotor, changes lists and cancels. It checks the cursor again before activating the button. A separate read must return **Parcel tracked**.
+
+Use the job log to check the macOS build, architecture, WebDriver version, setup steps and timed SDK results. WebDriver enablement alone does not prove Safari opened. The observer checks for approvals without prompting before starting a browser session. A failure naming `automation`, `accessibility` or `voiceover-applescript` identifies the first missing approval. A first-launch dialog can also prevent VoiceOver from becoming ready. Treat either as a runner blocker. Leave macOS privacy protections in place.
+
+After success or failure, check the cleanup receipt and the final desktop lock check. An opened session must report `verified`, `browser: closed` and `voiceover: unchanged`. Startup can report `browser: not-launched`. The SDK leaves VoiceOver running on the disposable Mac. A timeout without a receipt leaves cleanup unknown.
+
+The validation target is **ten consecutive unattended successes on fresh runners**. Record each run URL, commit, observer revision, setup and session times, and cleanup outcome. A failed or interrupted run breaks the streak. Skipped jobs, simulated receipts and Playwright WebKit results provide no native runner evidence.
+
+To test the receipt checks locally after installing workspace dependencies, use Node.js 24 and run the following from the repository root. These tests simulate the SDK and never start Safari or VoiceOver.
+
+```sh
+bun run --filter @accesslint/voiceover build
+node --test tests/voiceover-packages/safari-smoke.test.mjs
+```
