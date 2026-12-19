@@ -26,6 +26,14 @@ jobs:
         with:
           ref: aede088afc6b7a3753aa0f9edd309ca225ecf79d
           persist-credentials: false
+      - name: Check out only the validation diagnostics
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: probe
+          sparse-checkout: .github/scripts/diagnose-voiceover.swift
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
@@ -65,6 +73,7 @@ jobs:
             exit 1
           fi
       - name: Start VoiceOver in the runner's desktop session
+        id: voiceover
         timeout-minutes: 1
         run: |
           /usr/bin/open -b com.apple.VoiceOver
@@ -76,9 +85,36 @@ jobs:
           done
           echo "::error::VoiceOver did not start within 30 seconds."
           exit 1
+      - name: Diagnose VoiceOver readiness and signed observer replies
+        if: "!cancelled() && (steps.voiceover.outcome == 'success' || steps.voiceover.outcome == 'failure')"
+        timeout-minutes: 3
+        run: xcrun swift probe/.github/scripts/diagnose-voiceover.swift
       - name: Check permissions and exercise one native Safari session
+        if: "!cancelled() && steps.voiceover.outcome == 'success'"
         timeout-minutes: 5
         run: node tests/voiceover-packages/safari-smoke.mts
       - name: Verify the desktop lock was released
         if: always() && steps.sdk.outcome == 'success'
         run: node packages/voiceover/bin/voiceover-diagnostics.cjs status | jq -e '.state, (.state == "free")'
+      - name: Check for stalled observer processes and crash reports
+        if: failure() && steps.voiceover.outcome == 'success'
+        timeout-minutes: 1
+        run: |
+          ps -axo pid=,state=,etime=,comm= | awk '
+            /(^|\/)(voiceover-observer|VoiceOver|VoiceOverTraining)$/ {sub(/^.*\//, "", $NF); print $1, $2, $3, $NF}
+            /voiceover-observer$/ {n++}
+            END {print "Remaining observer processes:", n+0}
+          '
+          shopt -s nullglob
+          reports=("$HOME"/Library/Logs/DiagnosticReports/voiceover-observer*.ips /Library/Logs/DiagnosticReports/voiceover-observer*.ips)
+          echo "Observer crash reports: ${#reports[@]}"
+          for report in "${reports[@]}"; do
+            jq -c 'select(.procName == "voiceover-observer") | {exception: .exception.type, namespace: .termination.namespace, code: .termination.code}' "$report" || echo 'Could not parse observer crash report.'
+          done
+          predicate='(process == "tccd" OR process == "appleeventsd") AND (eventMessage CONTAINS "com.accesslint.voiceover.observer" OR eventMessage CONTAINS "voiceover-observer")'
+          /usr/bin/log show --last 3m --info --style ndjson --predicate "$predicate" |
+            jq -sc 'map(.eventMessage? // empty) | {
+              observerEvents: length,
+              appleEvents: map(select(contains("kTCCServiceAppleEvents"))) | length,
+              accessibility: map(select(contains("kTCCServiceAccessibility"))) | length
+            }' || echo 'Observer event counts unavailable.'
