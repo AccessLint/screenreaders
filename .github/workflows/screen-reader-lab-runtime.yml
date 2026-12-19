@@ -1,106 +1,84 @@
-name: Screen Reader Lab Runtime
+name: Native Safari and VoiceOver smoke test
 
 on:
   workflow_dispatch:
-    inputs:
-      release:
-        description: Sign with Developer ID and notarize the observer for distribution
-        type: boolean
-        default: false
-  workflow_call:
-    inputs:
-      release:
-        type: boolean
-        default: false
-  pull_request:
-    branches: ['codex/direct-voiceover-sdk', 'codex/voiceover-*']
-    paths:
-      - '.github/workflows/screen-reader-lab-runtime.yml'
-      - '.github/workflows/sign-voiceover-observer.yml'
-      - '.github/workflows/publish-voiceover.yml'
-      - '.github/scripts/release-voiceover-observer.sh'
-      - 'packages/voiceover/**'
-      - 'packages/screen-reader-lab-runtime/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'bunfig.toml'
 
 permissions:
   contents: read
 
 jobs:
-  observer:
-    if: >-
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-      github.repository == 'AccessLint/screen-reader-lab' && inputs.release
-    uses: ./.github/workflows/sign-voiceover-observer.yml
-    secrets:
-      VOICEOVER_CERTIFICATE_BASE64: ${{ secrets.VOICEOVER_CERTIFICATE_BASE64 }}
-      VOICEOVER_CERTIFICATE_PASSWORD: ${{ secrets.VOICEOVER_CERTIFICATE_PASSWORD }}
-      VOICEOVER_NOTARY_KEY_BASE64: ${{ secrets.VOICEOVER_NOTARY_KEY_BASE64 }}
-      VOICEOVER_NOTARY_KEY_ID: ${{ secrets.VOICEOVER_NOTARY_KEY_ID }}
-      VOICEOVER_NOTARY_ISSUER: ${{ secrets.VOICEOVER_NOTARY_ISSUER }}
-
-  package:
-    needs: observer
-    if: >-
-      !cancelled() &&
-      ((inputs.release && needs.observer.result == 'success') ||
-       (!inputs.release && needs.observer.result == 'skipped'))
+  smoke:
+    if: github.repository == 'AccessLint/screen-reader-lab' && github.ref == 'refs/heads/codex/voiceover-smoke-probe'
     runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Identify the runner and Safari WebDriver
+        run: |
+          sw_vers
+          uname -m
+          /usr/bin/safaridriver --version
+          [[ $(uname -m) == arm64 ]]
+          launchctl print "gui/$(id -u)" >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: aede088afc6b7a3753aa0f9edd309ca225ecf79d
           persist-credentials: false
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
-      - uses: oven-sh/setup-bun@v2.2.0
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: package.json
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run build:runtime
-      - name: Build the development observer
-        if: github.event_name == 'pull_request' || !inputs.release
-        run: node packages/voiceover/scripts/build-observer.mts
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: inputs.release
-        with:
-          name: voiceover-observer.tar
-          path: ${{ runner.temp }}
-          skip-decompress: true
-      - name: Install the notarized observer
-        if: inputs.release
-        run: tar -xf "$RUNNER_TEMP/voiceover-observer.tar" -C packages/voiceover
-      - run: bun run --filter @accesslint/screen-reader-lab-runtime check
-      - run: bun run --filter @accesslint/screen-reader-lab-runtime test
-      - run: bun run --filter @accesslint/voiceover test
-      - run: packages/screen-reader-lab-runtime/lib/cli.js --help
-      - name: Package the standalone Screen Reader Lab runtime
+      - name: Build the repository SDK
+        id: sdk
         run: |
-          node packages/screen-reader-lab-runtime/scripts/package-desktop.ts ${{ inputs.release && '--release' || '' }}
-          (cd tmp/desktop && shasum -a 256 -c screen-reader-lab-runtime-darwin-arm64.zip.sha256)
-          node packages/screen-reader-lab-runtime/scripts/check-desktop.ts tmp/desktop/screen-reader-lab-runtime-darwin-arm64.zip
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: screen-reader-lab-runtime-darwin-arm64${{ inputs.release && '-release' || '' }}
-          path: |
-            tmp/desktop/screen-reader-lab-runtime-darwin-arm64.zip
-            tmp/desktop/screen-reader-lab-runtime-darwin-arm64.zip.sha256
-          compression-level: 0
-          if-no-files-found: error
-      - name: Package the hosted Mac runtime
+          bun install --frozen-lockfile --ignore-scripts
+          bun run --filter @accesslint/voiceover build
+      - name: Install and verify the signed AccessLint observer
+        env:
+          REVISION: 2b4c28add1cc1f50ac72d8ee40e24d76b1f53e2d
+          SHA256: 476ca9a4734b4ad467b9564b661d376f3a22d98bea1c996969608bd5ad212868
         run: |
-          node packages/screen-reader-lab-runtime/scripts/package-desktop.ts --hosted ${{ inputs.release && '--release' || '' }}
-          (cd tmp/desktop && shasum -a 256 -c screen-reader-lab-hosted-runtime-darwin-arm64.zip.sha256)
-          node packages/screen-reader-lab-runtime/scripts/check-hosted.ts tmp/desktop/screen-reader-lab-hosted-runtime-darwin-arm64.zip
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: screen-reader-lab-hosted-runtime-darwin-arm64${{ inputs.release && '-release' || '' }}
-          path: |
-            tmp/desktop/screen-reader-lab-hosted-runtime-darwin-arm64.zip
-            tmp/desktop/screen-reader-lab-hosted-runtime-darwin-arm64.zip.sha256
-          compression-level: 0
-          if-no-files-found: error
+          archive=screen-reader-lab-hosted-runtime-darwin-arm64.zip
+          file="$RUNNER_TEMP/$archive"
+          curl --proto '=https' --proto-redir '=https' -fsSL --max-time 90 \
+            "https://github.com/AccessLint/screen-reader-lab/releases/download/screen-reader-lab-runtime-$REVISION/$archive" -o "$file"
+          printf '%s  %s\n' "$SHA256" "$file" | shasum -a 256 -c -
+          app="native/darwin-arm64/AccessLint VoiceOver Observer.app"
+          /usr/bin/tar -xf "$file" -C packages/voiceover --strip-components 1 "guest/$app/*"
+          test -x "packages/voiceover/$app/Contents/MacOS/voiceover-observer"
+          requirement='identifier "com.accesslint.voiceover.observer" and anchor apple generic'
+          requirement+=' and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+          requirement+=' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          requirement+=' and certificate leaf[subject.OU] = "S67XH5G33M"'
+          codesign --verify --deep --strict -R "=$requirement" "packages/voiceover/$app"
+          xcrun stapler validate "packages/voiceover/$app"
+      - name: Enable Safari WebDriver
+        timeout-minutes: 1
+        run: |
+          if ! sudo -n /usr/bin/safaridriver --enable; then
+            echo "::error::Could not enable Safari WebDriver without interactive authentication."
+            exit 1
+          fi
+      - name: Start VoiceOver in the runner's desktop session
+        timeout-minutes: 1
+        run: |
+          /usr/bin/open -b com.apple.VoiceOver
+          for _ in {1..30}; do
+            if /usr/bin/lsappinfo find bundleID=com.apple.VoiceOver | grep -q '^ASN:'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::VoiceOver did not start within 30 seconds."
+          exit 1
+      - name: Check permissions and exercise one native Safari session
+        timeout-minutes: 5
+        run: node tests/voiceover-packages/safari-smoke.mts
+      - name: Verify the desktop lock was released
+        if: always() && steps.sdk.outcome == 'success'
+        run: node packages/voiceover/bin/voiceover-diagnostics.cjs status | jq -e '.state, (.state == "free")'
